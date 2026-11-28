@@ -2582,11 +2582,13 @@
     }
   });
   // ---------- المنصات: كل منصة ليها تحميلها، وبعدين بنكوّن العروض ----------
-  // مصدر (منصة) بيبدأ: لو نفس الحساب ونفس الفترة جاهزين أو جاريين → مفيش تحميل تاني
+  // مصدر (منصة) بيبدأ: لو نفس الحساب ونفس الفترة جاهزين، أو جاريين في نفس تحميل المنصة → مفيش تحميل تاني. جاري من تحميل أقدم للمنصة
+  // (اتعاد تحميلها — مثلاً متجر مربوط: أول تحميل بمفتاح الجهاز قبل ما قائمة المتاجر توصل، وبعده عن طريق ربط المتجر) = رده هيتشال
+  // (isCurrentLoad)، فبنبدأ من جديد بدل ما الملخص يفضل «جارٍ» على طول (حساب حقيقي ٢٨ نوفمبر ٢٠٢٦)
   function dxBegin(platform, key, account, accountId) {
-    var s = dxState.sources[platform];
-    if (s && s.key === key && s.status !== 'error') return false;
-    dxState.sources[platform] = { status: 'loading', key: key, account: account, accountId: accountId };
+    var s = dxState.sources[platform], load = loadSeq[platform];
+    if (s && s.key === key && (s.status === 'ready' || (s.status === 'loading' && s.load === load))) return false;
+    dxState.sources[platform] = { status: 'loading', key: key, account: account, accountId: accountId, load: load };
     dxRecompute();
     return true;
   }

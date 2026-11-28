@@ -12588,6 +12588,24 @@
         eq(dxBegin('google', 'G1', 'G', 'google:1'), true, 'after a failure the same request may run again');
       } finally { dxState = keep.dx; window.dxRecompute = keep.rc; DX.analyze = keep.an; window.dxSyncPull = keep.pull; }
     });
+    // حساب حقيقي ٢٨ نوفمبر ٢٠٢٦ (متجر مربوط بـ Snapchat): أول تحميل للمنصة بمفتاح الجهاز قبل ما قائمة المتاجر توصل بدأ الملخص، والتحميل التاني
+    // عن طريق الربط ملقاش يبدأه («جاري» بنفس الحساب والفترة)، ورد الأول اتشال لأنه من تحميل قديم = «جارٍ إضافة Snapchat إلى الملخص…» على طول
+    test('ملخص المتجر — تحميل أحدث للمنصة (المتجر اتربط وسط الفتح مثلاً) بيبدأ الملخص من جديد لو اللي جاري من تحميل أقدم، ونفس التحميل مبيكررش', function () {
+      var keep = { dx: dxState, rc: window.dxRecompute, seq: loadSeq.snapchat };
+      window.dxRecompute = function () {};
+      try {
+        dxState = { status: 'idle', sources: {} };
+        beginLoad('snapchat');
+        eq(dxBegin('snapchat', 'S1', 'Store', 'snapchat:a'), true, 'the first load starts it');
+        eq(dxBegin('snapchat', 'S1', 'Store', 'snapchat:a'), false, 'the same load: not twice');
+        beginLoad('snapchat');
+        eq(dxBegin('snapchat', 'S1', 'Store', 'snapchat:a'), true, 'a newer load starts it again — the older reply is dropped by isCurrentLoad');
+        eq(dxBegin('snapchat', 'S1', 'Store', 'snapchat:a'), false);
+        dxState.sources.snapchat.status = 'ready';
+        beginLoad('snapchat');
+        eq(dxBegin('snapchat', 'S1', 'Store', 'snapchat:a'), false, 'ready for the same account and period: no new request');
+      } finally { dxState = keep.dx; window.dxRecompute = keep.rc; loadSeq.snapchat = keep.seq; }
+    });
     test('الترتيب: الحساب العاجل، عاجل الملخص، عاجل الإعلانات، يحتاج قرارك، مهم، للمتابعة', function () {
       var ads = [ad('a1', { cid: 'c9' })];
       var items = DX.attention([blk('watch', { dim: 'country', key: 'SA' }), blk('decision'), blk('urgent'), blk('why')],
