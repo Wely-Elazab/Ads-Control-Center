@@ -297,6 +297,17 @@
       })
       .then(function (res) { clearTimeout(timer); return res; });
   }
+  // ربط المتجر (المرحلة ٢ — ٢٨ نوفمبر ٢٠٢٦): جوّه متجر مربوط في Google أو Snapchat (ui.js storeLinked) طلبات المنصة بتروح لخادمنا (store.fetch —
+  // نفس الدالة ونفس الباراميترات، ومفتاح المنصة عمره ما بيوصل للمتصفح)، وغير كده بمفتاح الجهاز زي الأول. وجاهزة للطلبات من غير مفتاح على
+  // الجهاز خالص في الحالة دي (platformReady)
+  function platformPost(platform, path, body) {
+    if (typeof storeLinked === 'function' && storeLinked(platform)) return storeApi(platform, path, body);
+    return apiPost(path, body);
+  }
+  function platformReady(platform) {
+    if (typeof storeLinked === 'function' && storeLinked(platform)) return true;
+    return !!validToken(sessionTokens[platform]);
+  }
   // الربط انتهى أو اتلغى (توكن منتهي) — ده مش عطل، العميل محتاج يربط تاني بس
   function isAuthFailure(res) {
     if (!res || (res.data && res.data.code === 'LOGIN')) return false;   // دخول الأداة نفسها (apiPost بيحوّل لصفحة الدخول)
@@ -839,6 +850,17 @@
     var saved = null;
     try { saved = sessionStorage.getItem(OAUTH_STATE_KEY); sessionStorage.removeItem(OAUTH_STATE_KEY); } catch (e) { /* مقفول */ }
     return !!saved && received === saved;
+  }
+  // «ربط المتجر» (المرحلة ٢): نفس شاشة موافقة المنصة، والعلامة دي بتقول لصفحة الرجوع إن الكود للمتجر (خادمنا بيحفظه — ui.js finishStoreLink)
+  // مش ربط شخصي على الجهاز. بتتقري وتتمسح مرة واحدة، ولازم تكون لنفس المنصة ومن أقل من نص ساعة
+  var STORE_LINK_KEY = 'pauseproof.storeLink';
+  function markStoreLink(store, platform) {
+    try { sessionStorage.setItem(STORE_LINK_KEY, JSON.stringify({ store: store, platform: platform, at: Date.now() })); } catch (e) { /* مقفول */ }
+  }
+  function takeStoreLink(platform) {
+    var v = null;
+    try { v = JSON.parse(sessionStorage.getItem(STORE_LINK_KEY) || 'null'); sessionStorage.removeItem(STORE_LINK_KEY); } catch (e) { v = null; }
+    return v && v.platform === platform && typeof v.store === 'string' && Date.now() - Number(v.at) < 1800000 ? v.store : null;
   }
   // خطأ راجع من المنصة نفسها في الرابط (مثلاً المستخدم رفض الصلاحيات). بنعرض رسالة من عندنا بس،
   // مش النص اللي في الرابط (error_description) — أي حد كان يقدر يبعت رابط فيه أي جملة، زي

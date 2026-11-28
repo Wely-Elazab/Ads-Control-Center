@@ -31,6 +31,8 @@ export type StoreRole = 'owner' | 'manager' | 'viewer';
 export const TEAM = { invitesOpen: true };
 // المنصات اللي ليها «حساب المتجر» (تيك توك لسه مش متاح في الأداة)
 export const STORE_PLATFORMS = ['meta', 'snapchat', 'google'];
+// المنصات اللي ليها «ربط المتجر» (المرحلة ٢ — connect.ts): الفريق بيقرا عن طريق خادمنا. Meta في المرحلة ٣
+export const LINK_PLATFORMS = ['google', 'snapchat'];
 const MEMBER_ROLES = ['manager', 'viewer'];
 const INVITE_MS = 7 * 86400000, INVITES_PER_HOUR = 20, AUDIT_LIMIT = 30, CLOSED_KEEP_MS = 30 * 86400000;
 const TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/;
@@ -96,6 +98,18 @@ async function accountsOfStores(ids: string[]): Promise<Record<string, Record<st
   if (!ok.length) return out;
   (await rows('store_accounts?store_id=in.(' + ok.join(',') + ')&select=store_id,platform,account_id')).forEach((r) => {
     if (out[r.store_id] && STORE_PLATFORMS.indexOf(r.platform) > -1 && typeof r.account_id === 'string') out[r.store_id][r.platform] = r.account_id;
+  });
+  return out;
+}
+// المنصات المربوطة لكل متجر (store.list — connect.ts): { [متجر]: { google?: { at }, snapchat?: { at } } } — من غير أي حاجة من الربط نفسه.
+// ربط مالك قديم (مسحه وقت نقل الملكية اتأخر) مبيتحسبش، زي connect.ts connOf
+async function linksOfStores(ids: string[]): Promise<Record<string, Record<string, { at: string }>>> {
+  const out: Record<string, Record<string, { at: string }>> = {};
+  ids.forEach((id) => { out[id] = {}; });
+  const ok = ids.filter(isId);
+  if (!ok.length) return out;
+  (await rows('store_connections?store_id=in.(' + ok.join(',') + ')&select=store_id,platform,connected_at,connected_by,stores(owner_id)').catch(() => [])).forEach((x: any) => {
+    if (out[x.store_id] && LINK_PLATFORMS.indexOf(x.platform) > -1 && x.stores && x.connected_by === x.stores.owner_id) out[x.store_id][x.platform] = { at: x.connected_at };
   });
   return out;
 }
@@ -175,8 +189,9 @@ export async function handleStores(action: string, body: any, user: { id: string
       await createStore(user.id, await firstName(user.email, en));
       list = await storesOf(user.id);
     }
-    const accounts = await accountsOfStores(list.map((s) => s.id));
-    return reply(200, { stores: list.map((s) => ({ ...s, accounts: accounts[s.id] || {} })), canCreate }, origin);
+    const ids = list.map((s) => s.id);
+    const accounts = await accountsOfStores(ids), links = await linksOfStores(ids);
+    return reply(200, { stores: list.map((s) => ({ ...s, accounts: accounts[s.id] || {}, links: links[s.id] || {} })), canCreate }, origin);
   }
   if (action === 'store.create') {
     const access = await accessRole(user.email);
@@ -283,6 +298,11 @@ export async function handleStores(action: string, body: any, user: { id: string
     const people = (await rpc('store_people', { p_store: store })) || [];
     const p = people.find((x: any) => x.user_id === body.user);
     await audit(store, user.id, 'transfer', p ? p.email : null);
+    // ربط المتجر بـ Google وSnapchat بمفتاح المالك القديم بيتشال (الموافقة على المنصة شخصية — connect.ts)، والمالك الجديد بيربط بنفسه
+    const r = await db('store_connections?store_id=eq.' + store + '&connected_by=neq.' + body.user + '&select=platform',
+      { method: 'DELETE', headers: { 'prefer': 'return=representation' } }).catch(() => null);
+    const gone = r ? await r.json().catch(() => null) : null;
+    for (const g of Array.isArray(gone) ? gone : []) await audit(store, user.id, 'disconnect', g.platform);
     return reply(200, { ok: true }, origin);
   }
   if (action === 'store.delete') {

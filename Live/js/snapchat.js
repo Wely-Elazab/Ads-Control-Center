@@ -12,7 +12,9 @@
   var SNAPCHAT_CLIENT_ID = "00315198-57f5-4c42-98f0-c0396d0053f5"
   var snapchatAccessToken = null;
 
-  function loginWithSnapchat() {
+  // forStore = «ربط المتجر» (connectStoreSnapchat تحت). الربط الشخصي بيمسح أي علامة «ربط متجر» قديمة (محاولة مكمّلتش)
+  function loginWithSnapchat(forStore) {
+    if (forStore !== true) takeStoreLink('snapchat');
     platformOverlay.classList.add('hidden');
     var redirectUri = oauthReturnUrl();
     var authUrl = 'https://accounts.snapchat.com/login/oauth2/authorize' +
@@ -44,7 +46,7 @@
   }
 
   function loadSnapchatAccounts() {
-    apiPost('/api/snapchat-ads-fetch', { accessToken: snapchatAccessToken, action: 'accounts' }).then(function (res) {
+    platformPost('snapchat', '/api/snapchat-ads-fetch', { accessToken: snapchatAccessToken, action: 'accounts' }).then(function (res) {
       if (isAuthFailure(res)) { markExpired('snapchat'); return; }
       var data = res.data;
       // قبل كده أي خطأ من Snapchat كان بيظهر كأن «مفيش حسابات» — دلوقتي بيظهر كخطأ برسالته
@@ -86,8 +88,8 @@
 
   function loadSnapchatAdsForAccount(adAccountId) {
     selectSource('snapchat', adAccountId);
-    // الربط مع Snapchat بيخلص بعد ساعة (توثيق Snapchat: ٣٦٠٠ ثانية) — بنقول كده بوضوح بدل رسالة خطأ تقنية
-    if (!validToken(sessionTokens.snapchat)) { markExpired('snapchat'); return; }
+    // الربط مع Snapchat بيخلص بعد ساعة (توثيق Snapchat: ٣٦٠٠ ثانية) — بنقول كده بوضوح بدل رسالة خطأ تقنية. بربط المتجر مفيش مفتاح على الجهاز
+    if (!platformReady('snapchat')) { markExpired('snapchat'); return; }
     var token = beginLoad('snapchat');
     var fail = function (m) {
       setPlatformState('snapchat', { kind: 'error', msg: m });
@@ -96,7 +98,7 @@
     };
     showCachedWhileLoading('snapchat:' + adAccountId);
     setLoading('snapchat', true, msg('s.loadingAds', { platform: 'Snapchat' }));
-    apiPost('/api/snapchat-ads-fetch', { accessToken: snapchatAccessToken, action: 'ads', adAccountId: adAccountId, clientTz: BROWSER_TZ, period: period }).then(function (res) {
+    platformPost('snapchat', '/api/snapchat-ads-fetch', { accessToken: snapchatAccessToken, action: 'ads', adAccountId: adAccountId, clientTz: BROWSER_TZ, period: period }).then(function (res) {
       if (!isCurrentLoad('snapchat', token)) return; // المستخدم بدّل لحساب تاني قبل ما الرد ده يوصل
       if (isAuthFailure(res)) { markExpired('snapchat'); return; }
       var payload = res.data;
@@ -150,7 +152,7 @@
     var source = 'snapchat:' + adAccountId, w = cmpBegin(source, tz);
     if (!w) return Promise.resolve();
     var gone = function () { if (isCurrentLoad('snapchat', token) && cmpFail(source, w)) render(); };
-    return apiPost('/api/snapchat-ads-fetch', { accessToken: snapchatAccessToken, action: 'ads', adAccountId: adAccountId, clientTz: BROWSER_TZ, numbersOnly: true,
+    return platformPost('snapchat', '/api/snapchat-ads-fetch', { accessToken: snapchatAccessToken, action: 'ads', adAccountId: adAccountId, clientTz: BROWSER_TZ, numbersOnly: true,
       period: { preset: 'custom', since: w.since, until: w.until } }).then(function (res) {
       if (!isCurrentLoad('snapchat', token)) return;
       var d = res.data;
@@ -172,7 +174,7 @@
     var opt = (platformOptions.snapchat || []).filter(function (o) { return o.value === adAccountId; })[0];
     var name = opt ? String(opt.label).replace(/^Snapchat — /, '') : adAccountId;
     if (!dxBegin('snapchat', key, name, 'snapchat:' + adAccountId)) return;
-    apiPost('/api/snapchat-ads-fetch', {
+    platformPost('snapchat', '/api/snapchat-ads-fetch', {
       accessToken: snapchatAccessToken, action: 'diagnosis', adAccountId: adAccountId, clientTz: BROWSER_TZ,
       daily: DX.spans(ws),
       windows: ws.slice(0, 3).map(function (w) { return { since: w.since, until: w.until }; })
@@ -198,7 +200,7 @@
       if (next >= all.length || !isCurrentLoad('snapchat', token)) return Promise.resolve();
       var batch = all.slice(next, next + SNAP_CHANGE_BATCH);
       next += SNAP_CHANGE_BATCH;
-      return apiPost('/api/snapchat-ads-fetch', { accessToken: snapchatAccessToken, action: 'thumbs', media: batch }).then(function (res) {
+      return platformPost('snapchat', '/api/snapchat-ads-fetch', { accessToken: snapchatAccessToken, action: 'thumbs', media: batch }).then(function (res) {
         if (res.ok && res.data && res.data.thumbs) Object.keys(res.data.thumbs).forEach(function (k) { found[k] = res.data.thumbs[k]; });
       }, function () { /* الدفعة دي من غير صور */ }).then(step);
     };
@@ -228,7 +230,7 @@
     var step = function () {
       if (next >= all.length || !isCurrentLoad('snapchat', token)) return Promise.resolve();
       var id = all[next++];
-      return apiPost('/api/snapchat-ads-fetch', { accessToken: snapchatAccessToken, action: 'products', productSetId: id }).then(function (res) {
+      return platformPost('snapchat', '/api/snapchat-ads-fetch', { accessToken: snapchatAccessToken, action: 'products', productSetId: id }).then(function (res) {
         if (res.ok && res.data && Array.isArray(res.data.products)) {
           snapProducts[id] = res.data.products;
           snapProductErr[id] = { code: res.data.error || '', status: res.data.setStatus || null };
@@ -283,7 +285,7 @@
       if (next >= batches.length || !isCurrentLoad('snapchat', token)) return Promise.resolve();
       var ids = { campaign: [], adsquad: [], ad: [] }, batch = batches[next++];
       batch.forEach(function (x) { ids[x.level].push(x.id); });
-      return apiPost('/api/snapchat-ads-fetch', { accessToken: snapchatAccessToken, action: 'changes', ids: ids }).then(function (res) {
+      return platformPost('snapchat', '/api/snapchat-ads-fetch', { accessToken: snapchatAccessToken, action: 'changes', ids: ids }).then(function (res) {
         if (!(res.ok && res.data && Array.isArray(res.data.changes))) return;
         (Array.isArray(res.data.done) ? res.data.done : batch.map(function (x) { return x.level + ':' + x.id; })).forEach(function (k) { snapChangeCache[k] = []; });
         res.data.changes.forEach(function (ch) { var k = ch.level + ':' + ch.id; if (snapChangeCache[k]) snapChangeCache[k].push(ch); });
@@ -325,7 +327,7 @@
   // إنفاق ومبيعات إعلانات محددة يوم بيوم (api/snapchat-ads-fetch.js action=daily — لوحة «ما حققته» بثلاثة أرقام، ٢٦ نوفمبر ٢٠٢٦: خسارة
   // «المبيعات أقل من الإنفاق» محتاجة المبيعات كمان) — { spend: { رقم الإعلان: { 'YYYY-MM-DD': إنفاق } }, sales: { … } } أو null
   function snapDailyMoney(adAccountId, ids, since, until) {
-    return apiPost('/api/snapchat-ads-fetch', { accessToken: snapchatAccessToken, action: 'daily', adAccountId: adAccountId, adIds: ids, since: since, until: until })
+    return platformPost('snapchat', '/api/snapchat-ads-fetch', { accessToken: snapchatAccessToken, action: 'daily', adAccountId: adAccountId, adIds: ids, since: since, until: until })
       .then(function (res) {
         var d = res.ok && res.data;
         if (!d || !d.spend || typeof d.spend !== 'object') return null;
@@ -582,6 +584,14 @@
       setStatus(msg('s.oauthMismatch', { platform: 'Snapchat' }));
       return false;
     }
+    // «ربط المتجر» (المرحلة ٢): الكود لخادمنا يحفظه للمتجر (ui.js finishStoreLink)، مش ربط شخصي على الجهاز
+    var linkStore = takeStoreLink('snapchat');
+    if (linkStore) { finishStoreLink(linkStore, 'snapchat', code, null); return true; }
     exchangeSnapchatCode(code);
     return true;
+  }
+  // ربط المتجر بـ Snapchat (المالك — ui.js): نفس شاشة الموافقة بإعادة التوجيه
+  function connectStoreSnapchat(store) {
+    markStoreLink(store, 'snapchat');
+    loginWithSnapchat(true);
   }

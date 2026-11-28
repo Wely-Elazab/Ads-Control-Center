@@ -7360,8 +7360,8 @@
           return worker();
         }).then(function (m) {
           w = m;
-          eq(Object.keys(w.RUNNER_HANDLERS), ['digest-fetch']);
-          ok(!('digest-fetch' in w.HANDLERS), 'not reachable with a tool sign-in either');
+          eq(Object.keys(w.RUNNER_HANDLERS), ['digest-fetch', 'store-fetch']);
+          ok(!('digest-fetch' in w.HANDLERS) && !('store-fetch' in w.HANDLERS), 'not reachable with a tool sign-in either');
           return runner({ platform: 'snapchat', user: A, sealed: sealedA, call: call }, null);
         }).then(function (r) {
           eq([r.status, r.data.code, keyChecks, sent.length], [403, 'RUNNER', 0, 0], 'no runner key: refused before anything');
@@ -7399,6 +7399,151 @@
         }).then(function (r) {
           eq([r.status, r.data.code], [502, 'UPSTREAM'], 'Snapchat down while renewing = try again later, not «access lost»');
         }).then(function () { window.fetch = platformFetch; }, function (e) { window.fetch = platformFetch; throw e; });
+      });
+    });
+
+    // ربط المتجر (المرحلة ٢ — ٢٨ نوفمبر ٢٠٢٦): خادمنا بس (مفتاح المُشغّل)، والكود بيتبدّل بمفتاح تجديد للمتجر مقفول بيه — مفتاح المنصة عمره ما بيطلع
+    testAsync('ربط المتجر: /api/store-fetch لخادمنا بس — الكود بيتبدّل بمفتاح تجديد مقفول بالمتجر، والقراءة بالكاش أو بالتجديد، ونسخة متجر متتفتحش لمتجر تاني', function () {
+      var w, env = { GOOGLE_CLIENT_ID: 'gid', GOOGLE_CLIENT_SECRET: 'gsecret', SNAPCHAT_CLIENT_ID: 'sid', SNAPCHAT_CLIENT_SECRET: 'ssecret' };
+      var KEY = new Array(65).join('k'), S1 = '11111111-2222-3333-4444-555555555555', S2 = '99999999-8888-7777-6666-555555555555';
+      var APP = location.origin + '/app', googleSealed, snapSealed;
+      var ORGS = { request_status: 'SUCCESS', organizations: [{ organization: { name: 'Agency', ad_accounts: [{ ad_account: { id: 'acc-1', name: 'Store' } }] } }] };
+      return withPlatform(function (u, p) {
+        if (p.grant_type === 'authorization_code' && p.code === 'good') {
+          return { body: { access_token: 'acc-1', expires_in: 3599, refresh_token: 'ref-store', scope: 'https://www.googleapis.com/auth/adwords' } };
+        }
+        if (p.grant_type === 'authorization_code' && p.code === 'noscope') return { body: { access_token: 'acc-1', refresh_token: 'r', scope: 'email' } };
+        if (p.grant_type === 'authorization_code' && p.code === 'norefresh') return { body: { access_token: 'acc-1', scope: 'https://www.googleapis.com/auth/adwords' } };
+        if (p.refresh_token === 'ref-store') return { body: { access_token: 'acc-2', expires_in: 3600 } };
+        if (p.refresh_token === 'ref-down') return { status: 503, body: { error: 'server_error' } };
+        return { status: 400, body: { error: 'invalid_grant' } };
+      }, function (sent) {
+        var platformFetch = window.fetch, auth = [];
+        var reply = function (obj, status) { return Promise.resolve(new Response(JSON.stringify(obj), { status: status || 200, headers: { 'Content-Type': 'application/json' } })); };
+        window.fetch = function (url, opts) {
+          var u = String(url);
+          if (u.indexOf('/rest/v1/rpc/runner_key_check') > -1) return reply(JSON.parse(opts.body).p_key === KEY);
+          if (u.indexOf('adsapi.snapchat.com') > -1) {
+            var a = opts && opts.headers && opts.headers.Authorization;
+            auth.push(a);
+            return a === 'Bearer expired' ? reply({ request_status: 'ERROR', display_message: 'expired' }, 401) : reply(ORGS);
+          }
+          return platformFetch.apply(this, arguments);
+        };
+        var runner = function (body, key) {
+          var h = { 'Content-Type': 'application/json' };
+          if (key) h['x-runner-key'] = key;
+          return w.default.fetch(new Request(location.origin + '/api/store-fetch', { method: 'POST', headers: h, body: JSON.stringify(body) }),
+            Object.assign({ ASSETS: { fetch: function (req) { return fetch(new URL(req.url).pathname); } } }, env)).then(json);
+        };
+        var connect = function (platform, code, extra) { return Object.assign({ op: 'connect', platform: platform, store: S1, code: code, redirectUri: APP }, extra || {}); };
+        return worker().then(function (m) {
+          w = m;
+          return runner(connect('google', 'good', { codeVerifier: new Array(51).join('v') }), null);
+        }).then(function (r) {
+          eq([r.status, r.data.code, sent.length], [403, 'RUNNER', 0], 'no runner key: refused before anything');
+          return runner(connect('google', 'good', { codeVerifier: new Array(51).join('v') }), KEY);
+        }).then(function (r) {
+          eq([r.status, r.data.access, r.data.expiresIn], [200, 'acc-1', 3599]);
+          eq([sent[0].params.grant_type, sent[0].params.code, sent[0].params.code_verifier, sent[0].params.redirect_uri, sent[0].params.client_secret],
+            ['authorization_code', 'good', new Array(51).join('v'), APP, 'gsecret'], 'the code goes to Google with PKCE and our secret');
+          ok(/^v2\./.test(r.data.sealed) && JSON.stringify(r.data).indexOf('ref-store') < 0, 'only a sealed copy — never the refresh token');
+          googleSealed = r.data.sealed;
+          return import('/api/_seal.js').then(function (s) {
+            return Promise.all([s.unsealToken('google', 'gsecret', googleSealed, undefined, 'store:' + S1), s.unsealToken('google', 'gsecret', googleSealed, undefined, 'store:' + S2),
+              s.unsealToken('google', 'gsecret', googleSealed, undefined, S1)]);
+          });
+        }).then(function (o) {
+          eq(o, ['ref-store', null, null], 'bound to this store only — not another store, not a sign-in user');
+          return Promise.all([runner(connect('google', 'noscope'), KEY), runner(connect('google', 'norefresh'), KEY), runner(connect('google', 'used'), KEY),
+            runner(connect('google', 'good', { redirectUri: 'https://evil.example/app' }), KEY), runner(connect('snapchat', 'good', { codeVerifier: new Array(51).join('v') }), KEY),
+            runner(connect('meta', 'good'), KEY), runner(Object.assign(connect('google', 'good'), { store: 'not-a-store' }), KEY)]);
+        }).then(function (rs) {
+          eq(rs.map(function (r) { return [r.status, r.data.code || null]; }), [[403, 'NO_SCOPE'], [409, 'NO_REFRESH'], [401, 'AUTH'], [400, 'BAD_REQUEST'], [400, 'BAD_REQUEST'],
+            [400, 'BAD_REQUEST'], [400, 'BAD_REQUEST']], 'no Ads permission, no refresh token, a used code, a foreign return link, PKCE for Snapchat, Meta, a bad store');
+          return runner(connect('snapchat', 'good'), KEY);
+        }).then(function (r) {
+          eq(r.status, 200, 'Snapchat connected');
+          snapSealed = r.data.sealed;
+          var n = sent.length;
+          return runner({ op: 'fetch', platform: 'snapchat', store: S1, access: 'acc-cached', endpoint: 'snapchat-ads-fetch', params: { action: 'accounts' } }, KEY).then(function (rr) {
+            eq([rr.status, rr.data.status, sent.length, auth.slice(-1)[0]], [200, 200, n, 'Bearer acc-cached'], 'the cached session key: no renewal');
+            eq(rr.data.data.organizations.length, 1, 'the tool\'s own reply, unchanged (the server filters it)');
+            ok(!('sealed' in rr.data) && !('access' in rr.data), 'nothing new to store');
+            return runner({ op: 'fetch', platform: 'snapchat', store: S1, access: 'expired', endpoint: 'snapchat-ads-fetch', params: { action: 'accounts' } }, KEY);
+          });
+        }).then(function (r) {
+          eq([r.status, r.data.status, r.data.code], [200, 401, 'ACCESS'], 'a dead cached key: the server renews');
+          return runner({ op: 'fetch', platform: 'snapchat', store: S1, sealed: snapSealed, endpoint: 'snapchat-ads-fetch', params: { action: 'accounts', accessToken: 'from-browser' } }, KEY);
+        }).then(function (r) {
+          eq([r.status, r.data.status, r.data.access, r.data.expiresIn, auth.slice(-1)[0]], [200, 200, 'acc-2', 3600, 'Bearer acc-2'], 'renewed with the store copy — the browser\'s token is ignored');
+          ok(/^v2\./.test(r.data.sealed) && r.data.sealed !== snapSealed && JSON.stringify(r.data).indexOf('ref-store') < 0, 'a fresh copy for the server');
+          return import('/api/_seal.js').then(function (s) { return s.unsealToken('snapchat', 'ssecret', r.data.sealed, undefined, 'store:' + S1); });
+        }).then(function (rt) {
+          eq(rt, 'ref-store', 'still bound to the store');
+          return Promise.all([
+            runner({ op: 'fetch', platform: 'snapchat', store: S2, sealed: snapSealed, endpoint: 'snapchat-ads-fetch', params: { action: 'accounts' } }, KEY),
+            runner({ op: 'fetch', platform: 'snapchat', store: S1, sealed: googleSealed, endpoint: 'snapchat-ads-fetch', params: { action: 'accounts' } }, KEY),
+            runner({ op: 'fetch', platform: 'snapchat', store: S1, sealed: snapSealed, endpoint: 'google-token', params: {} }, KEY),
+            runner({ op: 'fetch', platform: 'snapchat', store: S1, sealed: snapSealed, endpoint: 'google-ads-fetch', params: {} }, KEY),
+            runner({ op: 'fetch', platform: 'snapchat', store: S1, sealed: snapSealed, endpoint: 'snapchat-ads-fetch', params: [1] }, KEY)
+          ]);
+        }).then(function (rs) {
+          eq(rs.map(function (r) { return [r.status, r.data.code || null]; }), [[401, 'AUTH'], [401, 'AUTH'], [400, 'BAD_REQUEST'], [400, 'BAD_REQUEST'], [400, 'BAD_REQUEST']],
+            'another store\'s copy, a Google copy, an endpoint not allowed, another platform\'s endpoint, bad params');
+          return import('/api/_seal.js').then(function (s) {
+            return Promise.all([s.sealToken('snapchat', 'ssecret', 'ref-revoked', undefined, 'store:' + S1), s.sealToken('snapchat', 'ssecret', 'ref-down', undefined, 'store:' + S1)]);
+          });
+        }).then(function (two) {
+          return Promise.all(two.map(function (sl) { return runner({ op: 'fetch', platform: 'snapchat', store: S1, sealed: sl, endpoint: 'snapchat-ads-fetch', params: { action: 'accounts' } }, KEY); }));
+        }).then(function (rs) {
+          eq(rs.map(function (r) { return [r.status, r.data.code]; }), [[401, 'AUTH'], [502, 'UPSTREAM']], 'access removed = connect again; the platform down = try again');
+        }).then(function () { window.fetch = platformFetch; }, function (e) { window.fetch = platformFetch; throw e; });
+      });
+    });
+
+    // مرور الطفرات (٢٨ نوفمبر ٢٠٢٦): Snapchat ممكن تبدّل مفتاح التجديد مع كل تجديد — النسخة الجديدة لازم تشيل المفتاح الجديد، وترجع حتى لو
+    // القراءة نفسها وقعت (من غيرها sync كان هيفضل شايل مفتاح Snapchat لغته، وربط المتجر يقع في الطلب الجاي)
+    testAsync('ربط المتجر: /api/store-fetch — مفتاح التجديد الجديد من Snapchat بيتقفل في النسخة الجديدة، والنسخة بترجع حتى لو القراءة وقعت', function () {
+      var w, sf, seal, real = null, env = { SNAPCHAT_CLIENT_ID: 'sid', SNAPCHAT_CLIENT_SECRET: 'ssecret' };
+      var KEY = new Array(65).join('k'), S1 = '11111111-2222-3333-4444-555555555555';
+      return withPlatform(function (u, p) {
+        if (p.refresh_token === 'ref-old') return { body: { access_token: 'acc-new', expires_in: 3600, refresh_token: 'ref-new' } };
+        return { status: 400, body: { error: 'invalid_grant' } };
+      }, function () {
+        var platformFetch = window.fetch;
+        var reply = function (obj, status) { return Promise.resolve(new Response(JSON.stringify(obj), { status: status || 200, headers: { 'Content-Type': 'application/json' } })); };
+        window.fetch = function (url, opts) {
+          var u = String(url);
+          if (u.indexOf('/rest/v1/rpc/runner_key_check') > -1) return reply(JSON.parse(opts.body).p_key === KEY);
+          if (u.indexOf('adsapi.snapchat.com') > -1) return reply({ request_status: 'SUCCESS', organizations: [] });
+          return platformFetch.apply(this, arguments);
+        };
+        var put = function () { if (real) { sf.STORE_ENDPOINTS.snapchat['snapchat-ads-fetch'] = real; real = null; } };
+        var runner = function (sl) {
+          var body = { op: 'fetch', platform: 'snapchat', store: S1, sealed: sl, endpoint: 'snapchat-ads-fetch', params: { action: 'accounts' } };
+          return w.default.fetch(new Request(location.origin + '/api/store-fetch', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-runner-key': KEY }, body: JSON.stringify(body) }),
+            Object.assign({ ASSETS: { fetch: function (req) { return fetch(new URL(req.url).pathname); } } }, env)).then(json);
+        };
+        return Promise.all([worker(), import('/api/store-fetch.js'), import('/api/_seal.js')]).then(function (m) {
+          w = m[0]; sf = m[1]; seal = m[2];
+          return seal.sealToken('snapchat', 'ssecret', 'ref-old', undefined, 'store:' + S1);
+        }).then(runner).then(function (r) {
+          eq([r.status, r.data.status, r.data.access], [200, 200, 'acc-new']);
+          return seal.unsealToken('snapchat', 'ssecret', r.data.sealed, undefined, 'store:' + S1);
+        }).then(function (rt) {
+          eq(rt, 'ref-new', 'the new refresh token Snapchat sent — the old one no longer works');
+          // القراءة نفسها وقعت بعد التجديد: النسخة الجديدة والمفتاح بيرجعوا برضه (sync بيحفظهم)، والخطأ من غير تفاصيله
+          real = sf.STORE_ENDPOINTS.snapchat['snapchat-ads-fetch'];
+          sf.STORE_ENDPOINTS.snapchat['snapchat-ads-fetch'] = function () { throw new Error('inner secret detail'); };
+          return seal.sealToken('snapchat', 'ssecret', 'ref-old', undefined, 'store:' + S1);
+        }).then(runner).then(function (r) {
+          put();
+          eq([r.status, r.data.status, r.data.data && r.data.data.code, r.data.access, JSON.stringify(r.data).indexOf('inner secret') < 0], [200, 500, 'SERVER', 'acc-new', true]);
+          return seal.unsealToken('snapchat', 'ssecret', r.data.sealed, undefined, 'store:' + S1);
+        }).then(function (rt) {
+          eq(rt, 'ref-new', 'the new copy is not lost');
+        }).then(function () { put(); window.fetch = platformFetch; }, function (e) { put(); window.fetch = platformFetch; throw e; });
       });
     });
 
@@ -15734,6 +15879,339 @@
           storeCanCreate = true;
           renderTeamCard();
           ok(/متجر جديد/.test(team().textContent) && !!team().querySelector('[data-team-create]'), 'a new store for an activated user');
+        });
+      }).then(restore, function (e) { restore(); throw e; });
+    });
+
+    // ربط المتجر لـ Google وSnapchat (المرحلة ٢ — ٢٨ نوفمبر ٢٠٢٦): جوّه متجر مربوط الطلبات بتروح لخادمنا، والمالك بيربط ويلغي
+    function keepLink() {
+      var base = keepAccounts(), o = { gads: window.loadGoogleAdsForAccount, sads: window.loadSnapchatAdsForAccount, gacc: window.loadGoogleAccounts,
+        api: window.apiPost, cg: window.connectStoreGoogle, cs: window.connectStoreSnapchat, view: window.showView, cache: Object.assign({}, linkAccountsCache) };
+      return function () {
+        window.loadGoogleAdsForAccount = o.gads; window.loadSnapchatAdsForAccount = o.sads; window.loadGoogleAccounts = o.gacc; window.apiPost = o.api;
+        window.connectStoreGoogle = o.cg; window.connectStoreSnapchat = o.cs; window.showView = o.view;
+        storeLinkFor = {}; storeLinkBusy = {}; linkAccountsBusy = {};
+        Object.keys(linkAccountsCache).forEach(function (k) { delete linkAccountsCache[k]; }); Object.assign(linkAccountsCache, o.cache);
+        base();
+      };
+    }
+    testAsync('ربط المتجر: جوّه متجر مربوط الطلبات بتروح لخادمنا من غير مفتاح الجهاز، وحساب المتجر بيتحمّل، وبرّه المتجر الربط الشخصي بيرجع', function () {
+      var restore = keepLink(), loaded = [], personal = [];
+      window.loadGoogleAdsForAccount = function (id) { loaded.push(['google', id]); activeSources.google = id; };
+      window.loadSnapchatAdsForAccount = function (id) { loaded.push(['snapchat', id]); activeSources.snapchat = id; };
+      window.apiPost = function (path, body) { personal.push([path, body]); return Promise.resolve({ status: 200, ok: true, data: { personal: true } }); };
+      ['google', 'snapchat', 'meta', 'tiktok'].forEach(function (p) { delete platformOptions[p]; });
+      return withStores({
+        'store.fetch': function (b) {
+          if (b.endpoint === 'google-list-accounts') return { status: 200, data: { accounts: [{ id: '1111111111', name: 'Store G', loginCustomerId: '9999999999' }], errors: [], inactive: [] } };
+          if (b.params && b.params.action === 'accounts') return { status: 200, data: { organizations: [{ organization: { ad_accounts: [{ ad_account: { id: 'snap-1', name: 'Store S' } }] } }] } };
+          if (b.params && b.params.customerId === 'dead') return { reject: 409, code: 'reconnect' };
+          return { status: 200, data: { echo: b.params } };
+        }
+      }, function (calls) {
+        storeList = [{ id: S1, name: 'أ', role: 'viewer', accounts: { google: '1111111111', snapchat: 'snap-1' }, links: { google: { at: 'x' }, snapchat: { at: 'y' } } },
+          { id: S2, name: 'ب', role: 'owner', accounts: {}, links: {} }];
+        activeStore = storeList[0];
+        eq([storeLinked('google'), storeLinked('meta'), platformReady('google')], [true, false, true], 'a linked platform is ready with no key on this device');
+        return platformPost('google', '/api/google-ads-fetch', { accessToken: 'device-token', customerId: '1111111111', period: 'last7' }).then(function (res) {
+          var c = calls.slice(-1)[0];
+          eq([c.action, c.store, c.platform, c.endpoint, c.params], ['store.fetch', S1, 'google', 'google-ads-fetch', { customerId: '1111111111', period: 'last7' }],
+            'through our server — the device token never goes');
+          eq([res.status, res.ok, res.data], [200, true, { echo: { customerId: '1111111111', period: 'last7' } }], 'the same reply shape as apiPost');
+          eq(personal.length, 0);
+          return platformPost('google', '/api/google-ads-fetch', { customerId: 'dead' });
+        }).then(function (res) {
+          eq([res.status, res.data.code, isAuthFailure(res)], [401, 'AUTH', true], 'the link removed at the platform = like an expired connection');
+          // حساب المتجر بيتحمّل عن طريق الربط: القائمة = حساب المتجر بس
+          syncStoreAccounts();
+          return tick().then(tick);
+        }).then(function () {
+          eq([platformOptions.google, platformOptions.snapchat], [[{ value: '1111111111', label: 'Google Ads — Store G' }], [{ value: 'snap-1', label: 'Snapchat — Store S' }]]);
+          eq(loaded, [['google', '1111111111'], ['snapchat', 'snap-1']], 'the store accounts are loaded');
+          eq(accountInfo['google:1111111111'].name, 'Store G');
+          // متجر تاني مش مربوط ومفيش ربط شخصي: القائمة بتتشال والطلبات بترجع لمفتاح الجهاز
+          activeStore = storeList[1];
+          syncStoreAccounts();
+          eq([(platformOptions.google || []).length, storeLinked('google')], [0, false], 'out of the linked store: the store list is gone');
+          return platformPost('google', '/api/google-ads-fetch', { accessToken: 'device-token', customerId: '5' });
+        }).then(function () {
+          eq(personal.slice(-1)[0][1].accessToken, 'device-token', 'the personal connection again');
+        });
+      }).then(restore, function (e) { restore(); throw e; });
+    });
+
+    testAsync('ربط المتجر: الرجوع من شاشة الموافقة بالعلامة بيروح لخادمنا مرة واحدة، والربط اللي اتشال بيتقال، و«فصل» Google مبيلغيش موافقة مالك متجر مربوط', function () {
+      var restore = keepLink(), views = [], revoked = [];
+      window.showView = function (v) { views.push(v); };
+      window.apiPost = function (path, body) { if (body && body.revoke) revoked.push(path); return Promise.resolve({ status: 200, ok: true, data: {} }); };
+      return withStores({
+        'store.connect': function (b) { return b.code === 'bad' ? { reject: 409, code: 'refresh' } : { ok: true, accounts: [{ id: '1111111111', name: 'Store G' }, { id: '2222222222', name: 'Other' }] }; }
+      }, function (calls) {
+        storeList = [{ id: S1, name: 'أ', role: 'owner', accounts: {}, links: {} }];
+        activeStore = storeList[0];
+        // العلامة: مرة واحدة، ولنفس المنصة بس
+        markStoreLink(S1, 'google');
+        eq([takeStoreLink('snapchat'), takeStoreLink('google')], [null, null], 'another platform clears it, and it is read once');
+        markStoreLink(S1, 'google');
+        eq(takeStoreLink('google'), S1);
+        finishStoreLink(S1, 'google', 'CODE_1', 'v'.repeat(50));
+        var c = calls.filter(function (x) { return x.action === 'store.connect'; })[0];
+        eq([c.store, c.platform, c.code, c.redirectUri, c.codeVerifier], [S1, 'google', 'CODE_1', location.origin + '/app', 'v'.repeat(50)]);
+        return tick().then(tick).then(function () {
+          eq([!!activeStore.links.google, linkAccountsCache.google.map(function (o) { return o.value; }), views], [true, ['1111111111', '2222222222'], ['settings']],
+            'connected; the owner picks from the link\'s accounts in Settings');
+          // «فصل» Google على جهاز مالك متجر مربوط: من غير إلغاء الموافقة عند Google (كان هيوقف ربط المتجر)
+          revoked = [];
+          var hadSealed = sealedFor('google');
+          keepSealed('google', 'v2.' + new Array(17).join('a') + '.' + new Array(30).join('b'));
+          disconnectPlatform('google', true);
+          eq(revoked, [], 'no revoke at Google while the store is linked');
+          if (hadSealed) keepSealed('google', hadSealed);
+          // الكود رجع من غير مفتاح تجديد: رسالة واضحة، ومفيش ربط
+          storeList[0].links = {};
+          finishStoreLink(S1, 'snapchat', 'bad', null);
+          return tick().then(tick);
+        }).then(function () {
+          ok(!activeStore.links.snapchat, 'nothing linked on failure');
+          // الربط اتشال عند المنصة: المالك يعرف يربط تاني
+          activeStore.links = { google: { at: 'x' } };
+          storeLinkFor.google = S1 + ':1111111111';
+          markExpired('google');
+          eq([storeLinked('google'), !!storeLinkFor.google], [false, false], 'the dead link is gone from this device too');
+        });
+      }).then(restore, function (e) { restore(); throw e; });
+    });
+
+    testAsync('بطاقة «حسابات المتجر» مع الربط: المالك بيربط ويعيد ويلغي بضغطتين ويختار من حسابات الربط، والعضو بيعرف إنه بيقرا عن طريق ربط المتجر', function () {
+      var restore = keepLink(), started = [];
+      window.connectStoreGoogle = function (s) { started.push(['google', s]); };
+      window.connectStoreSnapchat = function (s) { started.push(['snapchat', s]); };
+      ['google', 'snapchat', 'meta', 'tiktok'].forEach(function (p) { delete platformOptions[p]; });
+      return withStores({
+        'store.link.accounts': { accounts: [{ id: '1111111111', name: 'Store G' }, { id: '2222222222', name: 'Other' }] },
+        'store.disconnect': { ok: true },
+        'store.account': function (b) { return { ok: true, accounts: { google: b.accountId } }; },
+        'store.fetch': { status: 200, data: { accounts: [] } },
+        'usettings.get': { settings: { all: {} } }
+      }, function (calls) {
+        storeList = [{ id: S1, name: 'متجر أ', role: 'owner', accounts: { google: '1111111111' }, links: { google: { at: 'x' } } }];
+        activeStore = storeList[0];
+        teamData = { role: 'owner', people: [{ id: OWN, email: 'me@x.example', role: 'owner' }], invites: [], invitesOpen: true,
+          audit: [{ action: 'connect', by: 'me@x.example', target: 'google', at: '2026-11-28T10:00:00Z' }] };
+        renderTeamCard();
+        return tick().then(tick).then(function () {
+          var b = team();
+          ok(/المتجر مربوط بـ Google Ads/.test(b.textContent) && /اربط المتجر بـ Snapchat/.test(b.textContent), b.textContent);
+          var pick = b.querySelector('[data-team-acct-pick="google"]');
+          eq([pick.value, pick.options.length], ['1111111111', 2], 'the owner picks from the store link\'s accounts');
+          ok(/ربط المتجر بـ Google Ads/.test(b.querySelector('.team-log').textContent), 'the log');
+          ok(!b.querySelector('[data-team-link="meta"]'), 'Meta is Stage 3');
+          b.querySelector('[data-team-link="snapchat"]').click();
+          b.querySelector('[data-team-link="google"]').click();
+          eq(started, [['snapchat', S1], ['google', S1]], 'connect / reconnect through the platform consent screen');
+          // اختيار حساب تاني من الربط: من غير مفتاح الجهاز (الخادم بيتأكد من الربط)
+          pick.value = '2222222222';
+          b.querySelector('[data-team-acct-save="google"]').click();
+          return tick().then(tick);
+        }).then(function () {
+          var c = calls.filter(function (x) { return x.action === 'store.account'; })[0];
+          eq([c.store, c.platform, c.accountId, 'platformToken' in c], [S1, 'google', '2222222222', false], 'chosen through the link, no device token');
+          // الإلغاء بضغطتين
+          team().querySelector('[data-team-unlink="google"]').click();
+          ok(/اضغط مرة أخرى لإلغاء الربط/.test(team().textContent), 'armed first');
+          team().querySelector('[data-team-unlink="google"]').click();
+          return tick().then(tick);
+        }).then(function () {
+          var d = calls.filter(function (x) { return x.action === 'store.disconnect'; })[0];
+          eq([d.store, d.platform, storeHasLink('google')], [S1, 'google', false]);
+          ok(/أُلغي ربط المتجر بـ Google Ads/.test(team().textContent), team().textContent);
+          // العضو جوّه متجر مربوط: بيقرا عن طريق الربط، ومن غير أزرار
+          activeStore.role = 'viewer'; activeStore.links = { google: { at: 'x' } }; teamNote = '';
+          renderTeamCard();
+          var t2 = team();
+          ok(/يقرأ الفريق هذا الحساب عن طريق ربط المتجر/.test(t2.textContent) && !t2.querySelector('[data-team-link]') && !t2.querySelector('[data-team-unlink]'), t2.textContent);
+        });
+      }).then(restore, function (e) { restore(); throw e; });
+    });
+
+    // مرور الطفرات على واجهة الربط (٢٨ نوفمبر ٢٠٢٦): ٢١ من ٣١ طفرة نجت من الاختبارات اللي فوق — التلاتة دول بيقفلوا كل فرع منهم
+    testAsync('ربط المتجر: الأخطاء — الربط اللي اتشال (أو الملكية اتنقلت والصفحة مفتوحة) بيتقال للمالك والعضو كل واحد برسالته، والقائمة الفاشلة أو حساب اتغيّر وسط التحميل مبيتحمّلش', function () {
+      var restore = keepLink(), loaded = [], snapLoaded = [], personalLoads = 0, mode = '', snapId = '', hadToken = sessionTokens.google;
+      window.loadGoogleAdsForAccount = function (id) { loaded.push(id); activeSources.google = id; };
+      window.loadSnapchatAdsForAccount = function (id) { snapLoaded.push(id); activeSources.snapchat = id; };
+      window.loadGoogleAccounts = function () { personalLoads++; };
+      ['google', 'snapchat', 'meta', 'tiktok'].forEach(function (p) { delete platformOptions[p]; });
+      var said = function (p) { var m = platformState[p] && platformState[p].msg; return typeof m === 'function' ? m() : String(m || ''); };
+      var G = { status: 200, data: { accounts: [{ id: '1111111111', name: 'Store G' }], errors: [], inactive: [] } };
+      return withStores({
+        'store.fetch': function (b) {
+          if (b.params && b.params.action === 'accounts') return { status: 200, data: { organizations: [{ organization: { ad_accounts: [{ ad_account: { id: snapId, name: 'Store S' } }] } }] } };
+          if (mode === 'gone') return { reject: 404, code: 'connection' };
+          if (mode === 'failed') return { status: 502, data: { accounts: [{ id: '1111111111', name: 'Store G' }] } };
+          if (mode === 'switch') activeStore.accounts.google = '2222222222';
+          return G;
+        },
+        'store.link.accounts': { reject: 409, code: 'reconnect' }
+      }, function (calls) {
+        storeList = [{ id: S1, name: 'أ', role: 'viewer', accounts: { google: '1111111111' }, links: { google: { at: 'x' } } }];
+        activeStore = storeList[0];
+        // رد فاشل من المنصة: «ok» لأ — زي apiPost
+        mode = 'failed';
+        return platformPost('google', '/api/google-ads-fetch', { customerId: '1111111111' }).then(function (res) {
+          eq([res.status, res.ok], [502, false]);
+          // القائمة رجعت بخطأ (حتى لو فيها حساب): «تعذّر الوصول لحساب المتجر» ومفيش تحميل
+          syncStoreAccounts();
+          return tick().then(tick);
+        }).then(function () {
+          eq(loaded, [], 'a failed list loads nothing');
+          eq(said('google'), msg('store.link.noAccount', { platform: 'Google Ads' })());
+          // حساب المتجر اتغيّر وسط التحميل: رد الحساب القديم مبيتحمّلش
+          mode = 'switch';
+          syncStoreAccounts();
+          return tick().then(tick);
+        }).then(function () {
+          eq(loaded, [], 'the old account\'s list is dropped');
+          activeStore.accounts.google = '1111111111';
+          // الربط اتشال وسط الجلسة (الملكية اتنقلت مثلاً): زي الربط المنتهي، والعضو بيعرف إن صاحب المتجر هو اللي يربط
+          mode = 'gone';
+          syncStoreAccounts();
+          return tick().then(tick);
+        }).then(function () {
+          eq([storeLinked('google'), loaded], [false, []]);
+          eq(said('google'), msg('store.link.lostMember', { platform: 'Google Ads' })());
+          // العضو مبيطلبش حسابات الربط (للمالك بس)
+          activeStore.links = { google: { at: 'x' } };
+          var before = calls.length;
+          ensureLinkAccounts('google');
+          eq(calls.length, before, 'no link accounts request for a member');
+          // المالك: الربط اتشال وهو بيختار = «أعد الربط من الإعدادات»، وربطه الشخصي على جهازه بيرجّع حساباته
+          activeStore.role = 'owner';
+          storeLinkFor.google = S1 + ':1111111111';
+          sessionTokens.google = { token: 'device', expiresAt: Date.now() + 3600000 };
+          ensureLinkAccounts('google');
+          return tick().then(tick);
+        }).then(function () {
+          eq([storeLinked('google'), personalLoads], [false, 1], 'the link is gone and the personal accounts come back');
+          eq(said('google'), msg('store.link.lostOwner', { platform: 'Google Ads' })());
+          // Snapchat: حساب في القائمة غير حساب المتجر = مبيتحمّلش، وحساب المتجر بأحرف مختلفة = هو نفسه
+          activeStore.accounts.snapchat = 'snap-1';
+          activeStore.links = { snapchat: { at: 'y' } };
+          snapId = 'snap-other';
+          storeLinkFor = {}; storeLinkBusy = {};
+          syncStoreAccounts();
+          return tick().then(tick);
+        }).then(function () {
+          eq(snapLoaded, [], 'not the store account');
+          snapId = 'SNAP-1';
+          storeLinkFor = {}; storeLinkBusy = {};
+          syncStoreAccounts();
+          return tick().then(tick);
+        }).then(function () {
+          eq(snapLoaded, ['SNAP-1']);
+        });
+      }).then(function () { sessionTokens.google = hadToken; restore(); }, function (e) { sessionTokens.google = hadToken; restore(); throw e; });
+    });
+
+    testAsync('ربط المتجر: الرجوع من Google وSnapchat بالعلامة بيروح لخادمنا مش للجهاز، والعلامة بتعيش نص ساعة بس والربط الشخصي بيمسحها، ورسائل فشل الربط واضحة', function () {
+      var restore = keepLink(), finished = [], exchanged = [], left = [];
+      var o = { fin: window.finishStoreLink, gx: window.exchangeGoogleCode, sx: window.exchangeSnapchatCode, gr: window.loginWithGoogleRedirect, leave: PageExit.leave, flow: googleCodeFlow };
+      var back = function () {
+        window.finishStoreLink = o.fin; window.exchangeGoogleCode = o.gx; window.exchangeSnapchatCode = o.sx; window.loginWithGoogleRedirect = o.gr;
+        PageExit.leave = o.leave; googleCodeFlow = o.flow;
+        try { sessionStorage.removeItem(STORE_LINK_KEY); } catch (e) { /* مقفول */ }
+        history.replaceState({}, document.title, location.pathname);
+      };
+      var arrive = function (p, code) { history.replaceState({}, document.title, location.pathname + '?code=' + code + '&state=' + encodeURIComponent(newOauthState(p))); };
+      window.finishStoreLink = function (s, p, code) { finished.push([s, p, code]); };
+      window.exchangeGoogleCode = function (code) { exchanged.push(['google', code]); };
+      window.exchangeSnapchatCode = function (code) { exchanged.push(['snapchat', code]); };
+      window.loginWithGoogleRedirect = function () { left.push('google'); };
+      PageExit.leave = function (u) { left.push(String(u).indexOf('snapchat.com') > -1 ? 'snapchat' : 'other'); };
+      try {
+        // Google: الرجوع بعلامة «ربط المتجر» = الكود لخادمنا يحفظه للمتجر، مش ربط شخصي على الجهاز
+        markStoreLink(S1, 'google');
+        arrive('google', 'GC1');
+        eq(checkGoogleRedirect(), true);
+        eq([finished, exchanged], [[[S1, 'google', 'GC1']], []], 'to the store, not this device');
+        // من غير علامة: ربط شخصي زي الأول
+        arrive('google', 'GC2');
+        checkGoogleRedirect();
+        eq(exchanged, [['google', 'GC2']]);
+        // Snapchat بنفس الطريقة
+        markStoreLink(S1, 'snapchat');
+        arrive('snapchat', 'SC1');
+        eq(checkSnapchatRedirect(), true);
+        eq([finished.slice(-1)[0], exchanged.length], [[S1, 'snapchat', 'SC1'], 1]);
+        // العلامة بتعيش نص ساعة بس (محاولة قديمة مكمّلتش)
+        sessionStorage.setItem(STORE_LINK_KEY, JSON.stringify({ store: S1, platform: 'google', at: Date.now() - 1800001 }));
+        eq(takeStoreLink('google'), null, 'older than half an hour');
+        // زرار «ربط المتجر» بيحط العلامة، والربط الشخصي بيمسحها (رجوع بعده ميروحش للمتجر)
+        connectStoreGoogle(S1);
+        eq([takeStoreLink('google'), left.slice(-1)[0]], [S1, 'google']);
+        googleCodeFlow = true;
+        markStoreLink(S1, 'google');
+        loginWithGoogle();
+        eq(takeStoreLink('google'), null, 'a personal Google connection clears an old store mark');
+        connectStoreSnapchat(S1);
+        eq([takeStoreLink('snapchat'), left.slice(-1)[0]], [S1, 'snapchat']);
+        markStoreLink(S1, 'snapchat');
+        loginWithSnapchat();
+        eq(takeStoreLink('snapchat'), null, 'a personal Snapchat connection clears it too');
+      } finally { back(); }
+      // رسائل فشل ربط المتجر: الصلاحية اتشالت، أو من غير صلاحية دائمة، أو غير كده
+      var reasons = { S: [403, 'scope'], R: [409, 'refresh'], X: [502, 'upstream'] };
+      return withStores({ 'store.connect': function (b) { return { reject: reasons[b.code][0], code: reasons[b.code][1] }; } }, function () {
+        storeList = [{ id: S1, name: 'أ', role: 'owner', accounts: {}, links: {} }];
+        activeStore = storeList[0];
+        finishStoreLink(S1, 'google', 'S', null);
+        return tick().then(tick).then(function () {
+          eq(connectStatus.textContent, msg('store.link.errScope', { platform: 'Google Ads' })());
+          finishStoreLink(S1, 'snapchat', 'R', null);
+          return tick().then(tick);
+        }).then(function () {
+          eq(connectStatus.textContent, msg('store.link.errRefresh', { platform: 'Snapchat' })());
+          finishStoreLink(S1, 'google', 'X', null);
+          return tick().then(tick);
+        }).then(function () {
+          eq(connectStatus.textContent, msg('store.link.err', { platform: 'Google Ads' })());
+        });
+      }).then(restore, function (e) { restore(); throw e; });
+    });
+
+    testAsync('ربط المتجر: المالك جوّه متجر مربوط — اختيار حساب المتجر من غير مفتاح جهازه حتى لو موجود، والتبديل لمتجر تاني بيمسح حسابات الربط، ونقل الملكية بيقول إن الربط هيتلغي', function () {
+      var restore = keepLink();
+      window.platformTokenOf = function () { return 'device-token'; };
+      ['google', 'snapchat', 'meta', 'tiktok'].forEach(function (p) { delete platformOptions[p]; });
+      return withStores({
+        'store.account': function (b) { return { ok: true, accounts: { google: b.accountId } }; },
+        'store.fetch': { status: 200, data: { accounts: [] } },
+        'store.link.accounts': { accounts: [{ id: '1111111111', name: 'Store G' }] },
+        'store.transfer': { ok: true },
+        'store.list': { stores: [{ id: S1, name: 'أ', role: 'manager', accounts: {}, links: {} }] },
+        'usettings.get': { settings: { all: {} } }
+      }, function (calls) {
+        storeList = [{ id: S1, name: 'أ', role: 'owner', accounts: {}, links: { google: { at: 'x' } } }, { id: S2, name: 'ب', role: 'owner', accounts: {}, links: {} }];
+        activeStore = storeList[0];
+        // مفتاح جهاز المالك موجود، بس المتجر مربوط: الإثبات من حسابات الربط (اللي الفريق بيقرا بيها) مش من مفتاحه الشخصي
+        return chooseStoreAccount('google', '1111111111').then(function () {
+          var c = calls.filter(function (x) { return x.action === 'store.account'; })[0];
+          eq(['platformToken' in c, 'loginCustomerId' in c], [false, false], 'proved by the store link, not the device key');
+          // متجر تاني: حسابات ربط المتجر القديم وحالة التحميل بتتمسح
+          linkAccountsCache.google = [{ value: '1111111111', label: 'Store G' }];
+          storeLinkBusy.google = true;
+          switchStore(S2);
+          eq([linkAccountsCache.google, storeLinkBusy.google], [undefined, undefined], 'nothing carried to the other store');
+          // نقل الملكية من متجر مربوط: التأكيد والنتيجة بيقولوا إن الربط هيتلغي لحد ما المالك الجديد يربط
+          switchStore(S1);
+          teamData = people(); storeState = 'ready'; teamArmed = ''; teamNote = '';
+          renderTeamCard();
+          team().querySelector('[data-team-transfer]').click();
+          eq(team().querySelector('[data-team-transfer]').textContent, t('team.transfer.confirmLinked'));
+          team().querySelector('[data-team-transfer]').click();
+          return tick().then(tick);
+        }).then(function () {
+          var tr = calls.filter(function (x) { return x.action === 'store.transfer'; })[0];
+          eq([tr.store, teamNote], [S1, t('team.transferredLinked')]);
         });
       }).then(restore, function (e) { restore(); throw e; });
     });

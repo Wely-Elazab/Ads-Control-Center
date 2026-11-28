@@ -10,6 +10,7 @@ import { handleMetaLink } from './metalink.ts';
 import { handleSettings, handleUserSettings, handleStoreAccount } from './settings.ts';
 import { handleEpisodes } from './episodes.ts';
 import { handleStores, handleInvite } from './stores.ts';
+import { handleConnect } from './connect.ts';
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
 
@@ -135,6 +136,10 @@ export async function handle(req: Request): Promise<Response> {
     // حساب المتجر في المنصة (settings.ts — ٢٨ نوفمبر ٢٠٢٦، «مثل ثندر»): المالك بس، بإثبات من المنصة نفسها. جنب التحقق من المنصة عشان
     // stores.ts ميستوردش settings.ts (هي بتستورد منه)
     if (action === 'store.account') return await handleStoreAccount(body, user.id, origin);
+    // ربط المتجر لـ Google وSnapchat (connect.ts — المرحلة ٢، ٢٨ نوفمبر ٢٠٢٦): المالك بيربط ويلغي، وأي عضو بيقرا حساب المتجر بس عن طريقنا
+    if (action === 'store.connect' || action === 'store.disconnect' || action === 'store.link.accounts' || action === 'store.fetch') {
+      return await handleConnect(action, body, user.id, origin);
+    }
     // المتجر وفريقه (stores.ts — ٢٧ نوفمبر ٢٠٢٦): الدور من قاعدة البيانات في كل طلب
     if (typeof action === 'string' && action.indexOf('store.') === 0) return await handleStores(action, body, user, origin);
     // سجل الحساب الإعلاني القديم (قراءة بس — النقل لإعدادات المستخدم) بإثبات الوصول للحساب في منصته

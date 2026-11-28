@@ -127,8 +127,16 @@
       setStatus(msg('s.oauthMismatch', { platform: 'Google' }));
       return false;
     }
+    // «ربط المتجر» (المرحلة ٢): الكود لخادمنا يحفظه للمتجر (ui.js finishStoreLink)، مش ربط شخصي على الجهاز
+    var linkStore = takeStoreLink('google');
+    if (linkStore) { finishStoreLink(linkStore, 'google', code, verifier); return true; }
     exchangeGoogleCode(code, verifier);
     return true;
+  }
+  // ربط المتجر بـ Google (المالك — ui.js): نفس شاشة الموافقة بإعادة التوجيه (لازم مفتاح تجديد — prompt=consent)
+  function connectStoreGoogle(store) {
+    markStoreLink(store, 'google');
+    loginWithGoogleRedirect();
   }
   function exchangeGoogleCode(code, verifier) {
     setStatus(msg('s.finishingLogin', { platform: 'Google Ads' }));
@@ -151,6 +159,7 @@
   }
 
   function loginWithGoogle() {
+    takeStoreLink('google');   // ربط شخصي: علامة «ربط المتجر» قديمة (محاولة مكمّلتش) متخلّيش الرجوع ده يروح للمتجر
     if (googleCodeFlow) { loginWithGoogleRedirect(); return; }
     if (typeof google === 'undefined' || !google.accounts || !google.accounts.oauth2) {
       loadGoogleSdk();   // لو رد الفحص لسه موصلش — المحاولة الجاية بتلاقيها
@@ -194,7 +203,7 @@
   var googleAccessToken = null;
 
   function loadGoogleAccounts() {
-    apiPost('/api/google-list-accounts', { accessToken: googleAccessToken }).then(function (res) {
+    platformPost('google', '/api/google-list-accounts', { accessToken: googleAccessToken }).then(function (res) {
       if (isAuthFailure(res)) { markExpired('google'); return; }
       var data = res.data;
       if (!res.ok || data.error || !data.accounts) {
@@ -239,8 +248,8 @@
   function loadGoogleAdsForAccount(customerId) {
     var info = accountInfo['google:' + customerId] || {};
     selectSource('google', customerId);
-    // الربط مع Google بيخلص بعد حوالي ساعة — بنقول كده بوضوح بدل ما نبعت طلب هيفشل برسالة تقنية
-    if (!validToken(sessionTokens.google)) { markExpired('google'); return; }
+    // الربط مع Google بيخلص بعد حوالي ساعة — بنقول كده بوضوح بدل ما نبعت طلب هيفشل برسالة تقنية. بربط المتجر مفيش مفتاح على الجهاز أصلاً
+    if (!platformReady('google')) { markExpired('google'); return; }
     var token = beginLoad('google');
     var fail = function (m) {
       setPlatformState('google', { kind: 'error', msg: m });
@@ -249,7 +258,7 @@
     };
     showCachedWhileLoading('google:' + customerId);
     setLoading('google', true, msg('s.loadingAds', { platform: 'Google Ads' }));
-    apiPost('/api/google-ads-fetch', {
+    platformPost('google', '/api/google-ads-fetch', {
       accessToken: googleAccessToken, customerId: customerId,
       loginCustomerId: info.loginCustomerId, timeZone: info.timeZone, clientTz: BROWSER_TZ, period: period
     }).then(function (res) {
@@ -301,7 +310,7 @@
     var source = 'google:' + customerId, w = cmpBegin(source, info.timeZone || BROWSER_TZ);
     if (!w) return;
     var gone = function () { if (isCurrentLoad('google', token) && cmpFail(source, w)) render(); };
-    apiPost('/api/google-ads-fetch', {
+    platformPost('google', '/api/google-ads-fetch', {
       accessToken: googleAccessToken, customerId: customerId, loginCustomerId: info.loginCustomerId, timeZone: info.timeZone, clientTz: BROWSER_TZ,
       period: { preset: 'custom', since: w.since, until: w.until }
     }).then(function (res) {
@@ -325,7 +334,7 @@
   // valueActions) — تصرّف العميل بعد التنبيه. فشله = اللوحة بتستنى التحميل الجاي
   function loadGoogleValueActions(customerId, info, token) {
     var source = 'google:' + customerId;
-    apiPost('/api/google-ads-fetch', { accessToken: googleAccessToken, customerId: customerId, loginCustomerId: info.loginCustomerId,
+    platformPost('google', '/api/google-ads-fetch', { accessToken: googleAccessToken, customerId: customerId, loginCustomerId: info.loginCustomerId,
       timeZone: info.timeZone, clientTz: BROWSER_TZ, action: 'changes' }).then(function (res) {
       var d = res && res.ok && res.data;
       if (!isCurrentLoad('google', token) || !d || !Array.isArray(d.changes) || typeof d.since !== 'string') return;
@@ -337,7 +346,7 @@
   // { المفتاح («المجموعة-الإعلان» أو رقم الحملة): { 'YYYY-MM-DD': { spend, results, sales } } } أو null
   function googleDailyMoney(customerId, adKeys, campaignIds, since, until) {
     var info = accountInfo['google:' + customerId] || {};
-    return apiPost('/api/google-ads-fetch', { accessToken: googleAccessToken, customerId: customerId, loginCustomerId: info.loginCustomerId,
+    return platformPost('google', '/api/google-ads-fetch', { accessToken: googleAccessToken, customerId: customerId, loginCustomerId: info.loginCustomerId,
       timeZone: info.timeZone, clientTz: BROWSER_TZ, action: 'daily', adKeys: adKeys, campaignIds: campaignIds, since: since, until: until })
       .then(function (res) { return res && res.ok && res.data && res.data.daily && typeof res.data.daily === 'object' ? res.data.daily : null; }, function () { return null; });
   }
@@ -349,7 +358,7 @@
     var tz = info.timeZone || BROWSER_TZ, p = dxPeriodFor(tz), ws = DX.windows(p.since, p.until, { unit: p.unit, cmp: p.cmp });
     var key = customerId + '|' + p.since + '|' + p.until + '|' + dxCompareKey(p);
     if (!dxBegin('google', key, info.name || customerId, 'google:' + customerId)) return;
-    apiPost('/api/google-diagnosis', {
+    platformPost('google', '/api/google-diagnosis', {
       accessToken: googleAccessToken, customerId: customerId, loginCustomerId: info.loginCustomerId,
       daily: DX.spans(ws),
       windows: ws.slice(0, 3).map(function (w) { return { since: w.since, until: w.until }; })

@@ -17,8 +17,8 @@ import snapchatAdsFetch from './snapchat-ads-fetch.js';
 // اللي المُشغّل محتاجه بس: الإعلانات وأرقامها، وأرقام الملخص، وسجل التعديلات، والإنفاق اليومي
 const ACTIONS = { ads: 1, diagnosis: 1, changes: 1, daily: 1 };
 
-// دالة api تانية بنفس شكل Vercel (req/res) — الرد بيرجع هنا بدل ما يطلع
-async function callHandler(handler, headers, body) {
+// دالة api تانية بنفس شكل Vercel (req/res) — الرد بيرجع هنا بدل ما يطلع. بيستخدمها كمان api/store-fetch.js (ربط المتجر — ٢٨ نوفمبر ٢٠٢٦)
+export async function callHandler(handler, headers, body, url) {
   const out = { status: 200, body: null };
   const res = {
     statusCode: 200,
@@ -29,7 +29,7 @@ async function callHandler(handler, headers, body) {
     send: function (data) { out.body = data; return this; },
     end: function () { return this; }
   };
-  await handler({ method: 'POST', headers: headers, body: body, query: {}, url: '/api/snapchat-ads-fetch', user: null }, res);
+  await handler({ method: 'POST', headers: headers, body: body, query: {}, url: url || '/api/snapchat-ads-fetch', user: null }, res);
   return out;
 }
 

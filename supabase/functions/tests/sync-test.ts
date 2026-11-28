@@ -19,6 +19,7 @@ import { amountsFinal, cleanAmounts, cleanDecisions, cleanOpen, decisionOk, hand
 import { handle } from '../sync/handler.ts';
 import { activationMail, adminMail, handleJoin, joinReminders } from '../sync/join.ts';
 import { TEAM, handleInvite, handleStores, inviteMail, newInviteToken, storeName, tokenHash } from '../sync/stores.ts';
+import { handleConnect, hasLink, linkAad, onlyStoreAccount, resetConnectForTests, setLinkLogin, setSleepForTests } from '../sync/connect.ts';
 
 // مفتاح تشفير تجريبي (٣٢ بايت) — بيتقري وقت أول استخدام، مش وقت الاستيراد
 Deno.env.set('TOKEN_ENC_KEY', btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))));
@@ -1299,6 +1300,445 @@ Deno.test('حسابات المتجر: المالك بس بيختار حساب ا
     metaSees = 'act_8';
     assertEquals(await call(U, pick('act_8')), [200, { ok: true, accounts: { meta: 'act_8' } }]);
     assertEquals([w.accounts, w.audit!.length], [{ meta: 'act_8' }, 2], 'one account per platform: the new one replaces the old');
+  } finally { restoreFetch(); }
+});
+
+// ---------- ربط المتجر لـ Google وSnapchat (connect.ts — المرحلة ٢، ٢٨ نوفمبر ٢٠٢٦) ----------
+// قاعدة بيانات وهمية للربط (store_connections بفلاتر الإصدار والقفل زي PostgREST) و Cloudflare وهمي (api/store-fetch.js): الكاش صالح لو
+// المفتاح هو validAccess، والتجديد بيرجّع نسخة ومفتاح جديدين (B)
+const LM = '22222222-3333-4444-5555-666666666666', LV = '33333333-4444-5555-6666-777777777777', LX = '44444444-5555-6666-7777-888888888888';
+const SNAP_ACCT = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', SNAP_OTHER = 'ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+// upstream = رد Cloudflare لكل طلبات القراءة (حالة وجسم)؛ inner = حالة رد المنصة جوّه الرد الناجح؛ onRenew = بيحصل وسط التجديد (المالك ربط
+// تاني مثلاً)؛ keyReply = رد runner_key_get؛ workerDown = الشبكة لـ Cloudflare وقعت
+type LinkWorld = StoreWorld & { links: Record<string, any>; workerCalls: any[]; refreshFails?: boolean; validAccess?: string; connectReply?: { status: number; body: any };
+  upstream?: { status: number; body: any }; inner?: number; onRenew?: () => void; keyReply?: unknown; workerDown?: boolean };
+function linkData(b: any): unknown {
+  if (b.endpoint === 'google-list-accounts') {
+    return { accounts: [{ id: '1111111111', name: 'Store', loginCustomerId: '9999999999' }, { id: '2222222222', name: 'Other client', loginCustomerId: null }, { name: 'no id' }, { id: 7 }],
+      errors: [{ customerId: '5' }], inactive: ['3333333333'] };
+  }
+  if (b.endpoint === 'snapchat-ads-fetch' && b.params.action === 'accounts') {
+    return { organizations: [{ organization: { name: 'Agency', ad_accounts: [{ ad_account: { id: SNAP_ACCT, name: 'Store snap' } }, { ad_account: { id: SNAP_OTHER, name: 'Other client' } }] } }] };
+  }
+  return { echo: b.params };
+}
+function linkWorld(extra: Partial<LinkWorld> = {}): LinkWorld {
+  const w: LinkWorld = { owner: '11111111-2222-3333-4444-555555555555', members: { [LM]: 'manager', [LV]: 'viewer' },
+    accounts: { google: '1111111111', snapchat: SNAP_ACCT }, links: {}, workerCalls: [], validAccess: 'ACCESS_A', ...extra };
+  resetConnectForTests();
+  setSleepForTests(() => Promise.resolve());
+  stubFetch((url, init) => {
+    const s = storeRest(url, init, w);
+    if (s) return s;
+    const method = (init && init.method) || 'GET';
+    if (url.indexOf('/rest/v1/rpc/runner_key_get') > -1) return json(w.keyReply !== undefined ? w.keyReply : 'k'.repeat(40));
+    if (url.indexOf('/rest/v1/store_connections') > -1) {
+      const u = new URL(url.replace(/^undefined/, 'http://db'));
+      const val = (k: string) => { const v = u.searchParams.get(k); return v && v.indexOf('eq.') === 0 ? v.slice(3) : null; };
+      if (method === 'POST') { const b = JSON.parse(String(init!.body)); w.links[b.platform] = { ...b }; return new Response(null, { status: 201 }); }
+      // الصفوف اللي بتطابق كل الفلاتر زي PostgREST — من غير المنصة = كل منصات المتجر — و stores(owner_id) = مالك المتجر دلوقتي
+      const p = val('platform'), ver = val('version'), or = u.searchParams.get('or');
+      const free = (row: any) => !or || (() => { const cut = Date.parse(decodeURIComponent((/lt\.([^,)]+)/.exec(or) || [])[1] || '')); return !row.refreshing_until || Date.parse(row.refreshing_until) < cut; })();
+      const hits = Object.keys(w.links).filter((k) => !p || k === p).map((k) => w.links[k])
+        .filter((row) => row.store_id === val('store_id') && (!ver || String(row.version) === ver) && free(row));
+      const back = String((((init && init.headers) || {}) as any).prefer || '').indexOf('return=representation') > -1;
+      if (method === 'GET') return json(hits.map((row) => ({ ...row, stores: { owner_id: w.owner } })));
+      if (method === 'DELETE') {
+        hits.forEach((row) => { delete w.links[row.platform]; });
+        return back ? json(hits.map((row) => ({ platform: row.platform }))) : new Response(null, { status: 204 });
+      }
+      if (method === 'PATCH') {
+        const patch = JSON.parse(String(init!.body));
+        hits.forEach((row) => Object.assign(row, patch));
+        return back ? json(hits.map((row) => ({ ...row }))) : new Response(null, { status: 204 });
+      }
+    }
+    if (url === 'https://adscenter.online/api/store-fetch') {
+      const b = JSON.parse(String(init!.body));
+      w.workerCalls.push({ key: ((init!.headers || {}) as any)['x-runner-key'], ...b });
+      if (w.workerDown) throw new TypeError('network down');
+      if (b.op === 'connect') return w.connectReply ? json(w.connectReply.body, w.connectReply.status) : json({ sealed: 'v2.SEALED_A', access: 'ACCESS_A', expiresIn: 3600 });
+      if (w.upstream) return json(w.upstream.body, w.upstream.status);
+      const data = linkData(b), inner = w.inner || 200;
+      if (b.access !== undefined) return json(b.access === w.validAccess ? { status: inner, data } : { status: 401, code: 'ACCESS' });
+      if (w.onRenew) w.onRenew();
+      if (w.refreshFails) return json({ error: 'refresh rejected', code: 'AUTH' }, 401);
+      w.validAccess = 'ACCESS_B';
+      return json({ status: inner, data, sealed: 'v2.SEALED_B', access: 'ACCESS_B', expiresIn: 3600 });
+    }
+    throw new Error('unexpected fetch ' + url);
+  });
+  return w;
+}
+// ربط محفوظ بنسخة ومفتاح مشفّرين بجد (نفس linkAad)
+// sealedFor = متجر تاني (نسخة متتفكّش هنا)؛ connectedBy = اللي ربط (من غيره المالك)؛ login = رقم المدير (null = Google من غير مدير)
+async function seedLink(w: LinkWorld, platform: string, o: { access?: string | null; accessExp?: number; refreshingUntil?: string | null; version?: number;
+  usedAt?: string; sealedFor?: string; connectedBy?: string; login?: string | null } = {}) {
+  const s = await seal('v2.SEALED_A', linkAad(o.sealedFor || STORE, platform, 'sealed'));
+  const a = o.access === null ? null : await seal(o.access || 'ACCESS_A', linkAad(STORE, platform, 'access'));
+  w.links[platform] = { store_id: STORE, platform, sealed_ct: s.ct, sealed_iv: s.iv, access_ct: a ? a.ct : null, access_iv: a ? a.iv : null,
+    access_exp: new Date(o.accessExp || Date.now() + 3600000).toISOString(), login_customer_id: platform === 'google' ? (o.login === undefined ? '9999999999' : o.login) : null,
+    connected_by: o.connectedBy || w.owner, connected_at: '2026-11-28T10:00:00Z', used_at: o.usedAt || new Date().toISOString(), refreshing_until: o.refreshingUntil || null,
+    version: o.version || 1 };
+}
+async function linkCallAs(who: string, action: string, b: Record<string, unknown>): Promise<[number, any]> {
+  const r = await handleConnect(action, { store: STORE, ...b }, who, null);
+  return [r.status, await r.json()];
+}
+
+Deno.test('ربط المتجر: المالك بس بيربط بكود شاشة الموافقة — النسخة والمفتاح بيتحفظوا مشفّرين ومربوطين بالمتجر، والسجل بالمنصة، وحسابات الربط للمالك يختار منها', async () => {
+  const w = linkWorld();
+  try {
+    const go = { platform: 'google', code: 'CODE_1', redirectUri: 'https://adscenter.online/app', codeVerifier: 'v'.repeat(50) };
+    assertEquals(await linkCallAs(LM, 'store.connect', go), [403, { error: 'role' }], 'a manager does not connect the store');
+    assertEquals(await linkCallAs(LV, 'store.connect', go), [403, { error: 'role' }]);
+    assertEquals(await linkCallAs(LX, 'store.connect', go), [404, { error: 'store' }], 'not in the store = not found');
+    assertEquals(await linkCallAs(w.owner, 'store.connect', { ...go, platform: 'meta' }), [400, { error: 'platform' }], 'Meta is Stage 3');
+    assertEquals(await linkCallAs(w.owner, 'store.connect', { ...go, code: '' }), [400, { error: 'request' }]);
+    assertEquals(w.workerCalls.length, 0, 'nothing reached Cloudflare');
+    const [st, out] = await linkCallAs(w.owner, 'store.connect', go);
+    assertEquals(st, 200);
+    const c = w.workerCalls[0];
+    assertEquals([c.op, c.platform, c.store, c.code, c.redirectUri, c.codeVerifier, c.key], ['connect', 'google', STORE, 'CODE_1', 'https://adscenter.online/app', 'v'.repeat(50), 'k'.repeat(40)],
+      'the code goes to Cloudflare with the runner key');
+    const row = w.links.google;
+    assert(row.sealed_ct.indexOf('SEALED') < 0 && row.access_ct.indexOf('ACCESS') < 0, 'stored encrypted, never as is');
+    assertEquals([await unseal(row.sealed_ct, row.sealed_iv, linkAad(STORE, 'google', 'sealed')), await unseal(row.access_ct, row.access_iv, linkAad(STORE, 'google', 'access'))],
+      ['v2.SEALED_A', 'ACCESS_A'], 'bound to this store and column');
+    await assertRejects(() => unseal(row.sealed_ct, row.sealed_iv, linkAad('aaaaaaaa-8888-7777-6666-555555555555', 'google', 'sealed')), Error, undefined, 'another store cannot open it');
+    assertEquals([row.connected_by, row.login_customer_id], [w.owner, '9999999999'], 'the manager account the link reaches the store account through');
+    assertEquals(w.audit!.map((a) => [a.action, a.target]), [['connect', 'google']], 'the log says the platform');
+    // للمالك بس: حسابات الربط كلها عشان يختار (هو اللي ربط)
+    assertEquals(out.accounts.map((a: any) => a.id), ['1111111111', '2222222222']);
+    // أخطاء Cloudflare بتتقال واضحة
+    const failures: [{ status: number; body: any }, [number, any]][] = [[{ status: 403, body: { code: 'NO_SCOPE' } }, [403, { error: 'scope' }]],
+      [{ status: 409, body: { code: 'NO_REFRESH' } }, [409, { error: 'refresh' }]], [{ status: 401, body: { code: 'AUTH' } }, [409, { error: 'code' }]],
+      [{ status: 500, body: { code: 'SERVER' } }, [502, { error: 'upstream' }]]];
+    for (const [reply, want] of failures) {
+      w.connectReply = reply;
+      assertEquals(await linkCallAs(w.owner, 'store.connect', { ...go, platform: 'snapchat', codeVerifier: undefined }), want, JSON.stringify(reply));
+    }
+    assertEquals(w.links.snapchat, undefined, 'nothing saved on failure');
+    // الإلغاء: المالك بس، والسجل
+    assertEquals(await linkCallAs(LM, 'store.disconnect', { platform: 'google' }), [403, { error: 'role' }]);
+    assertEquals(await linkCallAs(w.owner, 'store.disconnect', { platform: 'google' }), [200, { ok: true }]);
+    assertEquals([w.links.google, w.audit!.slice(-1)[0].action], [undefined, 'disconnect']);
+    assertEquals(await linkCallAs(w.owner, 'store.link.accounts', { platform: 'google' }), [404, { error: 'connection' }], 'not connected');
+  } finally { restoreFetch(); }
+});
+
+Deno.test('ربط المتجر: أي عضو بيقرا حساب المتجر بس — Cloudflare بياخد مفتاح الكاش، ورقم المدير من الربط، والقوائم بحساب المتجر بس', async () => {
+  const w = linkWorld();
+  try {
+    await seedLink(w, 'google');
+    await seedLink(w, 'snapchat');
+    const ads = { platform: 'google', endpoint: 'google-ads-fetch', params: { customerId: '111-111-1111', loginCustomerId: '0000000000', accessToken: 'stolen', period: 'last7' } };
+    const [st, out] = await linkCallAs(LV, 'store.fetch', ads);
+    assertEquals([st, out.status], [200, 200], 'a viewer reads through the store');
+    const c = w.workerCalls[0];
+    assertEquals([c.op, c.access, c.sealed, c.params.customerId, c.params.loginCustomerId, 'accessToken' in c.params], ['fetch', 'ACCESS_A', undefined, '1111111111', '9999999999', false],
+      'the cached session key, the store account, the link manager number — never the browser\'s token');
+    // حساب تاني (عميل تاني عند اللي ربط): مرفوض قبل ما يوصل لـ Cloudflare
+    const before = w.workerCalls.length;
+    assertEquals(await linkCallAs(LV, 'store.fetch', { ...ads, params: { customerId: '2222222222' } }), [409, { error: 'account' }]);
+    assertEquals(await linkCallAs(LV, 'store.fetch', { platform: 'snapchat', endpoint: 'snapchat-ads-fetch', params: { action: 'ads', adAccountId: SNAP_OTHER } }), [409, { error: 'account' }]);
+    assertEquals(await linkCallAs(LV, 'store.fetch', { platform: 'snapchat', endpoint: 'snapchat-ads-fetch', params: { action: 'daily' } }), [409, { error: 'account' }], 'an account action with no account');
+    assertEquals(w.workerCalls.length, before, 'nothing reached Cloudflare');
+    // القوائم: حساب المتجر بس، من غير المنظمة ولا الأخطاء ولا المقفولة
+    const [, gl] = await linkCallAs(LM, 'store.fetch', { platform: 'google', endpoint: 'google-list-accounts', params: {} });
+    assertEquals(gl.data, { accounts: [{ id: '1111111111', name: 'Store', loginCustomerId: '9999999999' }], errors: [], inactive: [] });
+    const [, sl] = await linkCallAs(LV, 'store.fetch', { platform: 'snapchat', endpoint: 'snapchat-ads-fetch', params: { action: 'accounts' } });
+    assertEquals(sl.data, { organizations: [{ organization: { ad_accounts: [{ ad_account: { id: SNAP_ACCT, name: 'Store snap' } }] } }] });
+    // أفعال Snapchat بالكائن (الصور مثلاً) مسموحة — موثّقة كمخاطرة متبقية
+    assertEquals((await linkCallAs(LV, 'store.fetch', { platform: 'snapchat', endpoint: 'snapchat-ads-fetch', params: { action: 'thumbs', media: ['m1'] } }))[0], 200);
+    // طلبات غلط
+    assertEquals(await linkCallAs(LV, 'store.fetch', { platform: 'google', endpoint: 'google-token', params: {} }), [400, { error: 'request' }]);
+    assertEquals(await linkCallAs(LV, 'store.fetch', { platform: 'snapchat', endpoint: 'snapchat-ads-fetch', params: { action: 'delete' } }), [400, { error: 'request' }]);
+    assertEquals(await linkCallAs(LV, 'store.fetch', { ...ads, params: { customerId: '1111111111', pad: 'x'.repeat(17000) } }), [400, { error: 'request' }]);
+    assertEquals(await linkCallAs(LX, 'store.fetch', ads), [404, { error: 'store' }]);
+    delete w.accounts!.google;
+    assertEquals(await linkCallAs(LV, 'store.fetch', ads), [409, { error: 'account' }], 'no store account chosen yet');
+    w.accounts!.google = '1111111111';
+    delete w.links.google;
+    assertEquals(await linkCallAs(LV, 'store.fetch', ads), [404, { error: 'connection' }]);
+    // المالك: حسابات الربط كلها (هو اللي ربط) — والمدير لأ
+    assertEquals((await linkCallAs(w.owner, 'store.link.accounts', { platform: 'snapchat' }))[1].accounts.map((a: any) => a.id), [SNAP_ACCT, SNAP_OTHER]);
+    assertEquals(await linkCallAs(LM, 'store.link.accounts', { platform: 'snapchat' }), [403, { error: 'role' }]);
+  } finally { restoreFetch(); }
+});
+
+Deno.test('ربط المتجر: التجديد بقفل — الكاش المنتهي أو المرفوض بيجدد ويحفظ الجديد مشفّر، والربط اللي اتشال بيتمسح، وجهاز بيجدد = نستنى ونقرا الجديد', async () => {
+  const w = linkWorld();
+  try {
+    const ads = { platform: 'google', endpoint: 'google-ads-fetch', params: { customerId: '1111111111' } };
+    // ١) الكاش خلص: قفل، وتجديد بالنسخة، وحفظ النسخة والمفتاح الجديدين، والإصدار بيزيد والقفل بيتفك
+    await seedLink(w, 'google', { accessExp: Date.now() - 1000 });
+    assertEquals((await linkCallAs(LV, 'store.fetch', ads))[0], 200);
+    assertEquals([w.workerCalls[0].sealed, w.workerCalls[0].access], ['v2.SEALED_A', undefined], 'renewed with the sealed copy');
+    const row = w.links.google;
+    assertEquals([row.version, row.refreshing_until, await unseal(row.sealed_ct, row.sealed_iv, linkAad(STORE, 'google', 'sealed')),
+      await unseal(row.access_ct, row.access_iv, linkAad(STORE, 'google', 'access'))], [2, null, 'v2.SEALED_B', 'ACCESS_B']);
+    // ٢) الطلب الجاي من الكاش الجديد — من غير تجديد
+    w.workerCalls = [];
+    await linkCallAs(LM, 'store.fetch', ads);
+    assertEquals([w.workerCalls.length, w.workerCalls[0].access], [1, 'ACCESS_B']);
+    // ٣) المنصة رفضت مفتاح الكاش (اتلغى قبل وقته): تجديد
+    w.validAccess = 'NOT_THIS';
+    w.workerCalls = [];
+    assertEquals((await linkCallAs(LV, 'store.fetch', ads))[0], 200);
+    assertEquals(w.workerCalls.map((c) => c.access ? 'cache' : 'renew'), ['cache', 'renew']);
+    // ٤) جهاز تاني بيجدد دلوقتي (القفل ماسك): نستنى ونقرا الكاش الجديد اللي حفظه
+    await seedLink(w, 'google', { access: 'OLD', accessExp: Date.now() - 1000, refreshingUntil: new Date(Date.now() + 20000).toISOString(), version: 7 });
+    w.validAccess = 'ACCESS_A';
+    let reads = 0;
+    setSleepForTests(async () => {
+      if (++reads === 2) { const a = await seal('ACCESS_A', linkAad(STORE, 'google', 'access')); Object.assign(w.links.google, { version: 8, refreshing_until: null, access_ct: a.ct, access_iv: a.iv, access_exp: new Date(Date.now() + 3600000).toISOString() }); }
+    });
+    w.workerCalls = [];
+    assertEquals((await linkCallAs(LV, 'store.fetch', ads))[0], 200);
+    assertEquals(w.workerCalls.map((c) => c.access || c.sealed), ['ACCESS_A'], 'no second renewal: the fresh cache');
+    // ...ولو فضل ماسك: «مشغول» من غير تجديد
+    await seedLink(w, 'google', { access: null, refreshingUntil: new Date(Date.now() + 20000).toISOString(), version: 9 });
+    setSleepForTests(() => Promise.resolve());
+    w.workerCalls = [];
+    assertEquals(await linkCallAs(LV, 'store.fetch', ads), [503, { error: 'busy' }]);
+    assertEquals(w.workerCalls.length, 0);
+    // ٥) المنصة شالت الصلاحية: الربط بيتمسح والمالك يربط تاني
+    await seedLink(w, 'google', { access: null });
+    w.refreshFails = true;
+    assertEquals(await linkCallAs(LV, 'store.fetch', ads), [409, { error: 'reconnect' }]);
+    assertEquals(w.links.google, undefined, 'the dead link is removed');
+  } finally { setSleepForTests((ms) => new Promise((ok) => setTimeout(ok, ms))); restoreFetch(); }
+  assertEquals(onlyStoreAccount('google', null, '1'), { accounts: [], errors: [], inactive: [] });
+  assertEquals(onlyStoreAccount('snapchat', { organizations: 5 }, SNAP_ACCT), { organizations: [] });
+});
+
+Deno.test('ربط المتجر: المالك يختار حساب المتجر من حسابات الربط من غير مفتاح شخصي، والعضو بيسجّل «ما حققته» عن طريق الربط', async () => {
+  const w = linkWorld({ accounts: {} });
+  try {
+    await seedLink(w, 'google');
+    // من غير مفتاح شخصي: الحساب لازم يكون من حسابات الربط
+    let r = await handleStoreAccount({ store: STORE, platform: 'google', accountId: '2222222222' }, w.owner, null);
+    assertEquals([r.status, (await r.json()).accounts], [200, { google: '2222222222' }]);
+    assertEquals(w.links.google.login_customer_id, null, 'this account is reached directly');
+    r = await handleStoreAccount({ store: STORE, platform: 'google', accountId: '1111111111' }, w.owner, null);
+    assertEquals([r.status, w.links.google.login_customer_id], [200, '9999999999'], 'the manager number follows the new store account');
+    r = await handleStoreAccount({ store: STORE, platform: 'google', accountId: '5555555555' }, w.owner, null);
+    assertEquals(r.status, 403, 'not reachable by the store link');
+    r = await handleStoreAccount({ store: STORE, platform: 'snapchat', accountId: SNAP_ACCT }, w.owner, null);
+    assertEquals([r.status, await r.json()], [404, { error: 'connection' }], 'Snapchat not connected');
+    r = await handleStoreAccount({ store: STORE, platform: 'google', accountId: '1111111111' }, LM, null);
+    assertEquals(r.status, 403, 'a manager does not choose');
+    // العضو بيسجّل ويقرا سجل «ما حققته» لحساب المتجر عن طريق الربط (من غير مفتاح شخصي)، وحساب تاني لأ
+    let posted = 0;
+    const prev = globalThis.fetch;
+    globalThis.fetch = ((input: any, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (url.indexOf('/rest/v1/alert_episodes') > -1) { if ((init && init.method) === 'POST') posted++; return Promise.resolve(json([])); }
+      return prev(input, init);
+    }) as typeof fetch;
+    const ep = await handleEpisodes('episodes.sync', { store: STORE, platform: 'google', accountId: '1111111111', open: [{ ad: '9', kind: 'waste' }] }, LV, null);
+    assertEquals([ep.status, posted], [200, 1], 'recorded through the store link');
+    const other = await handleEpisodes('episodes.sync', { store: STORE, platform: 'google', accountId: '2222222222', open: [] }, LV, null);
+    assertEquals(other.status, 409, 'another account: no');
+    delete w.links.google;
+    const noLink = await handleEpisodes('episodes.sync', { store: STORE, platform: 'google', accountId: '1111111111', open: [] }, LV, null);
+    assertEquals(noLink.status, 400, 'no link and no key: the platform token is required again');
+  } finally { restoreFetch(); }
+});
+
+// مرور الطفرات على connect.ts (٢٨ نوفمبر ٢٠٢٦): ٢٦ من ٣٨ طفرة نجت من الاختبارات اللي فوق — الاختبارات دي بتقفل كل فرع منهم
+Deno.test('ربط المتجر: القراءة صارمة — رقم المدير من الربط بس، وأفعال Snapchat بالكائن مع حساب تاني مرفوضة، والأحرف بتتوحّد، ومن غير حساب متجر مفيش قراءة', async () => {
+  const w = linkWorld();
+  try {
+    // Google والربط بيوصل للحساب مباشرة (من غير مدير): رقم المدير اللي جاي من المتصفح بيتشال
+    await seedLink(w, 'google', { login: null });
+    assertEquals((await linkCallAs(LV, 'store.fetch', { platform: 'google', endpoint: 'google-ads-fetch', params: { customerId: '1111111111', loginCustomerId: '0000000000' } }))[0], 200);
+    assertEquals('loginCustomerId' in w.workerCalls[0].params, false, 'no manager number from the browser');
+    await seedLink(w, 'snapchat');
+    // فعل بالكائن (الصور) ومعاه رقم حساب تاني: مرفوض — رقم الحساب لو اتبعت لازم يكون حساب المتجر
+    w.workerCalls = [];
+    assertEquals(await linkCallAs(LV, 'store.fetch', { platform: 'snapchat', endpoint: 'snapchat-ads-fetch', params: { action: 'thumbs', media: ['m1'], adAccountId: SNAP_OTHER } }),
+      [409, { error: 'account' }]);
+    assertEquals(w.workerCalls.length, 0);
+    // رقم حساب المتجر بأحرف كبيرة: مقبول، وبيوصل لـ Cloudflare زي ما هو محفوظ
+    assertEquals((await linkCallAs(LV, 'store.fetch', { platform: 'snapchat', endpoint: 'snapchat-ads-fetch', params: { action: 'ads', adAccountId: SNAP_ACCT.toUpperCase() } }))[0], 200);
+    assertEquals(w.workerCalls[0].params.adAccountId, SNAP_ACCT);
+    // حالة رد المنصة بتوصل زي ما هي (403 مثلاً) — مش «تمام»
+    w.inner = 403;
+    assertEquals(await linkCallAs(LV, 'store.fetch', { platform: 'snapchat', endpoint: 'snapchat-ads-fetch', params: { action: 'ads', adAccountId: SNAP_ACCT } }),
+      [200, { status: 403, data: { echo: { action: 'ads', adAccountId: SNAP_ACCT } } }]);
+    w.inner = undefined;
+    // من غير حساب متجر في Snapchat: ولا حتى أفعال الكائن (الربط ممكن يوصل لحسابات تانية عند المالك)
+    delete w.accounts!.snapchat;
+    w.workerCalls = [];
+    assertEquals(await linkCallAs(LV, 'store.fetch', { platform: 'snapchat', endpoint: 'snapchat-ads-fetch', params: { action: 'thumbs', media: ['m1'] } }), [409, { error: 'account' }]);
+    assertEquals(w.workerCalls.length, 0);
+    // دخول غلط: «سجّل الدخول» مش «مش موجود»، وعملية مش معروفة
+    assertEquals(await linkCallAs('not-a-user', 'store.fetch', { platform: 'google', endpoint: 'google-ads-fetch', params: { customerId: '1111111111' } }), [401, { error: 'login', code: 'LOGIN' }]);
+    assertEquals(await linkCallAs(w.owner, 'store.nonsense', { platform: 'google' }), [400, { error: 'action' }]);
+  } finally { restoreFetch(); }
+});
+
+Deno.test('ربط المتجر: قائمة الحسابات للفريق — حساب المتجر بس حتى في الخطأ (خطأ Google فيه أرقام حسابات المالك)، وحساب المتجر المقفول برقمه هو بس', async () => {
+  const w = linkWorld();
+  try {
+    await seedLink(w, 'google');
+    const list = { platform: 'google', endpoint: 'google-list-accounts', params: {} };
+    // كل الحسابات فشلت عند Google (502): الرسالة والرمز بس — من غير errors وinactive (أرقام حسابات المالك التانية)
+    w.upstream = { status: 200, body: { status: 502, data: { error: 'Google failed', code: 'PERMISSION_DENIED', errors: [{ customerId: '2222222222', error: 'x' }], inactive: ['3333333333'] } } };
+    assertEquals(await linkCallAs(LV, 'store.fetch', list), [200, { status: 502, data: { error: 'Google failed', code: 'PERMISSION_DENIED' } }]);
+    w.upstream = { status: 200, body: { status: 403, data: 'odd' } };
+    assertEquals(await linkCallAs(LV, 'store.fetch', list), [200, { status: 403, data: { error: null, code: null } }]);
+    // حساب المتجر مقفول على Google Ads: رقمه هو بس في inactive، والمقفولة التانية لأ
+    w.upstream = { status: 200, body: { status: 200, data: { accounts: [{ id: '2222222222' }], errors: [{ customerId: '2222222222' }], inactive: ['1111111111', '3333333333'] } } };
+    assertEquals(await linkCallAs(LV, 'store.fetch', list), [200, { status: 200, data: { accounts: [], errors: [], inactive: ['1111111111'] } }]);
+    // Snapchat فشلت: الرسالة بس، من غير المنظمات
+    await seedLink(w, 'snapchat');
+    w.upstream = { status: 200, body: { status: 401, data: { error: 'Snapchat says no', organizations: [{ organization: { ad_accounts: [{ ad_account: { id: SNAP_OTHER } }] } }] } } };
+    assertEquals(await linkCallAs(LV, 'store.fetch', { platform: 'snapchat', endpoint: 'snapchat-ads-fetch', params: { action: 'accounts' } }),
+      [200, { status: 401, data: { error: 'Snapchat says no', code: null } }]);
+    // المالك بيختار من حسابات الربط: اللي من غير رقم بيتشال
+    w.upstream = undefined;
+    assertEquals((await linkCallAs(w.owner, 'store.link.accounts', { platform: 'google' }))[1].accounts.map((a: any) => a.id), ['1111111111', '2222222222']);
+  } finally { restoreFetch(); }
+});
+
+Deno.test('ربط المتجر: الكاش وآخر استخدام — المفتاح اللي فاضله أقل من دقيقتين بيتجدد، والاستخدام بيتسجّل، والفشل بيفك القفل من غير ما يمسح الربط', async () => {
+  const w = linkWorld();
+  const ads = { platform: 'google', endpoint: 'google-ads-fetch', params: { customerId: '1111111111' } };
+  try {
+    // آخر استخدام من يومين: القراءة من الكاش بتحدّثه (من غيره المسح اليومي كان هيمسح ربط شغّال بعد ٦٠ يوم)
+    await seedLink(w, 'google', { usedAt: new Date(Date.now() - 2 * 86400000).toISOString() });
+    assertEquals((await linkCallAs(LV, 'store.fetch', ads))[0], 200);
+    assert(Date.parse(w.links.google.used_at) > Date.now() - 60000, 'used now: ' + w.links.google.used_at);
+    // ...ولو من دقيقة: مفيش كتابة (مرة في الساعة بالكتير)
+    const recent = new Date(Date.now() - 60000).toISOString();
+    await seedLink(w, 'google', { usedAt: recent });
+    await linkCallAs(LV, 'store.fetch', ads);
+    assertEquals(w.links.google.used_at, recent);
+    // مفتاح الكاش فاضله دقيقة: بيتجدد قبل ما يخلص وسط الطلب، والجديد عايش الساعة اللي المنصة إدّتها
+    await seedLink(w, 'google', { accessExp: Date.now() + 60000 });
+    w.workerCalls = [];
+    assertEquals((await linkCallAs(LV, 'store.fetch', ads))[0], 200);
+    assertEquals(w.workerCalls.map((c) => c.access ? 'cache' : 'renew'), ['renew']);
+    assert(Date.parse(w.links.google.access_exp) > Date.now() + 3500000, 'the new key lasts the hour: ' + w.links.google.access_exp);
+    // Cloudflare وقع في الكاش: «خطأ» مش أرقام فاضية
+    w.validAccess = 'ACCESS_A';
+    await seedLink(w, 'google');
+    w.upstream = { status: 500, body: { error: 'boom' } };
+    assertEquals(await linkCallAs(LV, 'store.fetch', ads), [502, { error: 'upstream' }]);
+    // التجديد فشل (مش رفض صلاحية): القفل بيتفك، والنسخة والإصدار زي ما هم — والربط باقي
+    await seedLink(w, 'google', { access: null, version: 4 });
+    const sealedBefore = w.links.google.sealed_ct;
+    assertEquals(await linkCallAs(LV, 'store.fetch', ads), [502, { error: 'upstream' }]);
+    assertEquals([w.links.google.refreshing_until, w.links.google.version, w.links.google.sealed_ct], [null, 4, sealedBefore], 'unlocked, nothing else changed');
+    w.upstream = undefined;
+    // الشبكة لـ Cloudflare وقعت وسط التجديد: نفس الكلام (من غير «مشغول» ٣٠ ثانية للفريق)، وفي الكاش كمان
+    w.workerDown = true;
+    assertEquals(await linkCallAs(LV, 'store.fetch', ads), [502, { error: 'upstream' }]);
+    assertEquals([w.links.google.refreshing_until, w.links.google.version], [null, 4]);
+    await seedLink(w, 'google');
+    assertEquals(await linkCallAs(LV, 'store.fetch', ads), [502, { error: 'upstream' }]);
+    w.workerDown = false;
+    // النسخة متتفكّش (مشفّرة لمتجر تاني): «اربط تاني» والقفل بيتفك — والربط مبيتمسحش (لو مفتاح الخادم اتغيّر غلط، الربط يرجع لما المفتاح يرجع)
+    await seedLink(w, 'google', { access: null, sealedFor: 'aaaaaaaa-8888-7777-6666-555555555555' });
+    w.workerCalls = [];
+    assertEquals(await linkCallAs(LV, 'store.fetch', ads), [409, { error: 'reconnect' }]);
+    assertEquals([w.links.google.refreshing_until, w.workerCalls.length], [null, 0]);
+  } finally { restoreFetch(); }
+});
+
+Deno.test('ربط المتجر: السباقات والمالك — الربط بيتشال وسط الانتظار، وإعادة الربط وسط تجديد قديم مبتتمسحش ولا يتكتب فوقها، وربط المالك القديم مبيتقريش', async () => {
+  const w = linkWorld();
+  const ads = { platform: 'google', endpoint: 'google-ads-fetch', params: { customerId: '1111111111' } };
+  try {
+    // جهاز تاني بيجدد، وأثناء الانتظار المالك ألغى الربط: «مش مربوط» مش «مشغول»
+    await seedLink(w, 'google', { access: null, refreshingUntil: new Date(Date.now() + 20000).toISOString() });
+    setSleepForTests(async () => { delete w.links.google; });
+    assertEquals(await linkCallAs(LV, 'store.fetch', ads), [404, { error: 'connection' }]);
+    setSleepForTests(() => Promise.resolve());
+    // المالك ربط تاني وسط تجديد قديم: الإصدار الجديد مختلف، فالتجديد القديم مبيكتبش فوق الربط الجديد…
+    await seedLink(w, 'google', { version: 1764300000000 });
+    const newRow = w.links.google, newCopy = { ...newRow };
+    await seedLink(w, 'google', { access: null, version: 1 });
+    const oldRow = { ...w.links.google };
+    w.onRenew = () => { w.links.google = newRow; };
+    assertEquals((await linkCallAs(LV, 'store.fetch', ads))[0], 200, 'the data from the old renewal is still right');
+    assertEquals(w.links.google, newCopy, 'the new link is not overwritten');
+    // …ولو المنصة رفضت المفتاح القديم: الربط الجديد مبيتمسحش
+    w.links.google = { ...oldRow };
+    w.refreshFails = true;
+    assertEquals(await linkCallAs(LV, 'store.fetch', ads), [409, { error: 'reconnect' }]);
+    assertEquals(w.links.google, newCopy, 'the new link is not deleted');
+    w.onRenew = undefined;
+    w.refreshFails = false;
+    // ربط المالك القديم (الملكية اتنقلت والمسح اتأخر): مبيتقريش، ومحدش يشوفه مربوط
+    await seedLink(w, 'google', { connectedBy: LM });
+    w.workerCalls = [];
+    assertEquals(await linkCallAs(LV, 'store.fetch', ads), [404, { error: 'connection' }]);
+    assertEquals(await linkCallAs(w.owner, 'store.link.accounts', { platform: 'google' }), [404, { error: 'connection' }]);
+    assertEquals([await hasLink(STORE, 'google'), w.workerCalls.length], [false, 0]);
+    // hasLink: منصات ربط المتجر بس (Meta مفيش)، ومتجر برقم صحيح بس
+    await seedLink(w, 'google');
+    w.links.meta = { ...w.links.google, platform: 'meta' };
+    assertEquals([await hasLink(STORE, 'google'), await hasLink(STORE, 'meta'), await hasLink('nope', 'google')], [true, false, false]);
+    delete w.links.meta;
+    // رقم المدير بشكله الصحيح بس (١٠ أرقام)
+    await setLinkLogin(STORE, '12345');
+    assertEquals(w.links.google.login_customer_id, null);
+    await setLinkLogin(STORE, '1234567890');
+    assertEquals(w.links.google.login_customer_id, '1234567890');
+  } finally { setSleepForTests((ms) => new Promise((ok) => setTimeout(ok, ms))); restoreFetch(); }
+});
+
+Deno.test('ربط المتجر: الربط والإلغاء — الطلب الناقص مبيوصلش Cloudflare، والإصدار جديد دايماً، ومفتاح المُشغّل الغلط بيتقري تاني، والإلغاء لمنصة واحدة وسطره بس لو كان فيه ربط', async () => {
+  const w = linkWorld();
+  const ads = { platform: 'google', endpoint: 'google-ads-fetch', params: { customerId: '1111111111' } };
+  try {
+    const go = { platform: 'google', code: 'CODE_1', redirectUri: 'https://adscenter.online/app', codeVerifier: 'v'.repeat(50) };
+    for (const bad of [{ ...go, redirectUri: undefined }, { ...go, codeVerifier: null }, { ...go, codeVerifier: 'v'.repeat(129) }, { ...go, code: 'c'.repeat(2049) }]) {
+      assertEquals(await linkCallAs(w.owner, 'store.connect', bad), [400, { error: 'request' }], JSON.stringify(bad).slice(0, 90));
+    }
+    assertEquals(w.workerCalls.length, 0, 'nothing reached Cloudflare');
+    // Cloudflare رد «تمام» من غير النسخة، أو الشبكة وقعت: مفيش حفظ ولا سطر في السجل
+    w.connectReply = { status: 200, body: { access: 'ACCESS_A' } };
+    assertEquals(await linkCallAs(w.owner, 'store.connect', go), [502, { error: 'upstream' }]);
+    w.connectReply = undefined;
+    w.workerDown = true;
+    assertEquals(await linkCallAs(w.owner, 'store.connect', go), [502, { error: 'upstream' }]);
+    w.workerDown = false;
+    assertEquals([w.links.google, w.audit], [undefined, undefined], 'nothing saved, nothing logged');
+    // الإصدار الجديد مختلف عن أي إصدار قديم ممكن تجديد قديم لسه شايله (مش ١)
+    assertEquals((await linkCallAs(w.owner, 'store.connect', go))[0], 200);
+    assert(Number(w.links.google.version) > 1e12, 'a fresh version: ' + w.links.google.version);
+    // مفتاح المُشغّل من Vault غلط: مفيش طلب لـ Cloudflare، والمحاولة الجاية بتقرا تاني
+    resetConnectForTests();
+    w.keyReply = 'short';
+    w.workerCalls = [];
+    assertEquals(await linkCallAs(LV, 'store.fetch', ads), [502, { error: 'upstream' }]);
+    assertEquals(w.workerCalls.length, 0);
+    w.keyReply = undefined;
+    assertEquals((await linkCallAs(LV, 'store.fetch', ads))[0], 200, 'read again after a failure');
+    // الإلغاء: Google بس، وSnapchat فاضل
+    await seedLink(w, 'snapchat');
+    const logged = w.audit!.length;
+    assertEquals(await linkCallAs(w.owner, 'store.disconnect', { platform: 'google' }), [200, { ok: true }]);
+    assertEquals([w.links.google, !!w.links.snapchat, w.audit!.length], [undefined, true, logged + 1], 'one platform only');
+    // إلغاء ربط مش موجود: تمام، من غير سطر في السجل
+    assertEquals(await linkCallAs(w.owner, 'store.disconnect', { platform: 'google' }), [200, { ok: true }]);
+    assertEquals(w.audit!.length, logged + 1, 'no log line for nothing');
+  } finally { restoreFetch(); }
+});
+
+Deno.test('ربط المتجر: اختيار حساب المتجر من غير مفتاح — Snapchat بأي أحرف بيتحفظ زي ما المنصة كتبته، وMeta لازم مفتاح (مفيش ربط متجر لـ Meta)', async () => {
+  const w = linkWorld({ accounts: {} });
+  try {
+    await seedLink(w, 'snapchat');
+    const r = await handleStoreAccount({ store: STORE, platform: 'snapchat', accountId: SNAP_ACCT.toUpperCase() }, w.owner, null);
+    assertEquals([r.status, (await r.json()).accounts], [200, { snapchat: SNAP_ACCT }]);
+    const m = await handleStoreAccount({ store: STORE, platform: 'meta', accountId: 'act_1' }, w.owner, null);
+    assertEquals([m.status, await m.json()], [400, { error: 'token' }]);
   } finally { restoreFetch(); }
 });
 
@@ -3858,7 +4298,7 @@ Deno.test('قرار العاجل — إعلانين بيهدروا في نفس �
 // قاعدة بيانات في الذاكرة بتفهم طلبات stores.ts بس (الفلاتر eq/is.null/gt/gte/or وselect المتداخل stores(...))، وحسابات الدخول، وResend
 type TeamDb = {
   users: Record<string, string>; access: Record<string, string>; stores: any[]; members: any[]; invites: any[]; audit: any[]; settings: any[];
-  userSettings: Record<string, any>; requests: Record<string, any>; mails: any[]; created: string[]; failMail?: boolean;
+  userSettings: Record<string, any>; requests: Record<string, any>; mails: any[]; created: string[]; failMail?: boolean; links?: any[];
 };
 function fakeTeam(seed: Partial<TeamDb>): TeamDb {
   // الدعوات مقفولة في النشر لحد قائمة «حسابات المتجر»: اختبارات الفريق بتشتغل وهي مفتوحة، واختبار «مقفولة» بيقفلها بنفسه
@@ -3932,6 +4372,14 @@ function fakeTeam(seed: Partial<TeamDb>): TeamDb {
     if (path === '/rest/v1/store_settings') { t.settings.push(body); return new Response(null, { status: 201 }); }
     // حسابات المتجر (store.list بيرجّعها لكل متجر): متاجر الفريق هنا ملهاش حسابات لسه
     if (path === '/rest/v1/store_accounts') return json([]);
+    // ربط المتجر بالمنصات (connect.ts): store.list بيقول المربوط بربط المالك دلوقتي بس، ونقل الملكية بيمسح ربط المالك القديم
+    if (path === '/rest/v1/store_connections') {
+      const ids = (/^in\.\((.*)\)$/.exec(u.searchParams.get('store_id') || '') || [])[1], sid = eq('store_id');
+      const notBy = (u.searchParams.get('connected_by') || '').replace(/^neq\./, '');
+      const hit = (t.links || []).filter((x) => (!sid || x.store_id === sid) && (!ids || ids.split(',').indexOf(x.store_id) > -1) && (!notBy || x.connected_by !== notBy));
+      if (method === 'DELETE') { t.links = (t.links || []).filter((x) => hit.indexOf(x) < 0); return json(hit.map((x) => ({ platform: x.platform }))); }
+      return json(hit.map((x) => { const s = t.stores.find((y) => y.id === x.store_id); return { ...x, stores: s ? { owner_id: s.owner_id } : null }; }));
+    }
     if (path === '/rest/v1/store_audit') { t.audit.push({ ...body, at: new Date().toISOString() }); return new Response(null, { status: 201 }); }
     if (path === '/rest/v1/user_settings') { const uid = eq('user_id'); return json(uid && t.userSettings[uid] ? [{ settings: t.userSettings[uid] }] : []); }
     if (path === '/rest/v1/pilot_requests') { const e = eq('email'); return json(e && t.requests[e] ? [t.requests[e]] : []); }
@@ -4055,6 +4503,29 @@ Deno.test('المتجر وفريقه: الصلاحيات — المالك وال
     assertEquals((await storeCall(t, MANAGER, 'store.delete', { name: 'متجر سارة الجديد' }))[0], 200);
     assertEquals([t.stores.length, t.members.length], [0, 0], 'the store and its team are gone');
     assertEquals(await storeCall(t, OWNER, 'store.other'), [404, { error: 'store' }]);
+  } finally { restoreDigestEnv(); }
+});
+
+// الموافقة على المنصة شخصية (٢٨ نوفمبر ٢٠٢٦): مفتاح المالك القديم مبيفضلش شغّال للمتجر بعد ما ينقل الملكية — حتى لو فضل مدير فيه
+Deno.test('ربط المتجر ونقل الملكية: النقل بيمسح ربط المالك القديم ويسجّله، والقائمة بتقول المربوط بربط المالك دلوقتي بس', async () => {
+  const t = teamWorld({ links: [{ store_id: TEAM_STORE, platform: 'google', connected_by: OWNER, connected_at: '2026-11-28T10:00:00Z' },
+    { store_id: TEAM_STORE, platform: 'snapchat', connected_by: OWNER, connected_at: '2026-11-28T11:00:00Z' }] });
+  try {
+    const before = await (await handleStores('store.list', {}, as(MANAGER, t), null)).json();
+    assertEquals(before.stores[0].links, { google: { at: '2026-11-28T10:00:00Z' }, snapchat: { at: '2026-11-28T11:00:00Z' } });
+    assertEquals((await storeCall(t, OWNER, 'store.transfer', { user: MANAGER }))[0], 200);
+    assertEquals(t.links, [], 'the old owner\'s key is not used any more');
+    assertEquals(t.audit.slice(-3).map((a) => [a.action, a.target]), [['transfer', 'manager@x.example'], ['disconnect', 'google'], ['disconnect', 'snapchat']]);
+    const after = await (await handleStores('store.list', {}, as(MANAGER, t), null)).json();
+    assertEquals(after.stores[0].links, {});
+    // ربط فضل من مالك قديم (المسح اتأخر): القائمة مبتقولش «مربوط»
+    t.links = [{ store_id: TEAM_STORE, platform: 'google', connected_by: OWNER, connected_at: '2026-11-28T12:00:00Z' },
+      { store_id: TEAM_STORE, platform: 'snapchat', connected_by: MANAGER, connected_at: '2026-11-28T13:00:00Z' }];
+    const odd = await (await handleStores('store.list', {}, as(MANAGER, t), null)).json();
+    assertEquals(odd.stores[0].links, { snapchat: { at: '2026-11-28T13:00:00Z' } });
+    // نقل تاني: ربط المالك الجديد نفسه (لو كان موجود) مبيتمسحش
+    assertEquals((await storeCall(t, MANAGER, 'store.transfer', { user: OWNER }))[0], 200);
+    assertEquals(t.links!.map((x) => x.platform), ['google'], 'the new owner\'s own link stays');
   } finally { restoreDigestEnv(); }
 });
 

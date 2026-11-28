@@ -20,6 +20,7 @@ import snapchatAdsFetch from '../api/snapchat-ads-fetch.js';
 import tiktokToken from '../api/tiktok-token.js';
 import tiktokAdsFetch from '../api/tiktok-ads-fetch.js';
 import digestFetch from '../api/digest-fetch.js';
+import storeFetch from '../api/store-fetch.js';
 import { loginUser, runnerKeyOk } from '../api/_login.js';
 
 // الـ endpoints المنشورة — discount متشال عن قصد مع صفحة الأسعار المخفية،
@@ -34,10 +35,11 @@ export const HANDLERS = {
   'tiktok-token': tiktokToken,
   'tiktok-ads-fetch': tiktokAdsFetch
 };
-// endpoints للمُشغّل بس (supabase/functions/sync/runner.ts — الملخص التلقائي لكل المنصات): مفيش دخول للأداة (مفيش مستخدم فاتح)،
-// والإثبات هيدر x-runner-key. POST بس
+// endpoints لخادمنا بس (supabase/functions/sync — الملخص التلقائي لكل المنصات، وربط المتجر من ٢٨ نوفمبر ٢٠٢٦): مفيش دخول للأداة هنا
+// (الخادم هو اللي اتأكد من صاحب الطلب ودوره)، والإثبات هيدر x-runner-key. POST بس
 export const RUNNER_HANDLERS = {
-  'digest-fetch': digestFetch
+  'digest-fetch': digestFetch,
+  'store-fetch': storeFetch
 };
 
 // التحويلات (permanent: true = 308، وfalse = 307)

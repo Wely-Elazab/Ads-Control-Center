@@ -21,7 +21,8 @@
 //                       مبالغ المشكلة بعد ما أيامها تكمل (اتعالجت من ٨ أيام أو أكتر، أو خلصت من غير تصرّف من يوم أو أكتر) — مرة واحدة
 import { USER_ID, db, reply } from './lib.ts';
 import { verifyAccount } from './settings.ts';
-import { storeFor, storeAccounts } from './stores.ts';
+import { storeFor, storeAccounts, LINK_PLATFORMS } from './stores.ts';
+import { hasLink } from './connect.ts';
 
 const AD_ID: Record<string, RegExp> = { meta: /^\d{1,30}$/, snapchat: /^[A-Za-z0-9-]{1,64}$/, google: /^\d{1,30}$/ };
 const KINDS = ['waste', 'loss'];
@@ -109,8 +110,17 @@ export async function handleEpisodes(action: string, body: any, userId: string, 
   if (typeof userId !== 'string' || !USER_ID.test(userId)) return reply(401, { error: 'login', code: 'LOGIN' }, origin);
   const store = await storeFor(userId, body && body.store);
   if (!store) return reply(404, { error: 'store' }, origin);
-  const acc = await verifyAccount(body, origin);
-  if (acc instanceof Response) return acc;
+  // الإثبات: مفتاح صاحب الطلب في المنصة بيوصل للحساب، أو — من غير مفتاح والمتجر مربوط في المنصة (connect.ts — المرحلة ٢) — العضو بيقرا
+  // الحساب ده أصلاً عن طريق ربط المتجر، فسجله من حقه (الحساب لازم يكون حساب المتجر — تحت)
+  let acc: { platform: string; id: string };
+  if (body && body.platformToken == null && LINK_PLATFORMS.indexOf(body.platform) > -1 && typeof body.accountId === 'string' &&
+      /^[A-Za-z0-9_-]{1,64}$/.test(body.accountId) && (await hasLink(store.id, body.platform))) {
+    acc = { platform: body.platform, id: body.accountId };
+  } else {
+    const v = await verifyAccount(body, origin);
+    if (v instanceof Response) return v;
+    acc = v;
+  }
   // حساب المتجر في المنصة بس («مثل ثندر» — ٢٨ نوفمبر ٢٠٢٦): حساب متجر تاني عند عضو مبيتسجّلش في سجل المتجر ده ولا بيتقري منه
   if ((await storeAccounts(store.id))[acc.platform] !== acc.id) return reply(409, { error: 'account' }, origin);
   const base = 'alert_episodes?store_id=eq.' + store.id + '&platform=eq.' + acc.platform + '&account_id=eq.' + encodeURIComponent(acc.id);

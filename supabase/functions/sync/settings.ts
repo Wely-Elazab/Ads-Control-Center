@@ -20,7 +20,8 @@
 //   settings.get ← { platform, accountId, platformToken }  → { settings | null }
 import { META_ID, UUID_SHAPE, USER_ID, db, rpc, reply, metaAccount } from './lib.ts';
 import { VALUE_CONSENT_FROM } from './join.ts';
-import { storeFor, canManage, storeAccounts, roleIn, audit } from './stores.ts';
+import { storeFor, canManage, storeAccounts, roleIn, audit, LINK_PLATFORMS } from './stores.ts';
+import { linkAccounts, setLinkLogin } from './connect.ts';
 
 const SNAP_API = 'https://adsapi.snapchat.com/v1';
 const SNAP_ID = new RegExp('^' + UUID_SHAPE + '$', 'i');   // نفس digest.ts — رقم حساب Snapchat معرّف UUID
@@ -366,14 +367,32 @@ export async function handleStoreAccount(body: any, userId: string, origin: stri
   const role = await roleIn(userId, store);
   if (!role) return reply(404, { error: 'store' }, origin);
   if (role !== 'owner') return reply(403, { error: 'role' }, origin);
-  const acc = await verifyAccount(body, origin);
-  if (acc instanceof Response) return acc;
+  // الإثبات: بمفتاح المالك الشخصي في المنصة (زي قبل)، أو — من غير مفتاح والمتجر مربوط في المنصة (connect.ts — المرحلة ٢) — بحسابات ربط
+  // المتجر نفسه: الحساب لازم يكون منها
+  let acc: { platform: string; id: string };
+  if (body.platformToken == null && LINK_PLATFORMS.indexOf(body.platform) > -1) {
+    const list = await linkAccounts(store, body.platform);
+    if (!list) return reply(404, { error: 'connection' }, origin);
+    const id = typeof body.accountId === 'string' ? body.accountId : '';
+    const hit = list.filter((x) => x.id === id || (body.platform === 'snapchat' && x.id.toLowerCase() === id.toLowerCase()))[0];
+    if (!hit) return reply(403, { error: 'not verified' }, origin);
+    acc = { platform: body.platform, id: hit.id };
+  } else {
+    const v = await verifyAccount(body, origin);
+    if (v instanceof Response) return v;
+    acc = v;
+  }
   const accounts = await storeAccounts(store);
   if (accounts[acc.platform] !== acc.id) {
     await db('store_accounts?on_conflict=store_id,platform', { method: 'POST', headers: { 'prefer': 'resolution=merge-duplicates,return=minimal' },
       body: JSON.stringify({ store_id: store, platform: acc.platform, account_id: acc.id, chosen_by: userId, chosen_at: new Date().toISOString() }) });
     await audit(store, userId, 'account', acc.platform);
     accounts[acc.platform] = acc.id;
+    // Google والمتجر مربوط: رقم المدير (MCC) اللي الربط بيوصل منه لحساب المتجر الجديد
+    if (acc.platform === 'google') {
+      const list = await linkAccounts(store, 'google');
+      if (list) { const hit = list.filter((x) => x.id === acc.id)[0]; await setLinkLogin(store, hit ? hit.loginCustomerId || null : null); }
+    }
   }
   return reply(200, { ok: true, accounts }, origin);
 }

@@ -1,0 +1,283 @@
+// ربط المتجر لـ Google وSnapchat (المرحلة ٢ — قرارات صاحب المنتج ٢٧–٢٨ نوفمبر ٢٠٢٦: المالك بس اللي بيربط، والفريق كله بيقرا عن طريق
+// خادمنا). التصميم: Live/audit/2026-11-27-team-design.md (القسم ١١).
+// المالك بيربط المتجر مرة لكل منصة بشاشة موافقة المنصة نفسها (مفتاح تجديد خاص بالمتجر — مش نسخة مفتاحه على جهازه، عشان لو المنصة
+// بدّلت المفتاح مع التجديد ميبوّظوش بعض): Cloudflare (Live/api/store-fetch.js) بيبدّل الكود ويرجّع نسخة مقفولة مربوطة بالمتجر، وبنشفّرها
+// تاني هنا (TOKEN_ENC_KEY — digest.ts seal) ونحفظها في store_connections. أي عضو بيقرا أرقام حساب المتجر بـ store.fetch: بنتأكد من
+// دوره (roleIn) وإن الطلب لحساب المتجر بس، ونبعت النسخة لـ Cloudflare يفتحها ويجدد وينفّذ نفس دالة الأداة. مفتاح المنصة عمره ما بيوصل
+// لمتصفح عضو (صلاحية Google Ads بتسمح بالتعديل).
+//   store.connect        ← { store, platform, code, redirectUri, codeVerifier? } → { ok, accounts }   المالك بس
+//   store.disconnect     ← { store, platform }                                                       المالك بس
+//   store.link.accounts  ← { store, platform } → { accounts }   المالك بس: حسابات ربط المتجر عشان يختار منها حساب المتجر
+//   store.fetch          ← { store, platform, endpoint, params } → { status, data }   أي عضو: حساب المتجر بس
+// مفتاح الجلسة (ساعة) بيتحفظ مشفّر كاش، فمعظم الطلبات من غير تجديد. والتجديد بقفل (refreshing_until + version): Snapchat ممكن تبدّل مفتاح
+// التجديد مع كل تجديد، فتجديدين مع بعض كان واحد منهم هيبوّظ التاني — اللي بعد القفل بيستنى ويقرا الكاش الجديد.
+// الموافقة على المنصة شخصية: الربط شغّال طول ما اللي ربطه هو مالك المتجر دلوقتي (connOf). نقل الملكية بيمسحه (stores.ts)، وحذف حسابه
+// بيمسحه (references auth.users)، والمسح اليومي بيمسح أي ربط فضل من مالك قديم (purge_store_data).
+//
+// مخاطرة متبقية (موثّقة في التصميم): أفعال Snapchat اللي بتجيب كائن برقمه (سجل التعديلات، والصور، والمنتجات، والمعاينات) مبتاخدش رقم
+// الحساب، فمنقدرش نربطها بحساب المتجر. اللي يجيب بيها كائن من حساب تاني عند اللي ربط المتجر (المالك نفسه) لازم يعرف رقمه بالظبط — والأداة
+// عمرها ما بتعرضه. Google كل أفعاله بحساب واحد (customerId) فمحمي بالكامل
+import { USER_ID, SITE, db, rpc, reply } from './lib.ts';
+import { seal, unseal } from './digest.ts';
+import { roleIn, storeAccounts, audit, LINK_PLATFORMS } from './stores.ts';
+const ENDPOINTS: Record<string, string[]> = { google: ['google-ads-fetch', 'google-diagnosis', 'google-list-accounts'], snapchat: ['snapchat-ads-fetch'] };
+const SNAP_ACTIONS = ['accounts', 'ads', 'changes', 'daily', 'thumbs', 'products', 'preview', 'diagnosis'];
+// أفعال Snapchat بحساب: رقم الحساب لازم يكون حساب المتجر
+const SNAP_BY_ACCOUNT = ['ads', 'daily', 'diagnosis'];
+const PARAMS_MAX = 16000, LOCK_MS = 30000, WAIT_MS = 700, WAIT_TRIES = 6, MARGIN_MS = 2 * 60000, TOUCH_MS = 3600000;
+const STORE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const GET = { method: 'GET' };
+const PATCH = (body: unknown, back = false) => ({ method: 'PATCH', headers: { 'prefer': back ? 'return=representation' : 'return=minimal' }, body: JSON.stringify(body) });
+let sleepFn = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+export function setSleepForTests(f: (ms: number) => Promise<unknown>) { sleepFn = f as (ms: number) => Promise<unknown>; }
+
+// مفتاح المُشغّل من Vault (runner_key_get — للخادم بس): نفس إثبات الملخص بالبريد عند Cloudflare (x-runner-key)
+let keyP: Promise<string> | null = null;
+function runnerKey(): Promise<string> {
+  if (!keyP) {
+    keyP = rpc('runner_key_get', {}).then((k: unknown) => {
+      if (typeof k !== 'string' || k.length < 32) throw new Error('runner key');
+      return k;
+    }).catch((e: unknown) => { keyP = null; throw e; });
+  }
+  return keyP;
+}
+export function resetConnectForTests() { keyP = null; }
+async function worker(body: Record<string, unknown>): Promise<{ status: number; body: any }> {
+  const r = await fetch(SITE + '/api/store-fetch', {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-runner-key': await runnerKey() }, body: JSON.stringify(body)
+  });
+  return { status: r.status, body: await r.json().catch(() => null) };
+}
+const NO_REPLY = { status: 0, body: null as any };
+// التشفير التاني مربوط بالمتجر والمنصة ونوع القيمة: النص المشفّر مينفعش يتفك لو اتنقل لمتجر تاني أو لعمود تاني
+export function linkAad(store: string, platform: string, kind: 'sealed' | 'access'): string { return 'store-link:' + kind + ':' + platform + ':' + store; }
+// الربط بس لو اللي ربطه لسه مالك المتجر — ربط مالك قديم (لو مسحه وقت النقل اتأخر) كأنه مش موجود
+async function connOf(store: string, platform: string): Promise<any | null> {
+  const r = await db('store_connections?store_id=eq.' + store + '&platform=eq.' + platform + '&select=*,stores(owner_id)', GET);
+  const j = await r.json().catch(() => null);
+  const row = Array.isArray(j) && j[0] ? j[0] : null;
+  return row && row.stores && typeof row.connected_by === 'string' && row.connected_by === row.stores.owner_id ? row : null;
+}
+const iso = (t: number) => new Date(t).toISOString();
+const where = (store: string, platform: string, version?: number) =>
+  'store_connections?store_id=eq.' + store + '&platform=eq.' + platform + (version != null ? '&version=eq.' + version : '');
+
+// ---------- القراءة بربط المتجر: الكاش، وإلا التجديد بقفل ----------
+type LinkOut = { status: number; data: unknown } | { error: string; http: number };
+async function cachedAccess(store: string, platform: string, c: any): Promise<string | null> {
+  if (!c || !c.access_ct || !c.access_iv || !(Date.parse(c.access_exp) > Date.now() + MARGIN_MS)) return null;
+  try { return await unseal(c.access_ct, c.access_iv, linkAad(store, platform, 'access')); } catch (_) { return null; }
+}
+async function touch(store: string, platform: string, c: any): Promise<void> {
+  if (Date.parse(c.used_at) > Date.now() - TOUCH_MS) return;
+  await db(where(store, platform), PATCH({ used_at: iso(Date.now()) })).catch(() => null);
+}
+async function lock(store: string, platform: string, version: number): Promise<boolean> {
+  const now = Date.now();
+  const r = await db(where(store, platform, version) + '&or=(refreshing_until.is.null,refreshing_until.lt.' + encodeURIComponent(iso(now)) + ')',
+    PATCH({ refreshing_until: iso(now + LOCK_MS) }, true)).catch(() => null);
+  const rows = r ? await r.json().catch(() => null) : null;
+  return Array.isArray(rows) && rows.length === 1;
+}
+async function unlock(store: string, platform: string, version: number): Promise<void> {
+  await db(where(store, platform, version), PATCH({ refreshing_until: null })).catch(() => null);
+}
+async function viaCache(base: Record<string, unknown>, store: string, platform: string, c: any): Promise<LinkOut | null> {
+  const access = await cachedAccess(store, platform, c);
+  if (!access) return null;
+  const w = await worker({ ...base, access }).catch(() => NO_REPLY);
+  if (w.status === 200 && w.body && w.body.code === 'ACCESS') return null;          // الكاش خلص قبل وقته: تجديد
+  if (w.status !== 200 || !w.body) return { error: 'upstream', http: 502 };
+  await touch(store, platform, c);
+  return { status: Number(w.body.status) || 502, data: w.body.data };
+}
+export async function linkCall(store: string, platform: string, conn: any, endpoint: string, params: Record<string, unknown>): Promise<LinkOut> {
+  const base = { op: 'fetch', platform, store, endpoint, params };
+  const fast = await viaCache(base, store, platform, conn);
+  if (fast) return fast;
+  let cur = conn;
+  for (let i = 0; !(await lock(store, platform, Number(cur.version))); i++) {
+    // جهاز تاني بيجدد دلوقتي: نستنى ونقرا الكاش الجديد اللي هيحفظه
+    if (i >= WAIT_TRIES) return { error: 'busy', http: 503 };
+    await sleepFn(WAIT_MS);
+    const fresh = await connOf(store, platform);
+    if (!fresh) return { error: 'connection', http: 404 };
+    if (Number(fresh.version) !== Number(cur.version)) {
+      const again = await viaCache(base, store, platform, fresh);
+      if (again) return again;
+    }
+    cur = fresh;
+  }
+  const v = Number(cur.version);
+  let sealed: string;
+  try { sealed = await unseal(cur.sealed_ct, cur.sealed_iv, linkAad(store, platform, 'sealed')); } catch (_) {
+    await unlock(store, platform, v);
+    return { error: 'reconnect', http: 409 };
+  }
+  // الشبكة وقعت والقفل ماسك: بيتفك تحت (upstream) — من غير ما الفريق يستنى ٣٠ ثانية «مشغول»
+  const w = await worker({ ...base, sealed }).catch(() => NO_REPLY);
+  // المنصة شالت الصلاحية، أو الربط عدّى عليه ٦٠ يوم من غير استخدام: الربط بيتشال والمالك يربط تاني
+  if (w.body && w.body.code === 'AUTH') {
+    await db(where(store, platform, v), { method: 'DELETE', headers: { 'prefer': 'return=minimal' } }).catch(() => null);
+    return { error: 'reconnect', http: 409 };
+  }
+  if (w.status !== 200 || !w.body || typeof w.body.sealed !== 'string' || typeof w.body.access !== 'string') {
+    await unlock(store, platform, v);
+    return { error: 'upstream', http: 502 };
+  }
+  const s = await seal(w.body.sealed, linkAad(store, platform, 'sealed'));
+  const a = await seal(w.body.access, linkAad(store, platform, 'access'));
+  const now = Date.now();
+  await db(where(store, platform, v), PATCH({
+    sealed_ct: s.ct, sealed_iv: s.iv, access_ct: a.ct, access_iv: a.iv, access_exp: iso(now + (Number(w.body.expiresIn) || 3600) * 1000),
+    refreshing_until: null, version: v + 1, used_at: iso(now)
+  })).catch(() => null);
+  return { status: Number(w.body.status) || 502, data: w.body.data };
+}
+
+// قائمة الحسابات بتاعة ربط المتجر (للمالك يختار منها): { id, name, loginCustomerId?, currency?, timeZone? } — أو null لو القراءة فشلت
+export async function linkAccounts(store: string, platform: string): Promise<{ id: string; name: string; loginCustomerId?: string | null }[] | null> {
+  const conn = await connOf(store, platform);
+  if (!conn) return null;
+  const out = await linkCall(store, platform, conn, platform === 'google' ? 'google-list-accounts' : 'snapchat-ads-fetch',
+    platform === 'google' ? {} : { action: 'accounts' });
+  if ('error' in out || out.status !== 200) return null;
+  const d: any = out.data;
+  if (platform === 'google') {
+    return (Array.isArray(d && d.accounts) ? d.accounts : []).filter((x: any) => x && typeof x.id === 'string')
+      .map((x: any) => ({ id: x.id, name: String(x.name || x.id), loginCustomerId: x.loginCustomerId || null }));
+  }
+  const list: { id: string; name: string }[] = [];
+  (Array.isArray(d && d.organizations) ? d.organizations : []).forEach((o: any) => {
+    const org = (o && o.organization) || o;
+    (Array.isArray(org && org.ad_accounts) ? org.ad_accounts : []).forEach((aa: any) => {
+      const acc = (aa && aa.ad_account) || aa;
+      if (acc && typeof acc.id === 'string') list.push({ id: acc.id, name: String(acc.name || acc.id) });
+    });
+  });
+  return list;
+}
+// قائمة الحسابات اللي الفريق بيشوفها بربط المتجر: حساب المتجر بس — باقي حسابات اللي ربط المتجر عمرها ما بتطلع. ولو القراءة فشلت: الرسالة
+// والرمز بس (خطأ Google لما كل الحسابات تفشل فيه أرقام حسابات اللي ربط المتجر — errors وinactive)
+export function onlyStoreAccount(platform: string, data: any, acct: string, ok = true): unknown {
+  if (!ok) return { error: data && typeof data.error === 'string' ? data.error : null, code: data && typeof data.code === 'string' ? data.code : null };
+  if (platform === 'google') {
+    const accounts = (Array.isArray(data && data.accounts) ? data.accounts : []).filter((x: any) => x && String(x.id) === acct);
+    // حساب المتجر نفسه لو مقفول على Google Ads: رقمه هو بس، عشان الفريق يعرف السبب بدل «مفيش حسابات»
+    const inactive = (Array.isArray(data && data.inactive) ? data.inactive : []).filter((x: any) => String(x) === acct);
+    return { accounts, errors: [], inactive };
+  }
+  let mine: any = null;
+  (Array.isArray(data && data.organizations) ? data.organizations : []).forEach((o: any) => {
+    const org = (o && o.organization) || o;
+    (Array.isArray(org && org.ad_accounts) ? org.ad_accounts : []).forEach((aa: any) => {
+      const acc = (aa && aa.ad_account) || aa;
+      if (acc && typeof acc.id === 'string' && acc.id.toLowerCase() === acct.toLowerCase()) mine = acc;
+    });
+  });
+  return { organizations: mine ? [{ organization: { ad_accounts: [{ ad_account: mine }] } }] : [] };
+}
+// المتجر مربوط في المنصة؟ (سجل «ما حققته» لعضو بيقرا عن طريق الربط — episodes.ts)
+export async function hasLink(store: string, platform: string): Promise<boolean> {
+  if (!STORE_ID.test(String(store)) || LINK_PLATFORMS.indexOf(platform) < 0) return false;
+  return !!(await connOf(store, platform).catch(() => null));
+}
+// رقم المدير (MCC) اللي ربط المتجر بيوصل منه لحساب المتجر في Google
+export async function setLinkLogin(store: string, login: string | null): Promise<void> {
+  await db(where(store, 'google'), PATCH({ login_customer_id: login && /^\d{10}$/.test(login) ? login : null })).catch(() => null);
+}
+
+// الطلب نفسه: حساب المتجر بس (Google: customerId — ورقم المدير من الربط؛ Snapchat: adAccountId لأفعال الحساب)، والقوائم بتتفلتر
+async function storeFetch(store: string, platform: string, body: any, origin: string | null): Promise<Response> {
+  const endpoint = body.endpoint, params = body.params;
+  if (ENDPOINTS[platform].indexOf(endpoint) < 0 || !params || typeof params !== 'object' || Array.isArray(params)) return reply(400, { error: 'request' }, origin);
+  let raw = '';
+  try { raw = JSON.stringify(params); } catch (_) { return reply(400, { error: 'request' }, origin); }
+  if (raw.length > PARAMS_MAX) return reply(400, { error: 'request' }, origin);
+  const p: Record<string, unknown> = JSON.parse(raw);
+  delete p.accessToken;
+  const acct = (await storeAccounts(store))[platform];
+  if (!acct) return reply(409, { error: 'account' }, origin);
+  const conn = await connOf(store, platform);
+  if (!conn) return reply(404, { error: 'connection' }, origin);
+  let filter = false;
+  if (platform === 'google') {
+    if (endpoint === 'google-list-accounts') filter = true;
+    else {
+      if (String(p.customerId || '').replace(/-/g, '') !== acct) return reply(409, { error: 'account' }, origin);
+      p.customerId = acct;
+      if (conn.login_customer_id) p.loginCustomerId = conn.login_customer_id; else delete p.loginCustomerId;
+    }
+  } else {
+    if (SNAP_ACTIONS.indexOf(String(p.action)) < 0) return reply(400, { error: 'request' }, origin);
+    if (p.action === 'accounts') filter = true;
+    else if (SNAP_BY_ACCOUNT.indexOf(String(p.action)) > -1 || p.adAccountId !== undefined) {
+      if (String(p.adAccountId || '').toLowerCase() !== acct.toLowerCase()) return reply(409, { error: 'account' }, origin);
+      p.adAccountId = acct;
+    }
+  }
+  const out = await linkCall(store, platform, conn, endpoint, p);
+  if ('error' in out) return reply(out.http, { error: out.error }, origin);
+  return reply(200, { status: out.status, data: filter ? onlyStoreAccount(platform, out.data, acct, out.status === 200) : out.data }, origin);
+}
+
+function str(v: unknown, max: number): string | null { return typeof v === 'string' && v.length > 0 && v.length <= max ? v : null; }
+
+export async function handleConnect(action: string, body: any, userId: string, origin: string | null): Promise<Response> {
+  if (typeof userId !== 'string' || !USER_ID.test(userId)) return reply(401, { error: 'login', code: 'LOGIN' }, origin);
+  const store = body && typeof body.store === 'string' ? body.store.toLowerCase() : '';
+  if (!STORE_ID.test(store)) return reply(404, { error: 'store' }, origin);
+  const role = await roleIn(userId, store);
+  if (!role) return reply(404, { error: 'store' }, origin);
+  const platform = body.platform;
+  if (LINK_PLATFORMS.indexOf(platform) < 0) return reply(400, { error: 'platform' }, origin);
+  if (action === 'store.fetch') return storeFetch(store, platform, body, origin);
+  // ربط المتجر وإلغاؤه وحساباته: المالك بس (قرار صاحب المنتج ٢٨ نوفمبر ٢٠٢٦)
+  if (role !== 'owner') return reply(403, { error: 'role' }, origin);
+
+  if (action === 'store.connect') {
+    const code = str(body.code, 2048), redirectUri = str(body.redirectUri, 512);
+    const verifier = body.codeVerifier === undefined ? undefined : str(body.codeVerifier, 128);
+    if (!code || !redirectUri || verifier === null) return reply(400, { error: 'request' }, origin);
+    const w = await worker({ op: 'connect', platform, store, code, redirectUri, ...(verifier ? { codeVerifier: verifier } : {}) }).catch(() => NO_REPLY);
+    if (w.status !== 200 || !w.body || typeof w.body.sealed !== 'string' || typeof w.body.access !== 'string') {
+      const c = w.body && w.body.code;
+      // NO_SCOPE = العلامة اتشالت من صلاحية Google Ads؛ NO_REFRESH = المنصة مدّتش مفتاح تجديد؛ AUTH = الكود اتستخدم أو انتهى
+      if (c === 'NO_SCOPE') return reply(403, { error: 'scope' }, origin);
+      if (c === 'NO_REFRESH') return reply(409, { error: 'refresh' }, origin);
+      if (c === 'AUTH') return reply(409, { error: 'code' }, origin);
+      return reply(502, { error: 'upstream' }, origin);
+    }
+    const s = await seal(w.body.sealed, linkAad(store, platform, 'sealed'));
+    const a = await seal(w.body.access, linkAad(store, platform, 'access'));
+    const now = Date.now();
+    await db('store_connections?on_conflict=store_id,platform', { method: 'POST', headers: { 'prefer': 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify({
+      store_id: store, platform, sealed_ct: s.ct, sealed_iv: s.iv, access_ct: a.ct, access_iv: a.iv,
+      access_exp: iso(now + (Number(w.body.expiresIn) || 3600) * 1000), login_customer_id: null, connected_by: userId,
+      connected_at: iso(now), used_at: iso(now), refreshing_until: null, version: now
+    }) });
+    await audit(store, userId, 'connect', platform);
+    // حسابات الربط عشان المالك يختار حساب المتجر منها — ولو حساب المتجر في Google موجود: رقم المدير اللي الربط بيوصل منه
+    const accounts = (await linkAccounts(store, platform)) || [];
+    if (platform === 'google') {
+      const acct = (await storeAccounts(store)).google, hit = acct ? accounts.filter((x) => x.id === acct)[0] : null;
+      await setLinkLogin(store, hit ? hit.loginCustomerId || null : null);
+    }
+    return reply(200, { ok: true, accounts }, origin);
+  }
+  if (action === 'store.disconnect') {
+    // سطر السجل بس لو كان فيه ربط فعلاً واتشال
+    const r = await db(where(store, platform) + '&select=platform', { method: 'DELETE', headers: { 'prefer': 'return=representation' } });
+    const gone = await r.json().catch(() => null);
+    if (Array.isArray(gone) && gone.length) await audit(store, userId, 'disconnect', platform);
+    return reply(200, { ok: true }, origin);
+  }
+  if (action === 'store.link.accounts') {
+    const accounts = await linkAccounts(store, platform);
+    if (!accounts) return reply(404, { error: 'connection' }, origin);
+    return reply(200, { accounts }, origin);
+  }
+  return reply(400, { error: 'action' }, origin);
+}
+
