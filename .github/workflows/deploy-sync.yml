@@ -40,8 +40,23 @@ jobs:
 
       # verify_jwt = false: الدالة بتعمل التحقق بنفسها (الدخول للأداة + صلاحية Meta — handler.ts)، وفيها عمليات عامة
       # (النبض، رابط الإيقاف، طلب الانضمام). --use-api: التجميع على خوادم Supabase من غير Docker
+      # العطل المؤقت عند Supabase بيتعاد لوحده: ٢٩ نوفمبر ٢٠٢٦ النشر وقع بـ «unexpected deploy status 502» من api.supabase.com (Cloudflare قال
+      # retryable وretry after 60)، والدالة فضلت على النسخة القديمة (ship.sh مبيستناش النشر ده). ٣ محاولات بينها دقيقة، ولـ 429/502/503/504
+      # بس — أي خطأ تاني (المفتاح، التجميع) بيقع على طول
       - name: Deploy sync
         run: |
           if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then echo "::error::SUPABASE_ACCESS_TOKEN secret is missing"; exit 1; fi
-          supabase functions deploy sync --project-ref "$PROJECT_REF" --no-verify-jwt --use-api
-          echo "::notice title=sync deployed::commit $GITHUB_SHA"
+          for i in 1 2 3; do
+            if supabase functions deploy sync --project-ref "$PROJECT_REF" --no-verify-jwt --use-api > deploy.log 2>&1; then
+              cat deploy.log
+              echo "::notice title=sync deployed::commit $GITHUB_SHA (try $i of 3)"
+              exit 0
+            fi
+            cat deploy.log
+            if [ "$i" -lt 3 ] && grep -qE 'unexpected deploy status (429|502|503|504)' deploy.log; then
+              echo "::warning title=Supabase temporary error::retrying in 60 s (try $i of 3)"
+              sleep 60
+              continue
+            fi
+            exit 1
+          done
