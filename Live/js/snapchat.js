@@ -577,15 +577,17 @@
     var state = params.get('state') || '';
     if (state.indexOf('snapchat') !== 0) return false;
     window.history.replaceState({}, document.title, window.location.pathname);
+    // «ربط المتجر» (المرحلة ٢): الكود لخادمنا يحفظه للمتجر (ui.js finishStoreLink)، مش ربط شخصي على الجهاز. العلامة بتتمسح في كل الأحوال،
+    // ولو الرجوع لمحاولة ربط متجر فالرفض بيظهر في بطاقة «المتجر وفريقه» كمان (ui.js storeLinkSay — سطر الحالة لوحده بيتكتب فوقه)
+    var linkStore = takeStoreLink('snapchat');
+    var say = function (m) { if (linkStore) storeLinkSay(m, true); else setStatus(m); };
     var oauthError = oauthErrorFromUrl(params);
-    if (oauthError) { setStatus(msg('s.oauthRejected', { platform: 'Snapchat', msg: oauthError })); return false; }
+    if (oauthError) { say(msg('s.oauthRejected', { platform: 'Snapchat', msg: oauthError })); return false; }
     if (!code) return false;
     if (!consumeOauthState('snapchat', state)) {
-      setStatus(msg('s.oauthMismatch', { platform: 'Snapchat' }));
+      say(msg('s.oauthMismatch', { platform: 'Snapchat' }));
       return false;
     }
-    // «ربط المتجر» (المرحلة ٢): الكود لخادمنا يحفظه للمتجر (ui.js finishStoreLink)، مش ربط شخصي على الجهاز
-    var linkStore = takeStoreLink('snapchat');
     if (linkStore) { finishStoreLink(linkStore, 'snapchat', code, null); return true; }
     exchangeSnapchatCode(code);
     return true;

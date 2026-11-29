@@ -15910,6 +15910,7 @@
         window.loadGoogleAdsForAccount = o.gads; window.loadSnapchatAdsForAccount = o.sads; window.loadGoogleAccounts = o.gacc; window.apiPost = o.api;
         window.connectStoreGoogle = o.cg; window.connectStoreSnapchat = o.cs; window.connectStoreMeta = o.cm; window.loadAdAccounts = o.macc; window.showView = o.view;
         storeLinkFor = {}; storeLinkBusy = {}; linkAccountsBusy = {};
+        teamNote = ''; teamNoteErr = false;   // نتيجة ربط المتجر في البطاقة (storeLinkSay) متعدّيش على اختبار تاني
         Object.keys(linkAccountsCache).forEach(function (k) { delete linkAccountsCache[k]; }); Object.assign(linkAccountsCache, o.cache);
         base();
       };
@@ -16179,23 +16180,56 @@
         markStoreLink(S1, 'snapchat');
         loginWithSnapchat();
         eq(takeStoreLink('snapchat'), null, 'a personal Snapchat connection clears it too');
+        // المالك رفض في شاشة المنصة وهو بيربط المتجر: الرفض في بطاقة «المتجر وفريقه» والإعدادات بتتفتح عليها (سطر الحالة لوحده بيتكتب
+        // فوقه بعد ثواني)، والعلامة بتتمسح. ربط شخصي اترفض: سطر الحالة بس زي الأول
+        var views = [];
+        window.showView = function (v) { views.push(v); };
+        var deny = function (p) { history.replaceState({}, document.title, location.pathname + '?error=access_denied&state=' + encodeURIComponent(newOauthState(p))); };
+        var rejected = function (p) { return msg('s.oauthRejected', { platform: p, msg: function () { return t('err.oauthDenied'); } })(); };
+        teamNote = ''; teamNoteErr = false;
+        markStoreLink(S1, 'google');
+        deny('google');
+        eq([checkGoogleRedirect(), teamNote, teamNoteErr, views, takeStoreLink('google')], [false, rejected('Google'), true, ['settings'], null], 'Google: in the store card');
+        teamNote = ''; teamNoteErr = false;
+        deny('google');
+        eq([checkGoogleRedirect(), connectStatus.textContent, teamNote, views.length, statusHelp.hidden], [false, rejected('Google'), '', 1, false], 'a personal Google login: the status line + help, as before');
+        markStoreLink(S1, 'snapchat');
+        deny('snapchat');
+        eq([checkSnapchatRedirect(), teamNote, teamNoteErr, views.length, takeStoreLink('snapchat')], [false, rejected('Snapchat'), true, 2, null], 'Snapchat: in the store card');
       } finally { back(); }
-      // رسائل فشل ربط المتجر: الصلاحية اتشالت، أو من غير صلاحية دائمة، أو غير كده
-      var reasons = { S: [403, 'scope'], R: [409, 'refresh'], X: [502, 'upstream'] };
-      return withStores({ 'store.connect': function (b) { return { reject: reasons[b.code][0], code: reasons[b.code][1] }; } }, function () {
+      // رسائل فشل ربط المتجر: الصلاحية اتشالت، أو من غير صلاحية دائمة، أو غير كده — في سطر الحالة وفي بطاقة المتجر، والنجاح كمان
+      var reasons = { S: [403, 'scope'], R: [409, 'refresh'], X: [502, 'upstream'] }, opened = [];
+      window.showView = function (v) { opened.push(v); };
+      var inCard = function (text, err) { eq([connectStatus.textContent, teamNote, teamNoteErr, opened.slice(-1)[0]], [text, text, err, 'settings']); };
+      return withStores({ 'store.connect': function (b) { return b.code === 'OK' ? { ok: true, accounts: [{ id: 'act_1', name: 'م' }] } : { reject: reasons[b.code][0], code: reasons[b.code][1] }; } }, function () {
         storeList = [{ id: S1, name: 'أ', role: 'owner', accounts: {}, links: {} }];
         activeStore = storeList[0];
         finishStoreLink(S1, 'google', 'S', null);
         return tick().then(tick).then(function () {
-          eq(connectStatus.textContent, msg('store.link.errScope', { platform: 'Google Ads' })());
+          inCard(msg('store.link.errScope', { platform: 'Google Ads' })(), true);
           finishStoreLink(S1, 'snapchat', 'R', null);
           return tick().then(tick);
         }).then(function () {
-          eq(connectStatus.textContent, msg('store.link.errRefresh', { platform: 'Snapchat' })());
+          inCard(msg('store.link.errRefresh', { platform: 'Snapchat' })(), true);
           finishStoreLink(S1, 'google', 'X', null);
           return tick().then(tick);
         }).then(function () {
-          eq(connectStatus.textContent, msg('store.link.err', { platform: 'Google Ads' })());
+          inCard(msg('store.link.err', { platform: 'Google Ads' })(), true);
+          finishStoreLink(S1, 'meta', 'OK', null);
+          return tick().then(tick);
+        }).then(function () {
+          inCard(msg('store.link.done', { platform: 'Meta' })(), false);
+          // البطاقة بتعرض الملاحظة أول ما قائمة المتاجر توصل (قبلها «جارٍ التحميل» بس)
+          var keepState = storeState;
+          storeState = 'ready';
+          try {
+            renderTeamCard();
+            var note = document.querySelector('#teamBody [role="status"]');
+            ok(!!note && note.textContent === teamNote && !note.classList.contains('err'), 'the success is shown in the card');
+            storeLinkSay(msg('store.link.err', { platform: 'Meta' }), true);
+            note = document.querySelector('#teamBody [role="status"]');
+            ok(!!note && note.textContent === msg('store.link.err', { platform: 'Meta' })() && note.classList.contains('err'), 'a failure is shown as an error');
+          } finally { storeState = keepState; }
         });
       }).then(restore, function (e) { restore(); throw e; });
     });
@@ -16313,19 +16347,24 @@
         // نفس الرابط تاني (الـ state اتستخدم): مفيش ربط تاني
         arrive('code=MC1&state=' + encodeURIComponent(state));
         eq([checkMetaRedirect(), finished.length, connectStatus.textContent], [false, 1, msg('s.oauthMismatch', { platform: 'Meta' })()]);
-        // state سليم بس من غير علامة «ربط المتجر» (المحاولة أقدم من نص ساعة): ابدأ تاني، مش ربط
+        // state سليم بس من غير علامة «ربط المتجر» (المحاولة أقدم من نص ساعة): ابدأ تاني، مش ربط — في سطر الحالة بس (مفيش محاولة ربط شغّالة)
+        teamNote = ''; teamNoteErr = false;
+        var views = [];
+        window.showView = function (v) { views.push(v); };
         arrive('code=MC2&state=' + encodeURIComponent(newOauthState('meta')));
-        eq([checkMetaRedirect(), finished.length], [false, 1]);
-        // العلامة موجودة بس الـ state مش اللي إحنا حاطّينه (رابط رجوع حد تاني فيه كوده — CSRF): مفيش ربط
+        eq([checkMetaRedirect(), finished.length, teamNote, views], [false, 1, '', []]);
+        // العلامة موجودة بس الـ state مش اللي إحنا حاطّينه (رابط رجوع حد تاني فيه كوده — CSRF): مفيش ربط، والسبب في بطاقة المتجر
         markStoreLink(S1, 'meta');
         newOauthState('meta');
         arrive('code=EVIL&state=meta.' + new Array(33).join('f'));
-        eq([checkMetaRedirect(), finished.length, connectStatus.textContent], [false, 1, msg('s.oauthMismatch', { platform: 'Meta' })()], 'a forged return link');
-        // المالك رفض في شاشة Meta: رسالتنا (مش النص اللي في الرابط)، والعلامة اتمسحت
+        var mismatch = msg('s.oauthMismatch', { platform: 'Meta' })();
+        eq([checkMetaRedirect(), finished.length, connectStatus.textContent, teamNote, teamNoteErr, views], [false, 1, mismatch, mismatch, true, ['settings']], 'a forged return link');
+        // المالك رفض في شاشة Meta: رسالتنا (مش النص اللي في الرابط) في سطر الحالة وفي بطاقة المتجر، والعلامة اتمسحت
         markStoreLink(S1, 'meta');
         arrive('error=access_denied&error_code=200&error_description=' + encodeURIComponent('كلّمنا على الرقم ده') + '&error_reason=user_denied&state=' + encodeURIComponent(newOauthState('meta')));
         eq([checkMetaRedirect(), finished.length, takeStoreLink('meta')], [false, 1, null]);
-        eq(connectStatus.textContent, msg('s.oauthRejected', { platform: 'Meta', msg: function () { return t('err.oauthDenied'); } })());
+        var denied = msg('s.oauthRejected', { platform: 'Meta', msg: function () { return t('err.oauthDenied'); } })();
+        eq([connectStatus.textContent, teamNote, teamNoteErr, views.length], [denied, denied, true, 2]);
         // رجوع منصة تانية: مش بتاع Meta، والرابط زي ما هو للي بعده
         arrive('code=G&state=google.x');
         eq([checkMetaRedirect(), location.search], [false, '?code=G&state=google.x']);

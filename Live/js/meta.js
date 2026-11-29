@@ -102,11 +102,13 @@
     if (state.indexOf('meta.') !== 0) return false;
     window.history.replaceState({}, document.title, window.location.pathname);   // وبيشيل #_=_ اللي Meta بتزوّده
     var linkStore = takeStoreLink('meta');   // بتتمسح في كل الأحوال
+    // محاولة «ربط متجر»: النتيجة في بطاقة «المتجر وفريقه» كمان (ui.js storeLinkSay — سطر الحالة لوحده بيتكتب فوقه)
+    var say = function (m) { if (linkStore) storeLinkSay(m, true); else setStatus(m); };
     var oauthError = oauthErrorFromUrl(params);
-    if (oauthError) { setStatus(msg('s.oauthRejected', { platform: 'Meta', msg: oauthError })); return false; }
+    if (oauthError) { say(msg('s.oauthRejected', { platform: 'Meta', msg: oauthError })); return false; }
     if (!code) return false;
     if (!consumeOauthState('meta', state) || !linkStore) {
-      setStatus(msg('s.oauthMismatch', { platform: 'Meta' }));
+      say(msg('s.oauthMismatch', { platform: 'Meta' }));
       return false;
     }
     finishStoreLink(linkStore, 'meta', code, null);

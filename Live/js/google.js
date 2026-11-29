@@ -120,15 +120,17 @@
     if (state.indexOf('google') !== 0) return false;
     window.history.replaceState({}, document.title, window.location.pathname);
     var verifier = takePkce();   // بيتمسح في كل الأحوال، حتى لو الرجوع اترفض تحت
+    // «ربط المتجر» (المرحلة ٢): الكود لخادمنا يحفظه للمتجر (ui.js finishStoreLink)، مش ربط شخصي على الجهاز. العلامة بتتمسح في كل الأحوال،
+    // ولو الرجوع لمحاولة ربط متجر فالرفض بيظهر في بطاقة «المتجر وفريقه» كمان (ui.js storeLinkSay — سطر الحالة لوحده بيتكتب فوقه)
+    var linkStore = takeStoreLink('google');
+    var say = function (m, o) { if (linkStore) storeLinkSay(m, true); else setStatus(m, o); };
     var oauthError = oauthErrorFromUrl(params);
-    if (oauthError) { setStatus(msg('s.oauthRejected', { platform: 'Google', msg: oauthError }), { help: 'google' }); return false; }
+    if (oauthError) { say(msg('s.oauthRejected', { platform: 'Google', msg: oauthError }), { help: 'google' }); return false; }
     if (!code) return false;
     if (!consumeOauthState('google', state)) {
-      setStatus(msg('s.oauthMismatch', { platform: 'Google' }));
+      say(msg('s.oauthMismatch', { platform: 'Google' }));
       return false;
     }
-    // «ربط المتجر» (المرحلة ٢): الكود لخادمنا يحفظه للمتجر (ui.js finishStoreLink)، مش ربط شخصي على الجهاز
-    var linkStore = takeStoreLink('google');
     if (linkStore) { finishStoreLink(linkStore, 'google', code, verifier); return true; }
     exchangeGoogleCode(code, verifier);
     return true;

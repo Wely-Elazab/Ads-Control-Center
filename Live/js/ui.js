@@ -662,7 +662,15 @@
     renderTeamCard();
     render();
   }
-  // الرجوع من شاشة موافقة المنصة بعلامة «ربط المتجر» (google.js / snapchat.js): الكود لخادمنا يحفظه للمتجر — للمالك بس (الخادم بيتأكد)
+  // نتيجة «ربط المتجر» بعد الرجوع من شاشة المنصة: في سطر الحالة وكمان في بطاقة «المتجر وفريقه» (والإعدادات بتتفتح عليها). سطر الحالة
+  // فوق الصفحة، وتحميل الإعلانات بيكتب فوقه بعد ثواني: رفض Meta لكود اتجرّب حي ٢٩ نوفمبر ٢٠٢٦ ظهر ثانية واختفى، فالمالك مكانش هيعرف
+  // إن الربط فشل. ملاحظة البطاقة بتفضل لحد إجراء تاني في البطاقة
+  function storeLinkSay(m, err) {
+    setStatus(m);
+    teamSay(typeof m === 'function' ? m() : String(m), err);
+    if (typeof showView === 'function') showView('settings');
+  }
+  // الرجوع من شاشة موافقة المنصة بعلامة «ربط المتجر» (google.js / snapchat.js / meta.js): الكود لخادمنا يحفظه للمتجر — للمالك بس (الخادم بيتأكد)
   function finishStoreLink(store, p, code, verifier) {
     setStatus(msg('store.link.finishing', { platform: PLATFORM_NAMES[p] }));
     var body = { action: 'store.connect', store: store, platform: p, code: code, redirectUri: oauthReturnUrl() };
@@ -671,14 +679,13 @@
       linkAccountsCache[p] = (Array.isArray(res && res.accounts) ? res.accounts : []).map(function (a) { return { value: String(a.id), label: String(a.name || a.id) }; });
       var s = storeList.filter(function (x) { return x.id === store; })[0];
       if (s) (s.links = s.links || {})[p] = { at: new Date().toISOString() };
-      setStatus(msg('store.link.done', { platform: PLATFORM_NAMES[p] }));
       // المالك بيكمّل في «حسابات المتجر» (يختار حساب المتجر لو لسه، ويشوف الربط)
-      if (typeof showView === 'function') showView('settings');
+      storeLinkSay(msg('store.link.done', { platform: PLATFORM_NAMES[p] }));
       syncStoreAccounts();
       renderTeamCard();
     }, function (e) {
       var k = e && e.code === 'scope' ? 'store.link.errScope' : (e && e.code === 'refresh' ? 'store.link.errRefresh' : 'store.link.err');
-      setStatus(msg(k, { platform: PLATFORM_NAMES[p] }));
+      storeLinkSay(msg(k, { platform: PLATFORM_NAMES[p] }), true);
     });
   }
   // حسابات ربط المتجر (للمالك يختار منها حساب المتجر — هو اللي ربط): مرة لكل منصة لحد ما الربط يتغيّر
@@ -795,6 +802,8 @@
   function teamButton(attr, key, armedKey, armed) {
     return '<button type="button" class="ghost-btn' + (armed ? ' armed' : '') + '" ' + attr + '>' + esc(t(armed ? armedKey : key)) + '</button>';
   }
+  // ملاحظة البطاقة (نتيجة آخر إجراء، ونتيجة «ربط المتجر» بعد الرجوع من المنصة — storeLinkSay)
+  function teamNoteHtml() { return teamNote ? '<p class="set-card-text' + (teamNoteErr ? ' err' : '') + '" role="status">' + esc(teamNote) + '</p>' : ''; }
   function renderTeamCard() {
     var body = document.getElementById('teamBody');
     if (!body) return;
@@ -806,7 +815,7 @@
         : '<p class="set-card-text">' + esc(t(storeCanCreate ? 'team.noStoreCreate' : 'team.noStore')) + '</p>' +
           (storeCanCreate ? '<div class="team-row"><input type="text" class="team-input" maxlength="80" data-team-new-name aria-label="' + esc(t('team.create.label')) + '" placeholder="' + esc(t('team.create.label')) + '">' +
             '<button type="button" class="stop-btn" data-team-create>' + esc(t('team.create.btn')) + '</button></div>' : '');
-      body.innerHTML = html + (teamNote ? '<p class="set-card-text' + (teamNoteErr ? ' err' : '') + '" role="status">' + esc(teamNote) + '</p>' : '');
+      body.innerHTML = html + teamNoteHtml();
       return;
     }
     // المتجر: الاسم أو اختيار من متاجره، والدور
@@ -822,7 +831,8 @@
     if (!teamData) {
       var shown = document.getElementById('viewSettings');
       if (shown && !shown.classList.contains('hidden')) loadTeam();
-      body.innerHTML = html + '<p class="set-card-text">' + esc(t('team.loading')) + '</p>';
+      // نتيجة «ربط المتجر» تحت حسابات المتجر على طول، من غير ما تستنى الأعضاء
+      body.innerHTML = html + teamNoteHtml() + '<p class="set-card-text">' + esc(t('team.loading')) + '</p>';
       return;
     }
     var manages = storeManages(), me = myEmail();
@@ -887,7 +897,7 @@
         '<div class="team-row"><input type="text" class="team-input" maxlength="80" data-team-new-name aria-label="' + esc(t('team.create.label')) + '" placeholder="' + esc(t('team.create.label')) + '">' +
         '<button type="button" class="stop-btn" data-team-create>' + esc(t('team.create.btn')) + '</button></div></details>';
     }
-    if (teamNote) html += '<p class="set-card-text' + (teamNoteErr ? ' err' : '') + '" role="status">' + esc(teamNote) + '</p>';
+    html += teamNoteHtml();
     body.innerHTML = html;
   }
   // «حسابات المتجر»: المالك بيختار حساب كل منصة من حساباته فيها (المنصة لازم تكون مربوطة عنده)؛ المدير والمشاهد بيشوفوها — واللي حساب المتجر
