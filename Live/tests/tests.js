@@ -16027,7 +16027,8 @@
           eq([pick.value, pick.options.length], ['1111111111', 2], 'the owner picks from the store link\'s accounts');
           ok(/ربط المتجر بـ Google Ads/.test(b.querySelector('.team-log').textContent), 'the log');
           // Meta (المرحلة ٣): زرار الربط، ومعاه إيه اللي المالك هيختاره في شاشة Meta
-          ok(!!b.querySelector('[data-team-link="meta"]') && /في شاشة Meta اختر نشاطك التجاري ثم حساب المتجر الإعلاني/.test(b.textContent), 'Meta: the button and what to pick');
+          ok(!!b.querySelector('[data-team-link="meta"]') && /في شاشة Meta اختر نشاطك التجاري، ثم اختر حساب المتجر الإعلاني من القائمة، ولا تختر «إنشاء حساب إعلاني جديد»/.test(b.textContent),
+            'Meta: the button and what to pick (the existing account, not Meta\'s default «Create a new Ad Account»)');
           b.querySelector('[data-team-link="snapchat"]').click();
           b.querySelector('[data-team-link="google"]').click();
           b.querySelector('[data-team-link="meta"]').click();
