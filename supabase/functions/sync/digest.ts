@@ -10,7 +10,8 @@
 
 import { GRAPH, META_APP_ID, META_ID, MAIL_REPLY_TO, SITE, TOKEN, UUID_SHAPE, USER_ID, db, rpc, metaAccount, reply, sendEmail, mailHtml, esc, stripHidden, unsubHeaders } from './lib.ts';
 
-const CONSENT_VERSION = '2026-10-31-snapchat';   // سياسة الخصوصية: ملخص لكل مستخدم بإعداداته وحساباته، وحسابات Snapchat فيه
+// سياسة الخصوصية: ملخص لكل مستخدم بإعداداته وحساباته، وحسابات Snapchat فيه، ومن ٢٩ نوفمبر ٢٠٢٦ حساب المتجر بربط المتجر (المرحلة ٤)
+const CONSENT_VERSION = '2026-11-29-store';
 // شكل المعرّف (UUID_SHAPE وUSER_ID) في lib.ts — تعريف واحد لكل الملفات
 const PLATFORMS = ['meta', 'snapchat', 'google', 'tiktok'];
 const ACCOUNT_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -169,14 +170,30 @@ async function digestOf(user: string): Promise<any | null> {
   const rows = await r.json();
   return Array.isArray(rows) && rows[0] ? rows[0] : null;
 }
-async function accountsOf(user: string): Promise<{ platform: string; account_id: string; name?: string | null }[]> {
-  const r = await db('user_digest_accounts?select=platform,account_id,name,added_at&user_id=eq.' + user + '&order=added_at.asc', { method: 'GET' });
+async function accountsOf(user: string): Promise<{ platform: string; account_id: string; name?: string | null; store_id?: string | null }[]> {
+  const r = await db('user_digest_accounts?select=platform,account_id,name,added_at,store_id&user_id=eq.' + user + '&order=added_at.asc', { method: 'GET' });
   const rows = await r.json();
   return Array.isArray(rows) ? rows : [];
 }
+// ---------- ربط المتجر (المرحلة ٤ — ٢٩ نوفمبر ٢٠٢٦، Live/audit/2026-11-27-team-design.md القسم ١٣) ----------
+// عضو في متجر مربوط بيشترك لنفسه من غير صلاحية على المنصة (via: 'store')، والمُشغّل بيقرا الحساب بربط المتجر طول ما هو عضو والحساب حساب
+// المتجر والربط شغّال. الدالتين من connect.ts (بيسجّلهم أول ما يتحمّل): الملف ده مبيستوردش connect.ts ولا stores.ts (stores.ts بيستورده — دايرة)
+//   proof  ← عضو في المتجر (أي دور) + الحساب حساب المتجر + المتجر مربوط → 'ok'، أو سبب الرفض
+//   source ← متجر بيتقري الحساب ده بربطه للمستخدم ده دلوقتي (أو null)
+export type StoreLinks = {
+  proof(user: string, store: unknown, platform: string, account: string): Promise<'ok' | 'store' | 'account' | 'connection'>;
+  source(user: string, platform: string, account: string, rowStore: string | null): Promise<string | null>;
+};
+let links: StoreLinks | null = null;
+export function setStoreLinks(l: StoreLinks | null) { links = l; }
+// المنصات اللي الملخص بيقراها بربط المتجر (Google في ٤ب — مش في المُشغّل لسه)
+const LINK_DIGEST = ['meta', 'snapchat'];
+const STORE_SHAPE = new RegExp('^' + UUID_SHAPE + '$', 'i');
+
 // اسم الحساب: Meta من ad_accounts (بيتحدّث مع كل مزامنة)، والباقي اللي اتحفظ مع الحساب في الملخص
 async function nameOf(a: { platform: string; account_id: string; name?: string | null }): Promise<string> {
-  return (a.platform === 'meta' ? await accountName(a.account_id) : a.name) || a.account_id;
+  // Meta بربط المتجر ممكن ميبقاش في ad_accounts (العضو مزامنش الحساب بمفتاحه) — الاسم اللي اتحفظ مع الحساب
+  return (a.platform === 'meta' ? (await accountName(a.account_id)) || a.name : a.name) || a.account_id;
 }
 function publicSettings(s: any) {
   return { email: s.email, enabled: s.enabled !== false, days: s.summary_days, hour: s.summary_hour, timezone: s.timezone, lang: s.lang };
@@ -190,7 +207,13 @@ async function tokensOf(user: string): Promise<Record<string, any>> {
   (Array.isArray(ss) ? ss : []).forEach((x: any) => { out[x.platform + ':' + x.account_id] = x; });
   return out;
 }
-// حالة الملخص اللي بترجع للأداة: الإعدادات، والحسابات (الاسم، وتاريخ انتهاء صلاحية القراءة، وهل فيها مشكلة)
+// الحساب بيتقري بربط متجر للمستخدم ده دلوقتي؟ (المرحلة ٤) — متجره أو null
+async function viaStoreOf(user: string, platform: string, account: string, rowStore: string | null | undefined): Promise<string | null> {
+  if (!links || LINK_DIGEST.indexOf(platform) < 0) return null;
+  return await links.source(user, platform, account, rowStore || null).catch(() => null);
+}
+// حالة الملخص اللي بترجع للأداة: الإعدادات، والحسابات (الاسم، وتاريخ انتهاء صلاحية القراءة، وهل فيها مشكلة). الحساب اللي بيتقري بربط
+// المتجر (viaStore): مفيش تاريخ انتهاء (الربط بيتجدد لوحده) ومفيش مشكلة طول ما الربط شغّال — والصلاحية الشخصية احتياط لو الربط وقف
 async function digestState(user: string): Promise<Record<string, unknown>> {
   const s = await digestOf(user);
   if (!s) return { settings: null, accounts: [] };
@@ -198,11 +221,33 @@ async function digestState(user: string): Promise<Record<string, unknown>> {
   const tokens = await tokensOf(user);
   const accounts = [];
   for (const a of list) {
-    const t = tokens[a.platform + ':' + a.account_id];
-    accounts.push({ platform: a.platform, accountId: a.account_id, name: a.platform === 'meta' ? (await accountName(a.account_id)) || null : a.name || null,
-      tokenExpiresAt: t ? t.expires_at : null, tokenProblem: !t || !!t.last_error });
+    const t = tokens[a.platform + ':' + a.account_id], via = await viaStoreOf(user, a.platform, a.account_id, a.store_id);
+    accounts.push({ platform: a.platform, accountId: a.account_id, name: a.platform === 'meta' ? (await accountName(a.account_id)) || a.name || null : a.name || null,
+      viaStore: !!via, tokenExpiresAt: via ? null : t ? t.expires_at : null, tokenProblem: !via && (!t || !!t.last_error) });
   }
   return { settings: publicSettings(s), accounts };
+}
+// العضو خرج من المتجر (اتشال أو ساب) أو المتجر اتمسح (stores.ts): حسابات المتجر ده بتخرج من ملخصه، إلا اللي ليه عليه صلاحية شخصية
+// محفوظة (حقه هو — بيكمّل بيها). آخر حساب = الملخص كله بيقف برسالة الإيقاف المعتادة (removeAccount). التصميم القسم ١٣، القرار ٣
+// أفضل جهد: الإزالة نفسها حصلت قبلها، فعطل هنا ميفشّلهاش — والأمان مش معتمد عليه (المُشغّل بيتأكد من العضوية عند كل فحص — connect.ts digestStoreFor)
+export async function dropStoreDigests(store: string, users: string[]): Promise<void> {
+  if (!STORE_SHAPE.test(String(store))) return;
+  for (const user of users) {
+    if (!USER_ID.test(String(user))) continue;
+    try {
+      const r = await db('user_digest_accounts?select=platform,account_id&user_id=eq.' + user + '&store_id=eq.' + store, { method: 'GET' });
+      const rows = await r.json().catch(() => null);
+      if (!Array.isArray(rows) || !rows.length) continue;
+      const tokens = await tokensOf(user);
+      for (const a of rows) {
+        const t = tokens[a.platform + ':' + a.account_id];
+        if (t && !t.last_error) continue;
+        if (await removeAccount(user, a.platform, a.account_id)) break;   // الملخص كله وقف (آخر حساب)
+      }
+    } catch (e) {
+      console.error('store digest cleanup failed', String((e as Error).message || e).slice(0, 160));
+    }
+  }
 }
 // أقصى عدد حسابات لكل منصة في ملخص المستخدم (قرار صاحب المنتج ٣١ أكتوبر ٢٠٢٦: «اجعلها اكبر عدد ممكن للحسابات لكل منصة... المهم انه
 // لا يحصل بينهم تعارض»): كل حساب بيتفحص لوحده (runner.ts digest_claim). Meta: حصة كل حساب إعلاني لوحده عند Meta، والحد المشترك للتطبيق
@@ -395,7 +440,8 @@ export async function handleDigest(action: string, body: any, origin: string | n
     const platform = body.platform === 'snapchat' ? 'snapchat' : 'meta';
     const account = typeof body.accountId === 'string' && (platform === 'meta' ? META_ID : SNAP_ID).test(body.accountId) ? body.accountId : null;
     const row = account ? (state.accounts as any[]).find((a) => a.platform === platform && a.accountId === account) : null;
-    const works = !row ? null : platform === 'meta' ? await storedTokenWorks(user, account as string) : !row.tokenProblem;
+    // بيتقري بربط المتجر = شغّال طول ما الربط شغّال (المرحلة ٤)
+    const works = !row ? null : row.viaStore ? true : platform === 'meta' ? await storedTokenWorks(user, account as string) : !row.tokenProblem;
     return reply(200, { ...state, current: account ? { platform, accountId: account, included: !!row, tokenWorks: works } : null }, origin);
   }
 
@@ -435,9 +481,13 @@ export async function handleDigest(action: string, body: any, origin: string | n
   }
 
   if (action === 'digest.disconnect') {
-    // «فصل» منصة في الأداة: كل حساباتها بتخرج من ملخص المستخدم وصلاحياتها بتتمسح (الملخص بيفضل لو فيه حسابات من منصات تانية)
+    // «فصل» منصة في الأداة: كل حساباتها بتخرج من ملخص المستخدم وصلاحياتها بتتمسح (الملخص بيفضل لو فيه حسابات من منصات تانية).
+    // إلا اللي بيتقري بربط المتجر (المرحلة ٤): «فصل» بيشيل ربطه الشخصي هو، وربط المتجر لسه شغّال للفريق كله
     const platform = body.platform === 'snapchat' ? 'snapchat' : 'meta';
-    const list = (await accountsOf(user)).filter((a) => a.platform === platform);
+    const list = [];
+    for (const a of await accountsOf(user)) {
+      if (a.platform === platform && !(await viaStoreOf(user, platform, a.account_id, a.store_id))) list.push(a);
+    }
     let stopped = false;
     for (const a of list) stopped = (await removeAccount(user, platform, a.account_id)) || stopped;
     if (platform === 'meta') await rpc('vault_user_delete', { p_user: user, p_account: null });
@@ -446,24 +496,36 @@ export async function handleDigest(action: string, body: any, origin: string | n
   }
 
   // باقي العمليات بالحساب المفتوح في الأداة وإثبات الوصول ليه: Meta = { accountId, token } — بنتأكد من Meta دلوقتي ونبدّله بمفتاح طويل.
-  // Snapchat = { platform: 'snapchat', accountId, sealed, name?, timezone? } — النسخة المقفولة (SNAP_ID فوق)، وSnapchat بتتأكد في أول فحص
+  // Snapchat = { platform: 'snapchat', accountId, sealed, name?, timezone? } — النسخة المقفولة (SNAP_ID فوق)، وSnapchat بتتأكد في أول فحص.
+  // ربط المتجر (المرحلة ٤) = { via: 'store', store, platform, accountId, name?, timezone? } — عضويته وحساب المتجر والربط هم الإثبات
+  // (links.proof)، ومفيش مفتاح منصة بيتحفظ له: المُشغّل بيقرا بالربط طول ما هو عضو
+  const viaStore = body.via === 'store';
   const platform = body.platform === undefined ? 'meta' : body.platform;
   if (platform !== 'meta' && platform !== 'snapchat') return reply(400, { error: 'platform' }, origin);
   const account = body.accountId;
   if (typeof account !== 'string' || !(platform === 'meta' ? META_ID : SNAP_ID).test(account)) return reply(400, { error: 'account' }, origin);
-  let acc: any = null;
-  if (platform === 'meta') {
+  let acc: any = null, linkStore: string | null = null;
+  if (viaStore) {
+    if (!links || LINK_DIGEST.indexOf(platform) < 0) return reply(400, { error: 'platform' }, origin);
+    const why = await links.proof(user, body.store, platform, account);
+    if (why !== 'ok') return reply(why === 'store' ? 404 : 409, { error: why }, origin);
+    linkStore = String(body.store).toLowerCase();
+  } else if (platform === 'meta') {
     if (typeof body.token !== 'string' || !TOKEN.test(body.token)) return reply(400, { error: 'token' }, origin);
     acc = await metaAccount(body.token, account);
     if (!acc) return reply(403, { error: 'not verified' }, origin);
   } else if (typeof body.sealed !== 'string' || body.sealed.length > 4096 || !SEALED.test(body.sealed)) return reply(400, { error: 'sealed' }, origin);
-  const name = platform === 'meta' ? (acc.name || null) : cleanName(body.name);
-  // يحفظ صلاحية الحساب للمستخدم ويرجّع تاريخ انتهائها (null = Meta رفضت التبديل)
-  const store = (): Promise<string | null> => platform === 'meta' ? storeToken(user, body.token, account) : storeSealed(user, platform, account, body.sealed);
-  // الحساب في الملخص (الاسم بيتحدّث لغير Meta — Meta اسمها من ad_accounts)
+  // الاسم: Meta من Meta نفسها (أو ad_accounts لو بربط المتجر)، والباقي زي ما الأداة شايفاه
+  const name = acc ? (acc.name || null) : platform === 'meta' ? (await accountName(account)) || cleanName(body.name) : cleanName(body.name);
+  // يحفظ صلاحية الحساب للمستخدم ويرجّع تاريخ انتهائها (null = Meta رفضت التبديل). بربط المتجر مفيش حاجة تتحفظ ('link' — الربط بيتجدد لوحده)
+  const store = (): Promise<string | null> => viaStore ? Promise.resolve('link')
+    : platform === 'meta' ? storeToken(user, body.token, account) : storeSealed(user, platform, account, body.sealed);
+  const expiry = (e: string) => e === 'link' ? null : e;
+  // الحساب في الملخص (الاسم بيتحدّث لغير Meta — Meta اسمها من ad_accounts). بربط المتجر: الاسم والمتجر بيتحدّثوا للمنصتين
   const saveAccount = () => db('user_digest_accounts?on_conflict=user_id,platform,account_id', {
-    method: 'POST', headers: { 'prefer': (platform === 'meta' ? 'resolution=ignore-duplicates' : 'resolution=merge-duplicates') + ',return=minimal' },
-    body: JSON.stringify(platform === 'meta' ? { user_id: user, platform, account_id: account } : { user_id: user, platform, account_id: account, name })
+    method: 'POST', headers: { 'prefer': (platform === 'meta' && !viaStore ? 'resolution=ignore-duplicates' : 'resolution=merge-duplicates') + ',return=minimal' },
+    body: JSON.stringify(viaStore ? { user_id: user, platform, account_id: account, name, store_id: linkStore }
+      : platform === 'meta' ? { user_id: user, platform, account_id: account } : { user_id: user, platform, account_id: account, name })
   });
 
   if (action === 'digest.refresh') {
@@ -471,8 +533,8 @@ export async function handleDigest(action: string, body: any, origin: string | n
     if (!has) return reply(200, { ok: true, enabled: false, hasDigest: !!(await digestOf(user)) }, origin);
     const expiresAt = await store();
     if (!expiresAt) return reply(502, { error: 'meta exchange' }, origin);
-    if (platform !== 'meta' && name) await saveAccount();
-    return reply(200, { ok: true, enabled: true, tokenExpiresAt: expiresAt }, origin);
+    if ((platform !== 'meta' || viaStore) && name) await saveAccount();
+    return reply(200, { ok: true, enabled: true, tokenExpiresAt: expiry(expiresAt) }, origin);
   }
 
   if (action === 'digest.add') {
@@ -496,8 +558,8 @@ export async function handleDigest(action: string, body: any, origin: string | n
     if (hour === null) return reply(400, { error: 'hour' }, origin);
     const expiresAt = await store();
     if (!expiresAt) return reply(502, { error: 'meta exchange' }, origin);
-    // توقيت الملخص: توقيت الحساب اللي اتفعّل بيه (Meta من Meta نفسها، وSnapchat زي ما الأداة شايفاه)
-    const askedTz = platform === 'meta' ? acc.timezone_name : cleanTz(body.timezone);
+    // توقيت الملخص: توقيت الحساب اللي اتفعّل بيه (Meta من Meta نفسها، وSnapchat — أو أي منصة بربط المتجر — زي ما الأداة شايفاه)
+    const askedTz = acc ? acc.timezone_name : cleanTz(body.timezone);
     const tz = typeof askedTz === 'string' && askedTz && (await tzKnown(askedTz)) ? askedTz : 'Asia/Riyadh';
     const row = { user_id: user, email, enabled: true, summary_days: days, summary_hour: hour, timezone: tz, lang: body.lang === 'en' ? 'en' : 'ar',
       consent_at: now, consent_version: CONSENT_VERSION, updated_at: now, last_summary_until: yesterdayIn(tz) };
@@ -506,7 +568,7 @@ export async function handleDigest(action: string, body: any, origin: string | n
     const names = [];
     for (const a of await accountsOf(user)) names.push(a.platform === platform && a.account_id === account && name ? name : await nameOf(a));
     await mailEnabled(user, names, row);
-    return reply(200, { ok: true, tokenExpiresAt: expiresAt, ...(await digestState(user)) }, origin);
+    return reply(200, { ok: true, tokenExpiresAt: expiry(expiresAt), ...(await digestState(user)) }, origin);
   }
 
   return reply(400, { error: 'action' }, origin);

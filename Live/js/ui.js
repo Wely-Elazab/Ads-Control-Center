@@ -2225,9 +2225,15 @@
   // الخادم ومتتفتحش غير في الـ Worker (api/digest-fetch.js). Meta الأول: التفعيل بأول حساب مفتوح، والباقي بزرار «أضف»
   // Snapchat: شكل UUID بالظبط زي الخادم (supabase/functions/sync/lib.ts UUID_SHAPE وapi/_input.js UUID) — المتساهل كان بيقبل ٣٦ شرطة
   var DIGEST_ID = { meta: /^act_\d{1,30}$/, snapchat: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i };
+  // ربط المتجر (المرحلة ٤ — ٢٩ نوفمبر ٢٠٢٦): جوّه متجر مربوط بالمنصة والحساب المفتوح حساب المتجر — أي عضو بيشترك لنفسه من غير صلاحية على
+  // المنصة: عضويته وحساب المتجر والربط هم الإثبات على الخادم (digest.ts via: 'store')، ومفيش مفتاح بيتبعت ولا بيتحفظ له
+  function digestViaStore(platform, accountId) {
+    return !!storeId() && storeHasLink(platform) && !!accountId && storeAccountOf(platform) === accountId;
+  }
   function digestOpen() {
     return ['meta', 'snapchat'].map(function (p) { return { platform: p, accountId: activeSources[p] }; }).filter(function (o) {
-      return DIGEST_ID[o.platform].test(o.accountId || '') && (o.platform === 'meta' ? !!metaAccessToken() : !!sealedFor(o.platform));
+      return DIGEST_ID[o.platform].test(o.accountId || '') &&
+        (digestViaStore(o.platform, o.accountId) || (o.platform === 'meta' ? !!metaAccessToken() : !!sealedFor(o.platform)));
     });
   }
   // مفتاح الحساب في digestKnown و«لاحقاً»: رقم Meta لوحده (زي قبل ٣١ أكتوبر — اللي ضغط «لاحقاً» ميتسألش تاني)، وغيره بالمنصة
@@ -2242,8 +2248,13 @@
   function digestProof(platform, accountId) {
     var id = accountId || activeSources[platform];
     if (!DIGEST_ID[platform] || !DIGEST_ID[platform].test(id || '')) return null;
+    var o = (platformOptions[platform] || []).filter(function (x) { return x.value === id; })[0];
+    // جوّه متجر مربوط: ربط المتجر قبل مفتاح الجهاز — نفس قاعدة الأداة (والمُشغّل بيقرا بالربط الأول برضه)
+    if (digestViaStore(platform, id)) {
+      return { via: 'store', store: storeId(), platform: platform, accountId: id, name: o ? acctName(o.label) : null, timezone: digestTz(platform, id) || null };
+    }
     if (platform === 'meta') { var token = metaAccessToken(); return token ? { token: token, accountId: id } : null; }
-    var sealed = sealedFor(platform), o = (platformOptions[platform] || []).filter(function (x) { return x.value === id; })[0];
+    var sealed = sealedFor(platform);
     return sealed ? { platform: platform, accountId: id, sealed: sealed, name: o ? acctName(o.label) : null, timezone: digestTz(platform, id) || null } : null;
   }
   // الطلبات اللي محتاجة إثبات الوصول (enable وadd وrefresh) بتاخد إثبات حساب المنصة دي (platform) — والباقي بدخول الأداة بس

@@ -22,7 +22,7 @@
 //   invite.accept       ← { t } → { ok, reset? }   العضوية بتتضاف؛ والبريد اللي مالوش دخول في الأداة بياخد دور «member» ورابط إنشاء
 //                         كلمة المرور (reset) — اللي دخل قبل كده بيدخل بكلمة مروره عادي
 import { USER_ID, SITE, db, rpc, reply, sendEmail, mailHtml, esc, authAdmin, stripHidden } from './lib.ts';
-import { cleanEmail } from './digest.ts';
+import { cleanEmail, dropStoreDigests } from './digest.ts';
 
 export type StoreRole = 'owner' | 'manager' | 'viewer';
 // الدعوات كانت مقفولة لحد «حسابات المتجر» (قرار صاحب المنتج ٢٨ نوفمبر ٢٠٢٦ — «الأساس الآن والدعوات بعد القائمة»): من غيرها العضو كان بيفتح
@@ -219,6 +219,8 @@ export async function handleStores(action: string, body: any, user: { id: string
   if (action === 'store.leave') {
     if (role === 'owner') return reply(409, { error: 'owner' }, origin);
     await db('store_members?store_id=eq.' + store + '&user_id=eq.' + user.id, DELETE);
+    // حسابات المتجر بتخرج من ملخصه بالبريد (إلا اللي ليه عليه صلاحية شخصية) — المرحلة ٤
+    await dropStoreDigests(store, [user.id]);
     await audit(store, user.id, 'leave', user.email);
     return reply(200, { ok: true }, origin);
   }
@@ -281,6 +283,7 @@ export async function handleStores(action: string, body: any, user: { id: string
     if (p.role === 'owner') return reply(409, { error: 'owner' }, origin);
     if (action === 'store.remove') {
       await db('store_members?store_id=eq.' + store + '&user_id=eq.' + target, DELETE);
+      await dropStoreDigests(store, [target]);   // ملخصه بالبريد: حسابات المتجر بتخرج (المرحلة ٤)
       await audit(store, user.id, 'remove', p.email);
       return reply(200, { ok: true }, origin);
     }
@@ -309,6 +312,9 @@ export async function handleStores(action: string, body: any, user: { id: string
     const s = await rows('stores?id=eq.' + store + '&select=name');
     const name = storeName(body.name);
     if (!s.length || !name || name !== s[0].name) return reply(400, { error: 'name' }, origin);
+    // قبل المسح (store_id في الملخص بيبقى null بعده): حسابات المتجر بتخرج من ملخص كل الفريق والمالك، إلا اللي ليهم عليه صلاحية شخصية
+    const team = (await rpc('store_people', { p_store: store })) || [];
+    await dropStoreDigests(store, team.map((x: any) => String(x.user_id)));
     await db('stores?id=eq.' + store + '&owner_id=eq.' + user.id, DELETE);
     return reply(200, { ok: true }, origin);
   }

@@ -6,7 +6,7 @@
 
 import { assert, assertEquals, assertMatch, assertRejects } from 'jsr:@std/assert@1';
 import { authAdmin, corsHeaders, db, esc, isAppAdmin, reply, sendEmail, str, stripHidden, unsubHeaders } from '../sync/lib.ts';
-import { MAX_PER_PLATFORM, SNAP_ID, cleanEmail, daysText, hourText, handleDigest, linkSig, longLived, sameString, seal, sealedAad, unseal } from '../sync/digest.ts';
+import { MAX_PER_PLATFORM, SNAP_ID, cleanEmail, daysText, dropStoreDigests, hourText, handleDigest, linkSig, longLived, sameString, seal, sealedAad, unseal } from '../sync/digest.ts';
 import { bearer, cleanCode, counterMissing, handleLogin, newCode, requireLogin, verifyJwt } from '../sync/auth.ts';
 import { handleMetaLink } from '../sync/metalink.ts';
 import {
@@ -19,7 +19,7 @@ import { amountsFinal, cleanAmounts, cleanDecisions, cleanOpen, decisionOk, hand
 import { handle } from '../sync/handler.ts';
 import { activationMail, adminMail, handleJoin, joinReminders } from '../sync/join.ts';
 import { TEAM, handleInvite, handleStores, inviteMail, newInviteToken, storeName, tokenHash } from '../sync/stores.ts';
-import { handleConnect, hasLink, linkAad, onlyStoreAccount, resetConnectForTests, setLinkLogin, setSleepForTests } from '../sync/connect.ts';
+import { digestStoreFor, handleConnect, hasLink, linkAad, onlyStoreAccount, resetConnectForTests, setLinkLogin, setSleepForTests } from '../sync/connect.ts';
 import { META_REFRESH_MS, metaBatch, metaDead, metaPath, metaQuery, onlyStoreMetaAccount, scrub } from '../sync/metastore.ts';
 
 // مفتاح تشفير تجريبي (٣٢ بايت) — بيتقري وقت أول استخدام، مش وقت الاستيراد
@@ -2058,7 +2058,10 @@ function restoreDigestEnv() { Deno.env.delete('RESEND_API_KEY'); restoreFetch();
 function fakeDigestDb() {
   const store = {
     digests: [] as any[], accounts: [] as any[], tokens: [] as any[], sealed: [] as any[], marks: 0, logs: [] as any[], mails: [] as any[], outboxCleared: [] as any[], mailFails: false,
-    names: { act_1: 'Store one', act_2: 'Store two' } as Record<string, string>, legacyOwner: {} as Record<string, string>
+    names: { act_1: 'Store one', act_2: 'Store two' } as Record<string, string>, legacyOwner: {} as Record<string, string>,
+    // المتاجر وربطها (المرحلة ٤ — links.proof وlinks.source من connect.ts بيقروها): { id, owner_id } و{ store_id, user_id, role }
+    // و{ store_id, platform, account_id } و{ store_id, platform, connected_by } — فاضية = مفيش متجر
+    stores: [] as any[], members: [] as any[], storeAccounts: [] as any[], links: [] as any[]
   };
   const q = (url: string) => new URLSearchParams(url.split('?')[1] || '');
   Deno.env.set('RESEND_API_KEY', 'test-resend-key');   // رسائل التأكيد بتروح لـ api.resend.com الوهمي تحت (بيتشال في restoreDigestEnv)
@@ -2116,8 +2119,8 @@ function fakeDigestDb() {
       }
     }
     if (url.indexOf('/rest/v1/user_digest_accounts') > -1) {
-      const plat = eqv(p, 'platform'), acc = eqv(p, 'account_id');
-      if (method === 'GET') return json(store.accounts.filter((a) => a.user_id === u));
+      const plat = eqv(p, 'platform'), acc = eqv(p, 'account_id'), sid = eqv(p, 'store_id');
+      if (method === 'GET') return json(store.accounts.filter((a) => a.user_id === u && (!sid || a.store_id === sid)));
       if (method === 'POST') {
         const had = store.accounts.find((a) => a.user_id === body.user_id && a.platform === body.platform && a.account_id === body.account_id);
         if (!had) store.accounts.push(body);
@@ -2135,10 +2138,121 @@ function fakeDigestDb() {
     if (url.indexOf('/rest/v1/send_log') > -1) { store.logs.push(body); return new Response(null, { status: 201 }); }
     if (url.indexOf('/rest/v1/ad_accounts') > -1) { const a = eqv(p, 'account_id') as string; return json(store.names[a] ? [{ name: store.names[a] }] : []); }
     if (url.indexOf('/rest/v1/digest_settings') > -1) { const a = eqv(p, 'account_id') as string; return json(store.legacyOwner[a] ? [{ user_id: store.legacyOwner[a] }] : []); }
+    // المتاجر وربطها (المرحلة ٤) — قراءة بس، بالفلاتر اللي connect.ts وstores.ts roleIn بيبعتوها
+    if (method === 'GET' && url.indexOf('/rest/v1/store_accounts') > -1) {
+      const sid = eqv(p, 'store_id'), plat = eqv(p, 'platform'), acc = eqv(p, 'account_id');
+      return json(store.storeAccounts.filter((x) => (!sid || x.store_id === sid) && (!plat || x.platform === plat) && (!acc || x.account_id === acc)));
+    }
+    if (method === 'GET' && url.indexOf('/rest/v1/store_members') > -1) {
+      return json(store.members.filter((x) => x.store_id === eqv(p, 'store_id') && x.user_id === eqv(p, 'user_id')).map((x) => ({ role: x.role })));
+    }
+    if (method === 'GET' && url.indexOf('/rest/v1/store_connections') > -1) {
+      const owner = (id: string) => (store.stores.find((s) => s.id === id) || {}).owner_id;
+      return json(store.links.filter((x) => x.store_id === eqv(p, 'store_id') && x.platform === eqv(p, 'platform')).map((x) => ({ ...x, stores: { owner_id: owner(x.store_id) } })));
+    }
+    if (method === 'GET' && url.indexOf('/rest/v1/stores?') > -1) {
+      return json(store.stores.filter((s) => s.id === eqv(p, 'id')).map((s) => ({ owner_id: s.owner_id })));
+    }
     throw new Error('unexpected fetch ' + method + ' ' + url);
   });
   return store;
 }
+Deno.test('الملخص بربط المتجر (المرحلة ٤): عضو بلا صلاحية في المنصة بيشترك لنفسه بعضويته وحساب المتجر والربط — مفيش مفتاح بيتحفظ له، والعضوية بتتأكد كل مرة، والخروج من المتجر بيخرّج الحساب', async () => {
+  const OWN = '11111111-2222-3333-4444-555555555555', MEM = '99999999-8888-7777-6666-555555555555', OUT = '55555555-4444-3333-2222-111111111111';
+  const ST = '0b0b0b0b-0000-4000-8000-000000000001', ST2 = '0b0b0b0b-0000-4000-8000-000000000002';
+  const SNAP = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const store = fakeDigestDb();
+  store.stores.push({ id: ST, owner_id: OWN }, { id: ST2, owner_id: OUT });
+  store.members.push({ store_id: ST, user_id: MEM, role: 'viewer' });
+  store.storeAccounts.push({ store_id: ST, platform: 'snapchat', account_id: SNAP }, { store_id: ST, platform: 'meta', account_id: 'act_1' });
+  store.links.push({ store_id: ST, platform: 'snapchat', connected_by: OWN }, { store_id: ST, platform: 'meta', connected_by: OWN });
+  const call = async (action: string, body: Record<string, unknown>, user: string | null) => {
+    const r = await handleDigest(action, body, null, user);
+    return { status: r.status, body: await r.json() };
+  };
+  const base = { via: 'store', store: ST, platform: 'snapchat', accountId: SNAP, name: 'Snap Shop', timezone: 'Asia/Riyadh' };
+  try {
+    // الإثبات: عضو في المتجر ده (أي دور)، والحساب حساب المتجر، والمتجر مربوط
+    assertEquals((await call('digest.enable', { ...base, store: ST2, email: 'm@x.com', consent: true }, MEM)), { status: 404, body: { error: 'store' } }, 'not a member of that store');
+    assertEquals((await call('digest.enable', { ...base, accountId: 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee', email: 'm@x.com', consent: true }, MEM)), { status: 409, body: { error: 'account' } });
+    const snapLink = store.links.splice(0, 1);
+    assertEquals((await call('digest.enable', { ...base, email: 'm@x.com', consent: true }, MEM)), { status: 409, body: { error: 'connection' } });
+    store.links.unshift(...snapLink);
+    assertEquals(store.digests.length, 0, 'nothing saved before a valid proof');
+    // التفعيل بربط المتجر: مفيش مفتاح بيتحفظ للعضو، والحساب في الملخص بمتجره
+    const en = await call('digest.enable', { ...base, email: 'm@x.com', consent: true, lang: 'ar' }, MEM);
+    assertEquals(en.status, 200);
+    assertEquals([store.sealed.length, store.tokens.length], [0, 0], 'no platform key stored for the member');
+    assertEquals(store.accounts.map((a) => [a.user_id, a.platform, a.account_id, a.store_id, a.name]), [[MEM, 'snapchat', SNAP, ST, 'Snap Shop']]);
+    assertEquals(en.body.accounts.map((a: any) => [a.viaStore, a.tokenProblem, a.tokenExpiresAt]), [[true, false, null]], 'read through the store link: no expiry, no problem');
+    assertEquals([en.body.tokenExpiresAt, store.digests[0].timezone], [null, 'Asia/Riyadh']);
+    // Meta بربط المتجر: الاسم من ad_accounts لو معروف، والتجديد مبيحفظش حاجة
+    const add = await call('digest.add', { via: 'store', store: ST, platform: 'meta', accountId: 'act_1', name: 'From the tool' }, MEM);
+    assertEquals(add.body.accounts.map((a: any) => [a.platform, a.name, a.viaStore]), [['snapchat', 'Snap Shop', true], ['meta', 'Store one', true]]);
+    // التجديد بربط المتجر: مبيحفظش مفتاح، وبيربط الصف بالمتجر واسمه (حساب كان اتضاف بالصلاحية الشخصية واتفتح جوّه المتجر المربوط)
+    const metaRow = store.accounts.find((a) => a.platform === 'meta');
+    Object.assign(metaRow, { store_id: null, name: null });
+    const ref = await call('digest.refresh', { via: 'store', store: ST, platform: 'meta', accountId: 'act_1' }, MEM);
+    assertEquals([ref.body.enabled, ref.body.tokenExpiresAt, store.tokens.length, metaRow.store_id, metaRow.name], [true, null, 0, ST, 'Store one']);
+    // digest.get: شغّال طول ما الربط شغّال (Meta كمان — من غير ما نسأل Meta عن مفتاح شخصي مش موجود)؛ الربط اتشال = مشكلة
+    assertEquals((await call('digest.get', { platform: 'snapchat', accountId: SNAP }, MEM)).body.current.tokenWorks, true);
+    assertEquals((await call('digest.get', { accountId: 'act_1' }, MEM)).body.current.tokenWorks, true, 'Meta through the link works');
+    // صلاحية شخصية كمان على نفس الحساب: بيتقري بالربط الأول، فمفيش تاريخ انتهاء يتعرض
+    store.sealed.push({ user: MEM, platform: 'snapchat', account: SNAP, expires_at: '2026-12-20T00:00:00Z' });
+    assertEquals((await call('digest.get', {}, MEM)).body.accounts[0].tokenExpiresAt, null, 'the link comes first — no expiry date shown');
+    store.sealed = [];
+    store.links = store.links.filter((l) => l.platform !== 'snapchat');
+    const g2 = await call('digest.get', { platform: 'snapchat', accountId: SNAP }, MEM);
+    assertEquals([g2.body.current.tokenWorks, g2.body.accounts[0].tokenProblem], [false, true], 'link gone = a problem');
+    // ربط اللي ربطه مبقاش المالك = كأنه مش موجود (connOf)
+    store.links.push({ store_id: ST, platform: 'snapchat', connected_by: OUT });
+    assertEquals((await call('digest.get', {}, MEM)).body.accounts[0].viaStore, false, 'a link by someone who is not the owner does not count');
+    store.links = store.links.filter((l) => l.connected_by !== OUT).concat([{ store_id: ST, platform: 'snapchat', connected_by: OWN }]);
+    assertEquals((await call('digest.get', {}, MEM)).body.accounts.map((a: any) => a.viaStore), [true, true]);
+    // «فصل» Snapchat الشخصي: الحساب اللي بيتقري بربط المتجر بيفضل في الملخص — ربط المتجر مش بتاعه يفصله
+    const dis = await call('digest.disconnect', { platform: 'snapchat' }, MEM);
+    assertEquals([dis.body.removed, store.accounts.filter((a) => a.user_id === MEM).length], [0, 2], 'the store link is not theirs to disconnect');
+    // العضو اتشال من المتجر: مبيتقريش بالربط من أول طلب (العضوية بتتأكد كل مرة، مش وقت الاشتراك بس)
+    const members = store.members;
+    store.members = [];
+    assertEquals((await call('digest.get', {}, MEM)).body.accounts.map((a: any) => a.viaStore), [false, false], 'no longer a member: no link');
+    store.members = members;
+    // التنظيف وقت الإزالة/المغادرة/حذف المتجر (stores.ts): حسابات المتجر بتخرج إلا اللي ليه عليها صلاحية شخصية، وآخر حساب = الملخص بيقف
+    store.sealed.push({ user: MEM, platform: 'snapchat', account: SNAP, expires_at: '2027-01-01T00:00:00Z' });
+    await dropStoreDigests(ST, [MEM]);
+    assertEquals(store.accounts.filter((a) => a.user_id === MEM).map((a) => a.platform), ['snapchat'], 'kept: the member\'s own Snapchat access');
+    store.sealed = [];
+    const before = store.mails.length;
+    await dropStoreDigests(ST, [MEM]);
+    assertEquals([store.accounts.filter((a) => a.user_id === MEM).length, store.digests.filter((d) => d.user_id === MEM).length], [0, 0], 'summary stopped');
+    assert(store.mails.length === before + 1 && /أوقفنا الملخص/.test(String(store.mails[before].html)), 'the usual stop mail');
+    // متجر غلط أو مستخدم غلط: مفيش حاجة بتحصل
+    await dropStoreDigests('not-a-store', [MEM]);
+    await dropStoreDigests(ST, ['nobody']);
+  } finally { restoreDigestEnv(); }
+});
+Deno.test('متجر الحساب للملخص (المرحلة ٤): الحساب نفسه في متجرين للمستخدم = أول متجر ربطه شغّال بالترتيب (متجر الصف، وبعدين اللي بيملكه، وبعدين اللي عضو فيه)، ومفيش ربط = الأول بدوره فيه', async () => {
+  const U = '99999999-8888-7777-6666-555555555555', OTHER = '55555555-4444-3333-2222-111111111111', NOBODY = '12121212-3434-4565-8787-909090909090';
+  const A = '0b0b0b0b-0000-4000-8000-0000000000a1', B = '0b0b0b0b-0000-4000-8000-0000000000b2', X = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const store = fakeDigestDb();
+  try {
+    // وكالة عملت متجر لعميلها (A — بتملكه)، والعميل دعاها لمتجره (B — مشاهد فيه)، والحساب نفسه في الاتنين
+    store.stores.push({ id: A, owner_id: U }, { id: B, owner_id: OTHER });
+    store.members.push({ store_id: B, user_id: U, role: 'viewer' });
+    store.storeAccounts.push({ store_id: A, platform: 'snapchat', account_id: X }, { store_id: B, platform: 'snapchat', account_id: X });
+    assertEquals(await digestStoreFor(U, 'snapchat', X, null), { store: A, role: 'owner' }, 'no link anywhere: the store they own (for the mail wording)');
+    assertEquals(await digestStoreFor(U, 'snapchat', X, B), { store: B, role: 'viewer' }, 'the summary row\'s store first');
+    // متجر العميل بس مربوط: بيتقري بربطه — مش «انقطع» لأن متجره هو مش مربوط
+    store.links.push({ store_id: B, platform: 'snapchat', connected_by: OTHER });
+    assertEquals(await digestStoreFor(U, 'snapchat', X, A), { store: B, role: 'viewer' }, 'a linked store wins over an unlinked one');
+    // الاتنين مربوطين: الترتيب
+    store.links.push({ store_id: A, platform: 'snapchat', connected_by: U });
+    assertEquals(await digestStoreFor(U, 'snapchat', X, null), { store: A, role: 'owner' }, 'both linked: the one they own');
+    assertEquals(await digestStoreFor(U, 'snapchat', X, B), { store: B, role: 'viewer' }, 'both linked: the summary row\'s store');
+    // مش عضو في أي منهم، أو منصة مبتتربطش، أو حساب فاضي
+    assertEquals([await digestStoreFor(NOBODY, 'snapchat', X, A), await digestStoreFor(U, 'tiktok', X, A), await digestStoreFor(U, 'snapchat', '', A)], [null, null, null]);
+  } finally { restoreDigestEnv(); }
+});
 Deno.test('الملخص لكل مستخدم: التفعيل بحساب Meta المفتوح، والإضافة لحد ٥، والإزالة، وكل مستخدم شايف ملخصه هو بس', async () => {
   const A = '11111111-2222-3333-4444-555555555555', B = '99999999-8888-7777-6666-555555555555';
   const T = 'TOKEN_abcdefghijklmnopqrstuvwxyz';
@@ -3040,10 +3154,12 @@ function metaRunData() {
 // ctl.activities = سجل التعديلات، ctl.objDaily = أرقام الحملات يوم بيوم (حصة التعديل من الإنفاق)، ctl.siteFail = طلب أرقام الموقع بيفشل
 // ctl.byId = إعلانات بتتجاب برقمها (طلب الدفعة POST / — graphBatch: صرفت في الأسبوع ومش في دفعة الشغّالة)
 function fakeMeta(data: { ads: Row[]; daily: Row[]; period?: Row[] }, seen: string[],
-  ctl: { account?: () => Response; activities?: Row[]; objDaily?: Row[]; siteFail?: boolean; byId?: Row[]; extraDaily?: Row[]; adsFail?: boolean }) {
+  ctl: { account?: () => Response; activities?: Row[]; objDaily?: Row[]; siteFail?: boolean; byId?: Row[]; extraDaily?: Row[]; adsFail?: boolean; deadToken?: string }) {
   return (url: string, init?: RequestInit): Response | null => {
     if (url.indexOf('https://graph.facebook.com/') !== 0) return null;
     const u = new URL(url), p = u.pathname.replace(/^\/v[\d.]+/, ''), q = u.searchParams;
+    // ctl.deadToken = مفتاح Meta رفضته (١٩٠) — ربط متجر انتهى أو اتلغى عند Meta (المرحلة ٤)
+    if (ctl.deadToken && q.get('access_token') === ctl.deadToken) { seen.push('graph ' + p + ' token=dead'); return json({ error: { message: 'Session has expired', code: 190 } }, 400); }
     if (p === '/' && init && init.method === 'POST') {
       const form = init.body as URLSearchParams, batch = JSON.parse(String(form.get('batch') || '[]')) as { relative_url: string }[];
       const ids = batch.map((b) => decodeURIComponent(b.relative_url.split('?')[0]));
@@ -3085,7 +3201,9 @@ function runState() {
       need_summary: null, need_monthly: null, edits_at: null, retry_after: null }] as Row[],
     user_settings: [{ user_id: RUN_U, settings: { acct: { 'meta:act_1': { maxCost: { purchase: 20 } } } } }] as Row[],
     user_alert_marks: [] as Row[], digest_outbox: [] as Row[], send_log: [] as Row[], ad_accounts: [{ platform: 'meta', account_id: 'act_1', name: 'Store One' }] as Row[],
-    feedback: [] as Row[]
+    feedback: [] as Row[],
+    // المتاجر وربطها (المرحلة ٤ — المُشغّل بيدوّر على متجر الحساب وربطه قبل الصلاحية الشخصية). فاضية = مفيش متجر للحساب
+    stores: [] as Row[], store_members: [] as Row[], store_accounts: [] as Row[], store_connections: [] as Row[]
   };
 }
 // كل اللي الاختبار محتاجه: الحالة، والطلبات اللي اتبعتت، والرسائل، وروابط الهبوط اللي اتفحصت، وأخطاء السجل. ctl = رد Meta للحساب والمفتاح
@@ -3093,7 +3211,8 @@ function runState() {
 async function runWorld() {
   const st = runState(), seen: string[] = [], mails: any[] = [], probes: string[] = [], vaultErrors: string[] = [], errs: string[] = [], claims: Row[] = [];
   const ctl: { account?: () => Response; vault: 'ok' | 'none' | 'garbage'; autoClaim?: boolean; activities?: Row[]; objDaily?: Row[]; siteFail?: boolean;
-    broken?: string[]; byId?: Row[]; extraDaily?: Row[]; expiresAt?: string; appUsage?: number; fail?: { table: string; method: string }; mailFails?: boolean; down?: Record<string, number[]>; adsFail?: boolean } = { vault: 'ok' };
+    broken?: string[]; byId?: Row[]; extraDaily?: Row[]; expiresAt?: string; appUsage?: number; fail?: { table: string; method: string }; mailFails?: boolean; down?: Record<string, number[]>; adsFail?: boolean;
+    deadToken?: string } = { vault: 'ok' };
   // claimArgs = المنصات اللي اتطلب حجز منها في كل مرة (حد Meta للتطبيق كله بيشيل Meta من الباقي)
   let autoClaims = 0;
   const claimArgs: string[][] = [];
@@ -3305,13 +3424,18 @@ async function snapWorld() {
   st.user_digest_accounts = [{ user_id: RUN_U, platform: 'snapchat', account_id: 'S1', name: 'Snap Store', checked_at: '2026-11-18T06:00:00.000Z', claimed_until: null,
     need_summary: null, need_monthly: null, edits_at: null, retry_after: null }];
   st.user_settings = [{ user_id: RUN_U, settings: { acct: { 'snapchat:S1': { maxCost: { purchase: 20 } } } } }];
-  const ctl: { worker?: (body: any) => Response; expired?: boolean; garbage?: boolean; payload: Row; periodShift?: 'since' | 'until' } = { payload: snapRunPayload() };
+  // noPersonal = مفيش نسخة شخصية محفوظة؛ storeAuth = Snapchat رفضت ربط المتجر وقت التجديد (الـ Worker بيرجّع AUTH — المرحلة ٤)
+  // storeStatus = رد Snapchat نفسها على طلب الربط (٤٠٣ = اللي ربط المتجر مبقاش شايف الحساب)
+  const ctl: { worker?: (body: any) => Response; expired?: boolean; garbage?: boolean; payload: Row; periodShift?: 'since' | 'until'; noPersonal?: boolean; storeAuth?: boolean;
+    storeStatus?: number } = { payload: snapRunPayload() };
   const aad = sealedAad(RUN_U, 'snapchat', 'S1'), first = await seal(SNAP_SEALED_1, aad), eng = await engineFiles();
   // النسخة المحفوظة: vault_sealed_rotate بيبدّلها زي قاعدة البيانات الحقيقية، فالفحص الجاي بياخد الجديدة
   let stored = { ct: first.ct, iv: first.iv };
   const rest = fakeRest(st, {
     digest_claim: () => { const a = claims.shift(); return a ? [a] : []; },
-    vault_sealed_get: (x) => (x.p_user === RUN_U && x.p_platform === 'snapchat' && x.p_account === 'S1'
+    // مفتاح المُشغّل عند Cloudflare (connect.ts runnerKey — ربط المتجر)
+    runner_key_get: () => 'runner-key-0123456789abcdef0123456789abcdef',
+    vault_sealed_get: (x) => (!ctl.noPersonal && x.p_user === RUN_U && x.p_platform === 'snapchat' && x.p_account === 'S1'
       // ctl.garbage = النسخة المحفوظة مبتتفكش (مفتاح التشفير اتغيّر أو الصف اتلخبط)
       ? [{ ciphertext: ctl.garbage ? 'AAAA' : stored.ct, iv: ctl.garbage ? 'BBBBBBBBBBBBBBBB' : stored.iv, expires_at: ctl.expired ? '2026-11-17T00:00:00Z' : '2027-01-15T00:00:00Z' }] : []),
     vault_sealed_rotate: (x) => { rotations.push(x); stored = { ct: x.p_cipher, iv: x.p_iv }; return null; },
@@ -3339,6 +3463,20 @@ async function snapWorld() {
       if (body.call.action === 'changes') return json({ status: 200, data: { changes: [], done: [] }, sealed: body.sealed });
       return json({ error: 'unexpected', code: 'SERVER' }, 500);
     }
+    // ربط المتجر (Live/api/store-fetch.js — المرحلة ٤): نفس دالة Snapchat بنفس الباراميترات؛ بالنسخة = تجديد (نسخة جديدة + مفتاح جلسة للكاش)،
+    // وبمفتاح الجلسة = الطلب بس. storeAuth = Snapchat رفضت الربط (AUTH — الربط بيتمسح)
+    if (url === 'https://adscenter.online/api/store-fetch') {
+      const body = JSON.parse(String(init && init.body)), p = body.params || {};
+      seen.push('store ' + p.action + ' ' + (body.sealed ? 'sealed=' + body.sealed : 'access=' + body.access) + ' store=' + body.store);
+      if (ctl.storeAuth && body.sealed) return json({ error: 'auth', code: 'AUTH' }, 401);
+      if (ctl.storeStatus) {
+        const no = { request_status: 'ERROR', debug_message: 'no access to this ad account' };
+        return json(body.sealed ? { status: ctl.storeStatus, data: no, sealed: 'store-sealed-2', access: 'store-access-1', expiresIn: 3600 } : { status: ctl.storeStatus, data: no });
+      }
+      const data = p.action === 'ads' && p.period && p.period.preset === 'custom' ? snapPeriodPayload(p.period.since, p.period.until)
+        : p.action === 'ads' ? ctl.payload : p.action === 'changes' ? { changes: [], done: [] } : { daily: [], dims: [], plat: null, numbers: null };
+      return json(body.sealed ? { status: 200, data, sealed: 'store-sealed-2', access: 'store-access-1', expiresIn: 3600 } : { status: 200, data });
+    }
     return eng(url) || json({ message: 'unexpected ' + url }, 500);
   });
   browserGuards();
@@ -3354,6 +3492,126 @@ async function withSnapWorld(fn: (w: Awaited<ReturnType<typeof snapWorld>>) => P
   console.error = (...a: unknown[]) => { w.errs.push(a.map(String).join(' ')); };
   try { await fn(w); } finally { console.error = realErr; restoreFetch(); undo(); }
 }
+// ---------- المُشغّل بربط المتجر (المرحلة ٤ — ٢٩ نوفمبر ٢٠٢٦، التصميم القسم ١٣) ----------
+const RUN_STORE = '0b0b0b0b-0000-4000-8000-0000000000aa', RUN_OTHER = '77777777-6666-5555-4444-333333333333';
+// صف ربط المتجر زي store_connections (ومعاه stores(owner_id) اللي connOf بيطلبه)
+async function linkRow(platform: string, secret: string, owner = RUN_U, extra: Row = {}): Promise<Row> {
+  const s = await seal(secret, linkAad(RUN_STORE, platform, 'sealed'));
+  return { store_id: RUN_STORE, platform, sealed_ct: s.ct, sealed_iv: s.iv, access_ct: null, access_iv: null,
+    access_exp: platform === 'meta' ? '2027-01-25T00:00:00.000Z' : '2026-01-01T00:00:00.000Z', login_customer_id: null, connected_by: owner,
+    connected_at: '2026-11-29T00:00:00.000Z', used_at: '2026-11-01T00:00:00.000Z', refreshing_until: null, version: 1, stores: { owner_id: owner }, ...extra };
+}
+// المتجر وحسابه: المستخدم مالكه، أو عضو فيه (role) والمالك حد تاني
+function storeOf(st: Row, platform: string, account: string, role: 'owner' | 'viewer' = 'owner') {
+  st.stores = [{ id: RUN_STORE, owner_id: role === 'owner' ? RUN_U : RUN_OTHER }];
+  st.store_members = role === 'owner' ? [] : [{ store_id: RUN_STORE, user_id: RUN_U, role }];
+  st.store_accounts = [{ store_id: RUN_STORE, platform, account_id: account }];
+}
+Deno.test('المُشغّل بربط المتجر لحساب Meta: بيقرا بمفتاح الربط من غير صلاحية شخصية (ومن غير رسالة «قرب ينتهي»)، وMeta رفضت الربط = بيتشال والصلاحية الشخصية في نفس الفحص، والربط وقف = «انقطع ربط متجرك»', async () => {
+  await withRunWorld(async (w) => {
+    // ١) المالك بيقرا بربط المتجر بس: مفيش صلاحية شخصية خالص
+    w.ctl.vault = 'none';
+    storeOf(w.st, 'meta', 'act_1');
+    w.st.store_connections = [await linkRow('meta', RUN_TOKEN)];
+    w.claim();
+    const r1 = await runAll('runner-key');
+    assertEquals(r1.outcomes, { 'meta:ok': 1 }, 'read through the store link — log: ' + w.errs.join(' | '));
+    assert(w.seen.indexOf('graph /act_1 token=true') > -1, 'Graph read with the store link key');
+    assert(w.st.store_connections[0].used_at > '2026-11-17', 'the summary counts as using the link: ' + w.st.store_connections[0].used_at);
+    assertEquals(w.st.user_alert_marks.filter((m) => m.kind === 'expiry').length, 0, 'no «access ends soon» for a link (it renews itself)');
+    // ٢) Meta رفضت مفتاح الربط (١٩٠): الربط بيتشال بإصداره، والصلاحية الشخصية بتتجرّب في نفس الفحص
+    w.ctl.deadToken = 'EAA-dead-store-link-token';
+    w.st.store_connections = [await linkRow('meta', 'EAA-dead-store-link-token')];
+    w.ctl.vault = 'ok';
+    w.claim();
+    const r2 = await runAll('runner-key');
+    assertEquals([r2.outcomes, w.st.store_connections.length], [{ 'meta:ok': 1 }, 0], 'link dropped, personal access used — log: ' + w.errs.join(' | '));
+    assert(w.seen.indexOf('graph /act_1 token=dead') > -1 && w.seen.lastIndexOf('graph /act_1 token=true') > w.seen.indexOf('graph /act_1 token=dead'), 'the link first, then the personal key');
+    // ٣) الربط وقف والمستخدم بيقرا بيه بس: رسالة «انقطع ربط متجرك» للمالك — مش «سجّل الدخول بحساب Meta»
+    w.ctl.vault = 'none';
+    w.st.user_alert_marks = [];
+    const before = w.mails.length;
+    w.claim();
+    const r3 = await runAll('runner-key');
+    assertEquals(r3.outcomes, { 'meta:lost': 1 });
+    const m = w.mails.slice(before).find((x) => /انقطع ربط متجرك بـ Meta/.test(String(x.subject)));
+    assert(!!m, 'the owner gets the store-link mail: ' + w.mails.slice(before).map((x) => x.subject).join(' | '));
+    assert(/«المتجر وفريقه»/.test(String(m.html)) && /ربط المتجر بـ Meta/.test(String(m.html)) && !/سجّل الدخول/.test(String(m.html)), 'reconnect the store in Settings');
+    // ٤) عضو (مش المالك): «يستطيع مالك المتجر إعادة الربط»
+    storeOf(w.st, 'meta', 'act_1', 'viewer');
+    w.st.user_alert_marks = [];
+    const b2 = w.mails.length;
+    w.claim();
+    await runAll('runner-key');
+    const m2 = w.mails.slice(b2).find((x) => /انقطع ربط المتجر بـ Meta/.test(String(x.subject)));
+    assert(!!m2 && /يستطيع مالك المتجر إعادة الربط/.test(String(m2.html)), 'the member is told the owner reconnects: ' + w.mails.slice(b2).map((x) => x.subject).join(' | '));
+    // ٥) عضو اتشال: مفيش ربط ليه (العضوية بتتأكد كل فحص) — والربط نفسه شغّال للفريق
+    w.st.store_connections = [await linkRow('meta', RUN_TOKEN, RUN_OTHER)];
+    w.st.store_members = [];
+    w.st.user_alert_marks = [];
+    w.claim();
+    const r5 = await runAll('runner-key');
+    assertEquals(r5.outcomes, { 'meta:lost': 1 }, 'not a member any more: no reading through the store link');
+    // ٦) عطل في قاعدة البيانات وقت البحث عن متجر الحساب: نعيد بعدين — مش «الوصول ضاع»
+    w.ctl.fail = { table: 'store_accounts', method: 'GET' };
+    w.st.user_alert_marks = [];
+    const b6 = w.mails.length;
+    w.claim();
+    const r6 = await runAll('runner-key');
+    assertEquals([r6.outcomes, w.mails.length - b6], [{ 'meta:meta-retry': 1 }, 0], 'a database hiccup is a retry, not a lost-access mail');
+  });
+});
+Deno.test('المُشغّل بربط المتجر لحساب Snapchat: بربط المتجر (نسخة المتجر وكاش الجلسة) من غير صلاحية شخصية، وSnapchat رفضت الربط = بيتمسح والنسخة الشخصية في نفس الفحص', async () => {
+  await withSnapWorld(async (w) => {
+    w.ctl.noPersonal = true;
+    storeOf(w.st, 'snapchat', 'S1');
+    w.st.store_connections = [await linkRow('snapchat', 'store-sealed-1')];
+    w.claim();
+    const r1 = await runAll('runner-key');
+    assertEquals(r1.outcomes, { 'snapchat:ok': 1 }, 'read through the store link — log: ' + w.errs.join(' | '));
+    const via = w.seen.filter((x) => x.indexOf('store ') === 0 || x.indexOf('worker ') === 0);
+    assertEquals(via, ['store ads sealed=store-sealed-1 store=' + RUN_STORE, 'store changes access=store-access-1 store=' + RUN_STORE],
+      'the store copy renews once, then the cached session — never the personal Worker path');
+    const row = w.st.store_connections[0];
+    assertEquals([row.version, await unseal(row.sealed_ct, row.sealed_iv, linkAad(RUN_STORE, 'snapchat', 'sealed')), row.refreshing_until], [2, 'store-sealed-2', null]);
+    // Snapchat رفضت الربط (AUTH وقت التجديد): الربط بيتمسح، والنسخة الشخصية بتتجرّب في نفس الفحص
+    w.ctl.noPersonal = false;
+    w.ctl.storeAuth = true;
+    w.st.store_connections = [await linkRow('snapchat', 'store-sealed-1')];
+    w.claim();
+    const r2 = await runAll('runner-key');
+    assertEquals([r2.outcomes, w.st.store_connections.length], [{ 'snapchat:ok': 1 }, 0], 'link dropped, personal copy used — log: ' + w.errs.join(' | '));
+    assert(w.seen.some((x) => x.indexOf('worker ads key=true user=true sealed=') === 0), 'then the personal Worker path');
+    // Snapchat ردّت ٤٠٣ على طلب الربط (اللي ربط المتجر مبقاش شايف الحساب): النسخة الشخصية في نفس الفحص — مش «حاول بعدين» للأبد
+    w.ctl.storeAuth = false;
+    w.ctl.storeStatus = 403;
+    w.st.store_connections = [await linkRow('snapchat', 'store-sealed-1')];
+    const n403 = w.seen.length;
+    w.claim();
+    const r403 = await runAll('runner-key');
+    assertEquals(r403.outcomes, { 'snapchat:ok': 1 }, 'a 403 through the link falls back to the personal copy — log: ' + w.errs.join(' | '));
+    assert(w.seen.slice(n403).some((x) => x.indexOf('store ads') === 0) && w.seen.slice(n403).some((x) => x.indexOf('worker ads') === 0), 'the link first, then the personal copy');
+    w.ctl.storeStatus = 0;
+    w.st.store_connections = [];
+    // مفيش ربط ولا نسخة شخصية: «انقطع ربط متجرك بـ Snapchat» للمالك
+    w.ctl.noPersonal = true;
+    w.st.user_alert_marks = [];
+    const before = w.mails.length;
+    w.claim();
+    const r3 = await runAll('runner-key');
+    assertEquals(r3.outcomes, { 'snapchat:lost': 1 });
+    assert(w.mails.slice(before).some((x) => /انقطع ربط متجرك بـ Snapchat/.test(String(x.subject))), w.mails.slice(before).map((x) => x.subject).join(' | '));
+    // كان عنده صلاحية شخصية (انتهت) ومفيش ربط: الرسالة العادية «افتح الأداة» — مش «ربط المتجر انقطع» (هو مكانش بيقرا بالربط)
+    w.ctl.noPersonal = false;
+    w.ctl.expired = true;
+    w.st.user_alert_marks = [];
+    const b4 = w.mails.length;
+    w.claim();
+    await runAll('runner-key');
+    const subj = w.mails.slice(b4).map((x) => String(x.subject));
+    assert(subj.some((x) => /توقف وصولنا إلى حساب/.test(x)) && !subj.some((x) => /ربط المتجر|ربط متجرك/.test(x)), 'the usual lost-access mail: ' + subj.join(' | '));
+  });
+});
 Deno.test('المُشغّل كله لحساب Snapchat: من الـ Worker بالنسخة المقفولة، والنسخة الجديدة بتتقفل وتتحفظ وتتبعت بعدها؛ الإعلان المهدر بيتحط في الطابور ويتبعت', async () => {
   await withSnapWorld(async (w) => {
     w.claim();
@@ -4557,6 +4815,8 @@ Deno.test('قرار العاجل — إعلانين بيهدروا في نفس �
 type TeamDb = {
   users: Record<string, string>; access: Record<string, string>; stores: any[]; members: any[]; invites: any[]; audit: any[]; settings: any[];
   userSettings: Record<string, any>; requests: Record<string, any>; mails: any[]; created: string[]; failMail?: boolean; links?: any[];
+  // تنظيف الملخص بالبريد (المرحلة ٤ — digest.ts dropStoreDigests): «المستخدم|المتجر» لكل طلب حسابات ملخص بمتجر
+  digestAsked?: string[];
 };
 function fakeTeam(seed: Partial<TeamDb>): TeamDb {
   // الدعوات مقفولة في النشر لحد قائمة «حسابات المتجر»: اختبارات الفريق بتشتغل وهي مفتوحة، واختبار «مقفولة» بيقفلها بنفسه
@@ -4639,6 +4899,8 @@ function fakeTeam(seed: Partial<TeamDb>): TeamDb {
       return json(hit.map((x) => { const s = t.stores.find((y) => y.id === x.store_id); return { ...x, stores: s ? { owner_id: s.owner_id } : null }; }));
     }
     if (path === '/rest/v1/store_audit') { t.audit.push({ ...body, at: new Date().toISOString() }); return new Response(null, { status: 201 }); }
+    // حسابات الملخص بالبريد بمتجر (dropStoreDigests): بنسجّل مين اتسأل عنه — منطق التنظيف نفسه مختبَر في اختبار الملخص بربط المتجر
+    if (path === '/rest/v1/user_digest_accounts' && method === 'GET') { (t.digestAsked = t.digestAsked || []).push(eq('user_id') + '|' + eq('store_id')); return json([]); }
     if (path === '/rest/v1/user_settings') { const uid = eq('user_id'); return json(uid && t.userSettings[uid] ? [{ settings: t.userSettings[uid] }] : []); }
     if (path === '/rest/v1/pilot_requests') { const e = eq('email'); return json(e && t.requests[e] ? [t.requests[e]] : []); }
     if (path === '/rest/v1/app_access') {
@@ -4748,18 +5010,25 @@ Deno.test('المتجر وفريقه: الصلاحيات — المالك وال
     assertEquals(t.audit.slice(-1)[0], { ...t.audit.slice(-1)[0], action: 'transfer', target: 'manager@x.example' });
     // المغادرة: العضو يمشي، والمالك لأ (ينقل الملكية الأول)
     assertEquals(await storeCall(t, MANAGER, 'store.leave'), [409, { error: 'owner' }]);
+    t.digestAsked = [];
     assertEquals((await storeCall(t, VIEWER, 'store.leave'))[0], 200);
     assertEquals(t.members.some((m) => m.user_id === VIEWER), false);
+    // ملخصه بالبريد: حسابات المتجر ده بتتشال (المرحلة ٤ — digest.ts dropStoreDigests)
+    assertEquals(t.digestAsked, [VIEWER + '|' + TEAM_STORE], 'leaving cleans the store accounts out of their email summary');
     // الإزالة: المدير (المالك القديم) بيشيل… والمالك ميتشالش
     t.members.push({ store_id: TEAM_STORE, user_id: VIEWER, role: 'viewer', created_at: new Date().toISOString() });
+    t.digestAsked = [];
     assertEquals((await storeCall(t, OWNER, 'store.remove', { user: VIEWER }))[0], 200, 'the old owner (now a manager) removes a viewer');
+    assertEquals(t.digestAsked, [VIEWER + '|' + TEAM_STORE], 'removal cleans the removed member\'s summary — not the remover\'s');
     assertEquals(await storeCall(t, OWNER, 'store.remove', { user: MANAGER }), [409, { error: 'owner' }]);
     assertEquals(await storeCall(t, OWNER, 'store.remove', { user: 'bad' }), [400, { error: 'user' }]);
     // الحذف: المالك بس، وبتأكيد اسم المتجر
     assertEquals(await storeCall(t, OWNER, 'store.delete', { name: 'متجر سارة الجديد' }), [403, { error: 'role' }], 'a manager cannot delete');
     assertEquals(await storeCall(t, MANAGER, 'store.delete', { name: 'اسم تاني' }), [400, { error: 'name' }]);
+    t.digestAsked = [];
     assertEquals((await storeCall(t, MANAGER, 'store.delete', { name: 'متجر سارة الجديد' }))[0], 200);
     assertEquals([t.stores.length, t.members.length], [0, 0], 'the store and its team are gone');
+    assertEquals(t.digestAsked.slice().sort(), [MANAGER + '|' + TEAM_STORE, OWNER + '|' + TEAM_STORE].sort(), 'deleting the store cleans everyone\'s summary first');
     assertEquals(await storeCall(t, OWNER, 'store.other'), [404, { error: 'store' }]);
   } finally { restoreDigestEnv(); }
 });

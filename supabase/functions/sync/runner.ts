@@ -22,6 +22,8 @@
 import { GRAPH, SITE, MAIL_REPLY_TO, db, rpc, esc, sendEmail, mailHtml, unsubHeaders } from './lib.ts';
 import { seal, unseal, sealedAad, stopUrl, accountName, daysText, hourText } from './digest.ts';
 import { joinReminders } from './join.ts';
+// ربط المتجر (المرحلة ٤ — ٢٩ نوفمبر ٢٠٢٦): الحساب بيتقري بربط متجر المستخدم عضو فيه، والصلاحية الشخصية احتياط (checkMetaAccount وcheckSnapAccount)
+import { connOf, digestStoreFor, dropLink, linkCall, metaToken as storeMetaToken, touch } from './connect.ts';
 
 const ENGINE_COMMIT = '97c9fcc93a9f14b0ec944876a6c5f384703fc35d';
 const ENGINE_FILES = ['i18n.js', 'alerts.js', 'core.js', 'diagnosis.js', 'meta.js', 'snapchat.js'];
@@ -772,6 +774,34 @@ export function connectionMail(platform: string, account: string, name: string, 
   ];
   return { subject, html: mailHtml(esc(subject), lines, en ? 'en' : 'ar'), text: plain(subject, lines) + '\n' + stop, stop };
 }
+// ربط المتجر وقف (المرحلة ٤) والمستخدم بيقرا الحساب ده بالربط بس: المالك يربط المتجر تاني من «الإعدادات» ← «المتجر وفريقه»، والعضو ميقدرش —
+// المالك هو اللي بيربط، وملخص العضو بيرجع لوحده بعدها (نصوص للاعتماد: Live/audit/2026-11-29-digest-store-texts.md)
+export function storeLinkMail(platform: string, account: string, name: string, en: boolean, stop: string, owner: boolean) {
+  const n = esc(name), app = appLink(platform, account), p = PLAT_NAME[platform] || platform;
+  const subject = owner
+    ? (en ? 'Your store\'s connection to ' + p + ' stopped — reconnect it to keep the summary' : 'انقطع ربط متجرك بـ ' + p + ' — أعد ربطه ليستمر الملخص')
+    : (en ? 'We lost access to ' + name + ' — the store\'s connection to ' + p + ' stopped' : 'توقف وصولنا إلى حساب ' + name + ' — انقطع ربط المتجر بـ ' + p);
+  const lines = en ? [
+    'Hello,',
+    owner
+      ? 'We can no longer read the figures of <strong>' + n + '</strong> through your store\'s connection to ' + p + ', most likely because the access was removed or expired. The summary and urgent alerts for this account are paused for you and your team.'
+      : 'We can no longer read the figures of <strong>' + n + '</strong> because the store\'s connection to ' + p + ' stopped. Your summary and urgent alerts for this account are paused.',
+    owner
+      ? 'To restore them, open ' + app + ', then "Settings" → "Store & team", and press "Connect the store to ' + p + '". The summary resumes automatically.'
+      : 'The store owner can reconnect it in the tool, and your summary will resume automatically — nothing to do on your side.',
+    'To stop your summary instead: <a href="' + stop + '">Stop</a>'
+  ] : [
+    'مرحباً،',
+    owner
+      ? 'لم نعد نستطيع قراءة أرقام حساب <strong>' + n + '</strong> عن طريق ربط متجرك بـ ' + p + '، غالباً لأن الصلاحية أُلغيت أو انتهت. لذلك توقّف الملخص والتنبيهات العاجلة لهذا الحساب مؤقتاً، لك ولفريقك.'
+      : 'لم نعد نستطيع قراءة أرقام حساب <strong>' + n + '</strong>، لأن ربط المتجر بـ ' + p + ' انقطع. لذلك توقّف ملخصك وتنبيهاتك العاجلة لهذا الحساب مؤقتاً.',
+    owner
+      ? 'لإعادتها: افتح ' + app + '، ثم «الإعدادات» ← «المتجر وفريقه»، واضغط «ربط المتجر بـ ' + p + '». يعود الملخص بعدها تلقائياً.'
+      : 'يستطيع مالك المتجر إعادة الربط من الأداة، وسيعود ملخصك بعدها تلقائياً دون أن تفعل شيئاً.',
+    'وإذا أردت إيقاف ملخصك نهائياً: <a href="' + stop + '">إيقاف الملخص والتنبيهات</a>'
+  ];
+  return { subject, html: mailHtml(esc(subject), lines, en ? 'en' : 'ar'), text: plain(subject, lines) + '\n' + stop, stop };
+}
 // Meta بتحدد مدة الصلاحية (نحو ٦٠ يوم). Snapchat: إحنا اللي بنحددها — ٦٠ يوم من آخر مرة العميل فتح الحساب ده في الأداة (digest.ts)
 export function expiryMail(platform: string, account: string, name: string, expiresAt: string, tz: string, en: boolean, stop: string) {
   const n = esc(name), app = appLink(platform, account), meta = platform === 'meta';
@@ -1073,8 +1103,9 @@ function blankResult(platform: string, account: string, name: string): AcctResul
   return { platform, account, name, outcome: 'error', section: null, keep: [], sentRows: [], summary: null, monthly: null };
 }
 
-// الوصول ضاع: رسالة واحدة وتذكير واحد بعد يومين (لكل حساب — رسالتها لوحدها زي الأول)
-async function lostAccess(s: Settings, res: AcctResult, marks: Record<string, Mark>, o: CheckOpts): Promise<AcctResult> {
+// الوصول ضاع: رسالة واحدة وتذكير واحد بعد يومين (لكل حساب — رسالتها لوحدها زي الأول). viaStore = المستخدم بيقرا الحساب ده بربط
+// متجر بس (مفيش صلاحية شخصية) والربط وقف — الرسالة عن ربط المتجر: المالك يربطه تاني، والعضو يستنى المالك (المرحلة ٤)
+async function lostAccess(s: Settings, res: AcctResult, marks: Record<string, Mark>, o: CheckOpts, viaStore: { store: string; role: string } | null = null): Promise<AcctResult> {
   const user = s.user_id, now = Date.now(), iso = new Date(now).toISOString();
   res.outcome = 'lost';
   const m = marks['connection|'];
@@ -1085,7 +1116,9 @@ async function lostAccess(s: Settings, res: AcctResult, marks: Record<string, Ma
     if (m && !m.resolved_at) await saveMarks(user, res.platform, res.account, [{ ...m, last_seen_at: iso }]);
     return res;
   }
-  if (await send(user, res.account, 'urgent', s.email, connectionMail(res.platform, res.account, res.name, s.lang === 'en', o.stop))) {
+  const mail = viaStore ? storeLinkMail(res.platform, res.account, res.name, s.lang === 'en', o.stop, viaStore.role === 'owner')
+    : connectionMail(res.platform, res.account, res.name, s.lang === 'en', o.stop);
+  if (await send(user, res.account, 'urgent', s.email, mail)) {
     await saveMarks(user, res.platform, res.account, [m && !m.resolved_at ? { ...m, last_sent_at: iso, last_seen_at: iso, times_sent: m.times_sent + 1 } : newMark('connection', '', iso)]);
   }
   return res;
@@ -1162,31 +1195,63 @@ async function summarySections(res: AcctResult, marks: Record<string, Mark>, can
 function checkUserAccount(s: Settings, a: DAcct, us: Record<string, unknown> | null, o: CheckOpts): Promise<AcctResult> {
   return a.platform === 'snapchat' ? checkSnapAccount(s, a, us, o) : checkMetaAccount(s, a, us, o);
 }
-async function checkMetaAccount(s: Settings, a: DAcct, us: Record<string, unknown> | null, o: CheckOpts): Promise<AcctResult> {
-  const user = s.user_id, account = a.account_id, en = s.lang === 'en', tz = s.timezone || 'UTC';
-  const res = blankResult('meta', account, (await accountName(account)) || account);
+// مصادر قراءة حساب Meta بالترتيب (المرحلة ٤): ربط المتجر (المستخدم عضو فيه وحسابه في Meta هو الحساب ده — digestStoreFor) ثم صلاحية المستخدم
+// الشخصية المحفوظة — نفس قاعدة الأداة جوّه متجر مربوط. كل مصدر بيرجّع المفتاح وتاريخ انتهائه (الربط: null — بيتجدد لوحده، فمفيش رسالة
+// «قرب ينتهي»)، وdrop = اللي بيتعمل لو Meta رفضته (الربط بيتشال بإصداره / الصلاحية بتتعلّم)، أو 'decrypt' (عطل عندنا)، أو null (مفيش)
+type MetaSrc = { token: string; expiresAt: string | null; drop: () => Promise<unknown> };
+async function metaStoreSrc(store: string, conn: any): Promise<MetaSrc | null> {
+  if (!conn) return null;
+  const tk = await storeMetaToken(store, conn).catch(() => 'reconnect' as const);
+  if (tk === 'reconnect') return null;
+  // الملخص استخدام للربط: المسح اليومي ميمسحش ربط فريقه بيقراه بالبريد بس
+  await touch(store, 'meta', conn).catch(() => null);
+  return { token: tk, expiresAt: null, drop: () => dropLink(store, 'meta', Number(conn.version)) };
+}
+async function metaPersonalSrc(user: string, account: string): Promise<MetaSrc | 'decrypt' | null> {
   const rows = await rpc('vault_user_get', { p_user: user, p_account: account });
   const t = Array.isArray(rows) && rows[0] ? rows[0] : null;
-  const marks = await marksOf(user, 'meta', account);
-  if (!t) return await lostAccess(s, res, marks, o);
-  let token = '';
-  try { token = await unseal(t.ciphertext, t.iv, account); } catch (_) {
+  if (!t) return null;
+  try {
+    const token = await unseal(t.ciphertext, t.iv, account);
+    return { token, expiresAt: t.expires_at, drop: () => rpc('vault_user_mark_error', { p_user: user, p_account: account, p_error: 'meta rejected stored token' }) };
+  } catch (_) {
     // عطل عندنا (مفتاح التشفير اتغيّر؟) مش عند العميل — منبعتلوش حاجة
     await rpc('vault_user_mark_error', { p_user: user, p_account: account, p_error: 'decrypt failed' });
-    res.outcome = 'decrypt-failed';
-    return res;
+    return 'decrypt';
   }
-  metaToken = token;
+}
+async function checkMetaAccount(s: Settings, a: DAcct, us: Record<string, unknown> | null, o: CheckOpts): Promise<AcctResult> {
+  const user = s.user_id, account = a.account_id, en = s.lang === 'en', tz = s.timezone || 'UTC';
+  const res = blankResult('meta', account, (await accountName(account)) || a.name || account);
+  const marks = await marksOf(user, 'meta', account);
+  // متجر الحساب وربطه — عطل في قاعدة البيانات = نعيد بعدين (مش «الوصول ضاع» لعضو بيقرا بالربط بس)
+  let sf: { store: string; role: string } | null = null, conn: any = null;
+  try {
+    sf = await digestStoreFor(user, 'meta', account, a.store_id);
+    conn = sf ? await connOf(sf.store, 'meta') : null;
+  } catch (_) { res.outcome = 'meta-retry'; return res; }
   usage = freshUsage();
   try {
-    const { acct, fail } = await accountOrFail(account);
-    if (fail === 'retry') { res.outcome = 'meta-retry'; return res; }
+    let acct: Acct | undefined, expiresAt: string | null = null, decrypt = false, personal = false;
+    const sources: (() => Promise<MetaSrc | 'decrypt' | null>)[] = sf && conn ? [() => metaStoreSrc((sf as { store: string }).store, conn)] : [];
+    sources.push(async () => { const p = await metaPersonalSrc(user, account); personal = !!p; return p; });
+    for (const next of sources) {
+      const src = await next();
+      if (src === 'decrypt') { decrypt = true; continue; }
+      if (!src) continue;
+      metaToken = src.token;
+      const got = await accountOrFail(account);
+      if (got.fail === 'retry') { res.outcome = 'meta-retry'; return res; }
+      if (got.acct) { acct = got.acct; expiresAt = src.expiresAt; break; }
+      await src.drop();
+    }
     if (!acct) {
-      await rpc('vault_user_mark_error', { p_user: user, p_account: account, p_error: 'meta rejected stored token' });
-      return await lostAccess(s, res, marks, o);
+      if (decrypt) { res.outcome = 'decrypt-failed'; return res; }
+      // المستخدم بيقرا بربط المتجر بس (مفيش صلاحية شخصية خالص) والربط وقف: رسالة «ربط المتجر انقطع» (للمالك: اربطه تاني؛ للعضو: المالك يربطه)
+      return await lostAccess(s, res, marks, o, sf && !personal ? sf : null);
     }
     res.name = acct.name || account;
-    const keep = await accessMarks(s, res, marks, t.expires_at, acct.timezone_name || tz, o);
+    const keep = await accessMarks(s, res, marks, expiresAt, acct.timezone_name || tz, o);
     // مفيش فحص عاجل، وكل أقسام الملخص المطلوبة آخر يوم فيها لسه مخلصش بتوقيت الحساب: مفيش حاجة تتعمل دلوقتي، فالقسم بيستنى من غير
     // ما الإعلانات تتحمّل (كانت بتتحمّل كاملة كل ١٠ دقايق وبعدها الشرط يتفحص في summarySections — طلبات مهدرة من حد Meta المشترك)
     const tzA = acct.timezone_name || tz;
@@ -1231,8 +1296,16 @@ async function checkMetaAccount(s: Settings, a: DAcct, us: Record<string, unknow
 // النسخة المقفولة بتروح للـ Worker (Live/api/digest-fetch.js) يفتحها لصاحبها ويجدد الجلسة وينفّذ نفس طلب الأداة (api/snapchat-ads-fetch.js)،
 // وبيرجّع نسخة جديدة بنحفظها مكان القديمة (تاريخ الانتهاء زي ما هو). auth = Snapchat (أو النسخة) رفضت = المستخدم يربط تاني.
 // مفيش مشاركة أرقام بين المستخدمين هنا (زي RUN_CANDS لـ Meta): كل مستخدم بصلاحيته هو، فالرفض بيبان لصاحبه
-type SnapCtx = { user: string; account: string; sealed: string };
+// store + conn = القراءة بربط المتجر (المرحلة ٤): نفس دالة Snapchat في الـ Worker بالكاش والتجديد بقفل (connect.ts linkCall — زي الفريق في الأداة).
+// الربط اتشال (reconnect/connection) أو Snapchat رفضت (٤٠١/٤٠٣) = auth، والمصدر اللي بعده بيتجرّب
+type SnapCtx = { user: string; account: string; sealed: string; store?: string; conn?: any };
 async function snapCall(ctx: SnapCtx, call: Record<string, unknown>): Promise<{ ok: boolean; auth: boolean; data: any }> {
+  if (ctx.store) {
+    const out = await linkCall(ctx.store, 'snapchat', ctx.conn, 'snapchat-ads-fetch', call).catch(() => ({ error: 'upstream', http: 502 }));
+    if ('error' in out) return { ok: false, auth: out.error === 'reconnect' || out.error === 'connection', data: null };
+    if (out.status === 401 || out.status === 403) return { ok: false, auth: true, data: null };
+    return { ok: out.status === 200, auth: false, data: out.data };
+  }
   let r: Response;
   try {
     r = await fetch(SITE + '/api/digest-fetch', {
@@ -1357,36 +1430,60 @@ async function snapSummary(ctx: SnapCtx, tz: string, cur: string | null, since: 
 async function checkSnapAccount(s: Settings, a: DAcct, us: Record<string, unknown> | null, o: CheckOpts): Promise<AcctResult> {
   const user = s.user_id, account = a.account_id, en = s.lang === 'en';
   const res = blankResult('snapchat', account, a.name || account);
-  const rows = await rpc('vault_sealed_get', { p_user: user, p_platform: 'snapchat', p_account: account });
-  const t = Array.isArray(rows) && rows[0] ? rows[0] : null;
   const marks = await marksOf(user, 'snapchat', account);
-  // مفيش نسخة، أو عدّى ٦٠ يوم من آخر مرة المستخدم فتح الحساب في الأداة = نفس «الوصول ضاع» (افتح الأداة على الحساب)
-  if (!t || !(Date.parse(t.expires_at) > Date.now())) return await lostAccess(s, res, marks, o);
-  let sealed = '';
-  try { sealed = await unseal(t.ciphertext, t.iv, sealedAad(user, 'snapchat', account)); } catch (_) {
-    await rpc('vault_sealed_mark_error', { p_user: user, p_platform: 'snapchat', p_account: account, p_error: 'decrypt failed' });
-    res.outcome = 'decrypt-failed';
-    return res;
+  const period = { preset: 'last7' };
+  let ctx: SnapCtx | null = null, week: Awaited<ReturnType<typeof snapCandidates>> | null = null, expiresAt: string | null = null;
+  // ١) ربط المتجر (المرحلة ٤): المستخدم عضو في متجر حسابه في Snapchat هو الحساب ده، والمتجر مربوط — مفيش تاريخ انتهاء (الربط بيتجدد لوحده).
+  // عطل في قاعدة البيانات = نعيد بعدين (مش «الوصول ضاع» لعضو بيقرا بالربط بس)
+  let sf: { store: string; role: string } | null = null, conn: any = null;
+  try {
+    sf = await digestStoreFor(user, 'snapchat', account, a.store_id);
+    conn = sf ? await connOf(sf.store, 'snapchat') : null;
+  } catch (_) { res.outcome = 'snap-retry'; return res; }
+  if (sf && conn) {
+    const c: SnapCtx = { user, account, sealed: '', store: sf.store, conn };
+    const w = await snapCandidates(c, s.timezone || 'UTC', period);
+    if (!w.auth) {
+      if (!w.cands) { res.outcome = 'snap-retry'; return res; }
+      ctx = c; week = w;
+    }
   }
-  const ctx: SnapCtx = { user, account, sealed };
-  const week = await snapCandidates(ctx, s.timezone || 'UTC', { preset: 'last7' });
-  if (week.auth) {
-    await rpc('vault_sealed_mark_error', { p_user: user, p_platform: 'snapchat', p_account: account, p_error: 'snapchat rejected stored access' });
-    return await lostAccess(s, res, marks, o);
+  // ٢) الصلاحية الشخصية المحفوظة. مفيش نسخة، أو عدّى ٦٠ يوم من آخر مرة المستخدم فتح الحساب في الأداة = نفس «الوصول ضاع» (افتح الأداة على الحساب)
+  let personal = false;
+  if (!ctx) {
+    const rows = await rpc('vault_sealed_get', { p_user: user, p_platform: 'snapchat', p_account: account });
+    const t = Array.isArray(rows) && rows[0] ? rows[0] : null;
+    personal = !!t;
+    if (t && Date.parse(t.expires_at) > Date.now()) {
+      let sealed = '';
+      try { sealed = await unseal(t.ciphertext, t.iv, sealedAad(user, 'snapchat', account)); } catch (_) {
+        await rpc('vault_sealed_mark_error', { p_user: user, p_platform: 'snapchat', p_account: account, p_error: 'decrypt failed' });
+        res.outcome = 'decrypt-failed';
+        return res;
+      }
+      const c: SnapCtx = { user, account, sealed };
+      const w = await snapCandidates(c, s.timezone || 'UTC', period);
+      if (w.auth) {
+        await rpc('vault_sealed_mark_error', { p_user: user, p_platform: 'snapchat', p_account: account, p_error: 'snapchat rejected stored access' });
+      } else if (!w.cands) { res.outcome = 'snap-retry'; return res; }
+      else { ctx = c; week = w; expiresAt = t.expires_at; }
+    }
   }
-  if (!week.cands) { res.outcome = 'snap-retry'; return res; }
+  // المستخدم بيقرا بربط المتجر بس (مفيش صلاحية شخصية خالص) والربط وقف: رسالة «ربط المتجر انقطع»
+  if (!ctx || !week || !week.cands) return await lostAccess(s, res, marks, o, sf && !personal ? sf : null);
+  const use: SnapCtx = ctx;   // ثابت للدوال اللي جوّه (الملخص) — الـ let مبيتضيّقش جوّه الدوال
   const info = week.account || {}, tz = info.timezone || s.timezone || 'UTC', cur = info.currency || null, cands = week.cands;
-  const keep = await accessMarks(s, res, marks, t.expires_at, tz, o);
+  const keep = await accessMarks(s, res, marks, expiresAt, tz, o);
   // إعدادات المستخدم لحساب Snapchat ده — نفس اللي الأداة بتحكم بيه
   const eff = effectiveFor(us, 'snapchat', cur, account);
   const sentRows: Mark[] = [];
   if (o.doUrgent) {
-    await snapEdits(ctx, cands, tz);
+    await snapEdits(use, cands, tz);
     urgentPass(res, await snapUrgent(account, res.name, tz, cur, cands, eff.target, eff.sens), marks, keep, sentRows);
   }
   res.keep = keep;
   res.sentRows = sentRows;
-  await summarySections(res, marks, cands, tz, en, eff.target, o, (since, until) => snapSummary(ctx, tz, cur, since, until, eff.target, eff.sens));
+  await summarySections(res, marks, cands, tz, en, eff.target, o, (since, until) => snapSummary(use, tz, cur, since, until, eff.target, eff.sens));
   res.outcome = 'ok';
   return res;
 }

@@ -13096,6 +13096,56 @@
         });
       });
     });
+    testAsync('الملخص بربط المتجر (المرحلة ٤): عضو في متجر مربوط بـ Snapchat من غير صلاحية على المنصة بيفعّل الملخص بربط المتجر (من غير نسخة ولا مفتاح)، وبرّه المتجر مفيش', function () {
+      var LS = '0b0b0b0b-0000-4000-8000-0000000000ab', state = { settings: null, accounts: [] };
+      var keep = { store: activeStore, list: storeList };
+      var back = function () { activeStore = keep.store; storeList = keep.list; };
+      return withDigest(function (b) {
+        if (b.action === 'digest.enable') state = { settings: ON, accounts: [{ platform: 'snapchat', accountId: SNAP_ACC, name: 'Snap store', viaStore: true, tokenExpiresAt: null, tokenProblem: false }] };
+        return ok200(Object.assign({ ok: true, enabled: true }, state));
+      }, function (calls) {
+        return withSnap(function () {
+          delete activeSources.meta;
+          keepSealed('snapchat', null);   // مفيش صلاحية شخصية على الجهاز
+          // برّه متجر مربوط: الحساب المفتوح مالوش إثبات = مفيش نموذج
+          activeStore = null;
+          return openPanel().then(function () {
+            ok(!panel().querySelector('#dxAutoEmail'), 'no proof outside a linked store');
+            // جوّه المتجر المربوط وحسابه هو المفتوح: النموذج، والتفعيل بربط المتجر
+            storeList = [{ id: LS, name: 'أ', role: 'viewer', accounts: { snapchat: SNAP_ACC }, links: { snapchat: { at: 'x' } } }];
+            activeStore = storeList[0];
+            digestUi = digestFresh();
+            return openPanel();
+          }).then(function () {
+            ok(panel().querySelector('#dxAutoEmail'), 'a member of a linked store can start a summary');
+            panel().querySelector('#dxAutoEmail').value = 'm@store.com';
+            panel().querySelector('#dxAutoConsent').checked = true;
+            panel().querySelector('[data-digest-save]').click();
+            return tick2();
+          }).then(function () {
+            var c = calls[calls.length - 1];
+            eq([c.action, c.via, c.store, c.platform, c.accountId, c.name, c.timezone, 'sealed' in c, 'token' in c],
+              ['digest.enable', 'store', LS, 'snapchat', SNAP_ACC, 'Snap store', 'Asia/Dubai', false, false], 'through the store link — no sealed copy, no token');
+            ok(panel().querySelector('.dx-auto-accts') && panel().textContent.indexOf('Snap store') > -1, 'listed in the summary');
+            ok(!panel().querySelector('.dx-auto-warn'), 'no access problem shown');
+            // فتح الحساب: التجديد بربط المتجر برضه (الخادم مبيحفظش حاجة)
+            var before = calls.length;
+            digestAutoRefresh(SNAP_ACC, 'snapchat');
+            var r = calls[calls.length - 1];
+            eq([calls.length - before, r.action, r.via, r.store, 'sealed' in r], [1, 'digest.refresh', 'store', LS, false]);
+            // نسخة شخصية على الجهاز كمان: جوّه المتجر المربوط الربط الأول (نفس قاعدة الأداة والمُشغّل)
+            keepSealed('snapchat', SNAP_SEALED);
+            eq([digestProof('snapchat', SNAP_ACC).via, 'sealed' in digestProof('snapchat', SNAP_ACC)], ['store', false], 'the store link before the device copy');
+            keepSealed('snapchat', null);
+            // حساب غير حساب المتجر: مالوش إثبات بالربط
+            eq(digestProof('snapchat', 'b1b2c3d4-e5f6-4a7b-8c9d-0123456789a0'), null, 'only the store\'s own account');
+            // المتجر مش مربوط بالمنصة دي: مفيش
+            activeStore.links = {};
+            eq(digestProof('snapchat', SNAP_ACC), null, 'no link, no proof');
+          });
+        }).then(back, function (e) { back(); throw e; });
+      });
+    });
     testAsync('الملخص مفعّل بحساب Meta وحساب Snapchat مفتوح مش فيه: زرار إضافته بنسخته المقفولة، ومن غير نسخة مفيش زرار', function () {
       var accounts = [{ platform: 'meta', accountId: 'act_1', name: 'Store', tokenExpiresAt: '2026-11-27T20:42:24Z' }];
       return withDigest(function (b) {

@@ -23,7 +23,7 @@
 // ويطلب Graph بنفسه. store.connect لـ Meta ← { store, platform: 'meta', code, redirectUri }، وstore.fetch ← endpoint 'meta-graph' وparams
 // { path, query } أو دفعة { path: '/', method: 'POST', ids, fields }. والمفتاح بيتمسح من أي رد (روابط الصفحة التالية فيها المفتاح)
 import { USER_ID, SITE, db, rpc, reply } from './lib.ts';
-import { seal, unseal } from './digest.ts';
+import { seal, unseal, setStoreLinks } from './digest.ts';
 import { roleIn, storeAccounts, audit, LINK_PLATFORMS } from './stores.ts';
 import { META_REFRESH_MS, metaAccounts, metaBatch, metaDead, metaExchange, metaGraph, metaPath, metaQuery, metaRefresh, metaRevoke, onlyStoreMetaAccount } from './metastore.ts';
 const ENDPOINTS: Record<string, string[]> = { google: ['google-ads-fetch', 'google-diagnosis', 'google-list-accounts'], snapchat: ['snapchat-ads-fetch'], meta: ['meta-graph'] };
@@ -58,8 +58,8 @@ async function worker(body: Record<string, unknown>): Promise<{ status: number; 
 const NO_REPLY = { status: 0, body: null as any };
 // التشفير التاني مربوط بالمتجر والمنصة ونوع القيمة: النص المشفّر مينفعش يتفك لو اتنقل لمتجر تاني أو لعمود تاني
 export function linkAad(store: string, platform: string, kind: 'sealed' | 'access'): string { return 'store-link:' + kind + ':' + platform + ':' + store; }
-// الربط بس لو اللي ربطه لسه مالك المتجر — ربط مالك قديم (لو مسحه وقت النقل اتأخر) كأنه مش موجود
-async function connOf(store: string, platform: string): Promise<any | null> {
+// الربط بس لو اللي ربطه لسه مالك المتجر — ربط مالك قديم (لو مسحه وقت النقل اتأخر) كأنه مش موجود. المُشغّل كمان (ملخص البريد — المرحلة ٤)
+export async function connOf(store: string, platform: string): Promise<any | null> {
   const r = await db('store_connections?store_id=eq.' + store + '&platform=eq.' + platform + '&select=*,stores(owner_id)', GET);
   const j = await r.json().catch(() => null);
   const row = Array.isArray(j) && j[0] ? j[0] : null;
@@ -69,12 +69,12 @@ const iso = (t: number) => new Date(t).toISOString();
 const where = (store: string, platform: string, version?: number) =>
   'store_connections?store_id=eq.' + store + '&platform=eq.' + platform + (version != null ? '&version=eq.' + version : '');
 // الربط اللي المنصة شالته بيتمسح — بإصداره: لو المالك ربط تاني في نفس اللحظة، الربط الجديد مبيتمسحش
-async function dropLink(store: string, platform: string, version: number): Promise<void> {
+export async function dropLink(store: string, platform: string, version: number): Promise<void> {
   await db(where(store, platform, version), { method: 'DELETE', headers: { 'prefer': 'return=minimal' } }).catch(() => null);
 }
 
 // ---------- Meta: المفتاح نفسه محفوظ مشفّر (مفيش مفتاح تجديد ولا كاش)، وبيتجدد لما يفضل أقل من ٣٠ يوم ----------
-async function metaToken(store: string, conn: any): Promise<string | 'reconnect'> {
+export async function metaToken(store: string, conn: any): Promise<string | 'reconnect'> {
   let token: string;
   try { token = await unseal(conn.sealed_ct, conn.sealed_iv, linkAad(store, 'meta', 'sealed')); } catch (_) { return 'reconnect'; }
   const exp = Date.parse(conn.access_exp), v = Number(conn.version);
@@ -123,7 +123,8 @@ async function cachedAccess(store: string, platform: string, c: any): Promise<st
   if (!c || !c.access_ct || !c.access_iv || !(Date.parse(c.access_exp) > Date.now() + MARGIN_MS)) return null;
   try { return await unseal(c.access_ct, c.access_iv, linkAad(store, platform, 'access')); } catch (_) { return null; }
 }
-async function touch(store: string, platform: string, c: any): Promise<void> {
+// «آخر استخدام» للربط (المسح اليومي بيمسح ربط عدّى عليه ٦٠ يوم من غير استخدام) — مرة في الساعة بالكتير. المُشغّل كمان: الملخص استخدام
+export async function touch(store: string, platform: string, c: any): Promise<void> {
   if (Date.parse(c.used_at) > Date.now() - TOUCH_MS) return;
   await db(where(store, platform), PATCH({ used_at: iso(Date.now()) })).catch(() => null);
 }
@@ -246,6 +247,43 @@ export async function hasLink(store: string, platform: string): Promise<boolean>
 export async function setLinkLogin(store: string, login: string | null): Promise<void> {
   await db(where(store, 'google'), PATCH({ login_customer_id: login && /^\d{10}$/.test(login) ? login : null })).catch(() => null);
 }
+
+// ---------- ملخص البريد بربط المتجر (المرحلة ٤ — ٢٩ نوفمبر ٢٠٢٦، التصميم القسم ١٣) ----------
+// متجر الحساب ده للمستخدم ده: متجر هو مالكه أو عضو فيه دلوقتي، وحسابه في المنصة هو الحساب نفسه. الترتيب: متجر صف الملخص (لو لسه مطابق)،
+// وبعدين متجر بيملكه، وبعدين متجر هو عضو فيه — نفس ترتيب الإعدادات في المُشغّل (runner.ts userSettingsOf). العضوية بتتأكد عند كل فحص
+// (OWASP ASVS: التحقق عند كل وصول، مش وقت الاشتراك بس) — عضو اتشال ميتقريش له بالربط ولا فحص واحد بعدها
+export async function digestStoreFor(user: string, platform: string, account: string, rowStore?: string | null): Promise<{ store: string; role: string } | null> {
+  if (LINK_PLATFORMS.indexOf(platform) < 0 || !USER_ID.test(String(user)) || typeof account !== 'string' || !account) return null;
+  // عطل في قاعدة البيانات بيطلع (throw) مش «مفيش متجر»: المُشغّل بيعيد بعدين بدل ما يبعت «الوصول ضاع» غلط لعضو بيقرا بالربط بس
+  const r = await db('store_accounts?select=store_id&platform=eq.' + platform + '&account_id=eq.' + encodeURIComponent(account), GET);
+  const found = await r.json().catch(() => null);
+  const ids: string[] = (Array.isArray(found) ? found : []).map((x: any) => String(x && x.store_id)).filter((id: string) => STORE_ID.test(id));
+  const mine: { store: string; role: string }[] = [];
+  for (const id of ids) {
+    const role = await roleIn(user, id);
+    if (role) mine.push({ store: id, role });
+  }
+  const order = mine.filter((x) => x.store === rowStore)
+    .concat(mine.filter((x) => x.store !== rowStore && x.role === 'owner'), mine.filter((x) => x.store !== rowStore && x.role !== 'owner'));
+  // الحساب نفسه في أكتر من متجر للمستخدم (وكالة عملت متجر لعميلها، والعميل دعاها لمتجره): أول متجر ربطه شغّال بالترتيب. مفيش ربط شغّال =
+  // الأول بالترتيب (رسالة «ربط المتجر انقطع» بدوره فيه)
+  for (const x of order) if (await connOf(x.store, platform)) return x;
+  return order[0] || null;
+}
+// الاشتراك في الملخص بربط المتجر (digest.enable/add/refresh — digest.ts): عضو في المتجر (أي دور)، والحساب حساب المتجر، والمتجر مربوط
+export async function digestStoreProof(user: string, store: unknown, platform: string, account: string): Promise<'ok' | 'store' | 'account' | 'connection'> {
+  if (LINK_PLATFORMS.indexOf(platform) < 0 || !STORE_ID.test(String(store)) || !(await roleIn(user, store))) return 'store';
+  if ((await storeAccounts(String(store)))[platform] !== account) return 'account';
+  return (await connOf(String(store), platform)) ? 'ok' : 'connection';
+}
+// digest.ts مبيستوردش الملف ده (stores.ts بيستورد digest.ts — دايرة)، فالدالتين بيتسجّلوا عنده أول ما الملف ده يتحمّل (handler.ts بيستورده)
+setStoreLinks({
+  proof: digestStoreProof,
+  source: async (user, platform, account, rowStore) => {
+    const f = await digestStoreFor(user, platform, account, rowStore);
+    return f && (await connOf(f.store, platform)) ? f.store : null;
+  }
+});
 
 // الطلب نفسه: حساب المتجر بس (Google: customerId — ورقم المدير من الربط؛ Snapchat: adAccountId لأفعال الحساب)، والقوائم بتتفلتر
 async function storeFetch(store: string, platform: string, body: any, origin: string | null): Promise<Response> {
