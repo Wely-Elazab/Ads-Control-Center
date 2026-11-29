@@ -662,14 +662,19 @@
     renderTeamCard();
     render();
   }
-  // نتيجة «ربط المتجر» بعد الرجوع من شاشة المنصة: في سطر الحالة وكمان في بطاقة «المتجر وفريقه» (والإعدادات بتتفتح عليها). سطر الحالة
-  // فوق الصفحة، وتحميل الإعلانات بيكتب فوقه بعد ثواني: رفض Meta لكود اتجرّب حي ٢٩ نوفمبر ٢٠٢٦ ظهر ثانية واختفى، فالمالك مكانش هيعرف
-  // إن الربط فشل. ملاحظة البطاقة بتفضل لحد إجراء تاني في البطاقة
+  // نتيجة «ربط المتجر» بعد الرجوع من شاشة المنصة: في سطر الحالة وكمان في بطاقة «المتجر وفريقه» تحت «حسابات المتجر» على طول — جنب
+  // زرار الربط نفسه (والإعدادات بتتفتح عليها). سطر الحالة فوق الصفحة، وتحميل الإعلانات بيكتب فوقه بعد ثواني: رفض Meta لكود اتجرّب حي
+  // ٢٩ نوفمبر ٢٠٢٦ ظهر ثانية واختفى، فالمالك مكانش هيعرف إن الربط فشل. وملاحظات الفريق العادية (teamNote) آخر البطاقة بعد الأعضاء والدعوة
+  // والسجل — بعيد عن الزرار. بتفضل لحد ربط أو إلغاء ربط تاني أو تغيير المتجر
+  var linkNote = '', linkNoteErr = false;
   function storeLinkSay(m, err) {
     setStatus(m);
-    teamSay(typeof m === 'function' ? m() : String(m), err);
+    linkNote = typeof m === 'function' ? m() : String(m);
+    linkNoteErr = !!err;
+    renderTeamCard();
     if (typeof showView === 'function') showView('settings');
   }
+  function linkNoteHtml() { return linkNote ? '<p class="set-card-text' + (linkNoteErr ? ' err' : '') + '" role="status" data-link-note>' + esc(linkNote) + '</p>' : ''; }
   // الرجوع من شاشة موافقة المنصة بعلامة «ربط المتجر» (google.js / snapchat.js / meta.js): الكود لخادمنا يحفظه للمتجر — للمالك بس (الخادم بيتأكد)
   function finishStoreLink(store, p, code, verifier) {
     setStatus(msg('store.link.finishing', { platform: PLATFORM_NAMES[p] }));
@@ -825,14 +830,13 @@
       }).join('') + '</select>'
       : '<b class="team-store-name">' + esc(activeStore.name || '—') + '</b>') + '</div>';
     html += '<p class="set-card-text">' + esc(t('team.yourRole', { role: roleName(activeStore.role) })) + '</p>';
-    // حسابات المتجر (من store.list — مش محتاجة الفريق)
-    html += storeAccountsHtml();
+    // حسابات المتجر (من store.list — مش محتاجة الفريق)، ونتيجة «ربط المتجر» تحتها على طول (storeLinkSay) من غير ما تستنى الأعضاء
+    html += storeAccountsHtml() + linkNoteHtml();
     // الفريق بيتقري لما صفحة الإعدادات تبقى ظاهرة بس (showView بيرسم البطاقة) — مش مع كل فتح للأداة
     if (!teamData) {
       var shown = document.getElementById('viewSettings');
       if (shown && !shown.classList.contains('hidden')) loadTeam();
-      // نتيجة «ربط المتجر» تحت حسابات المتجر على طول، من غير ما تستنى الأعضاء
-      body.innerHTML = html + teamNoteHtml() + '<p class="set-card-text">' + esc(t('team.loading')) + '</p>';
+      body.innerHTML = html + '<p class="set-card-text">' + esc(t('team.loading')) + '</p>';
       return;
     }
     var manages = storeManages(), me = myEmail();
@@ -972,7 +976,7 @@
     if (!card) return;
     card.addEventListener('change', function (e) {
       var el = e.target;
-      if (el.matches('[data-team-switch]')) { teamNote = ''; switchStore(el.value); return; }
+      if (el.matches('[data-team-switch]')) { teamNote = ''; linkNote = ''; switchStore(el.value); return; }
       if (el.matches('[data-team-role]')) teamAction({ action: 'store.role', user: el.getAttribute('data-team-role'), role: el.value }, t('team.saved'));
     });
     card.addEventListener('click', function (e) {
@@ -1015,6 +1019,7 @@
           if (activeStore && activeStore.links) delete activeStore.links[up];
           linkAccountsCache[up] = null;
           leaveStoreLink(up);
+          linkNote = '';   // نتيجة ربط قديمة مبقتش صحيحة
           teamSay(t('team.link.removed', { platform: PLATFORM_NAMES[up] || up }));
           render();
         }, function (e2) { teamSay(teamErr(e2), true); });

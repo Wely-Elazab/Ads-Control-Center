@@ -122,7 +122,7 @@
     // المتجر وفريقه (٢٧ نوفمبر ٢٠٢٦): من غير متجر معروف ومتاجر المستخدم «اتقرت» — الطلبات زي ما كانت (الخادم بيختار أول متجر ليه)؛
     // اختبارات المتجر بتحط حالتها هي
     storeState = 'ready'; storeList = []; activeStore = null; storeCanCreate = false; storeWaiters = []; storeGoneCount = 0;
-    teamData = null; teamBusy = false; teamNote = ''; teamNoteErr = false; teamArmed = '';
+    teamData = null; teamBusy = false; teamNote = ''; teamNoteErr = false; teamArmed = ''; linkNote = ''; linkNoteErr = false;
     welcomeDone = false; welcomeOpen = false; welcomeOverlay.classList.add('hidden');
     period = { preset: 'last7' };
     clearMetaBase();
@@ -15910,7 +15910,7 @@
         window.loadGoogleAdsForAccount = o.gads; window.loadSnapchatAdsForAccount = o.sads; window.loadGoogleAccounts = o.gacc; window.apiPost = o.api;
         window.connectStoreGoogle = o.cg; window.connectStoreSnapchat = o.cs; window.connectStoreMeta = o.cm; window.loadAdAccounts = o.macc; window.showView = o.view;
         storeLinkFor = {}; storeLinkBusy = {}; linkAccountsBusy = {};
-        teamNote = ''; teamNoteErr = false;   // نتيجة ربط المتجر في البطاقة (storeLinkSay) متعدّيش على اختبار تاني
+        linkNote = ''; linkNoteErr = false;   // نتيجة ربط المتجر في البطاقة (storeLinkSay) متعدّيش على اختبار تاني
         Object.keys(linkAccountsCache).forEach(function (k) { delete linkAccountsCache[k]; }); Object.assign(linkAccountsCache, o.cache);
         base();
       };
@@ -16040,13 +16040,14 @@
           var c = calls.filter(function (x) { return x.action === 'store.account'; })[0];
           eq([c.store, c.platform, c.accountId, 'platformToken' in c], [S1, 'google', '2222222222', false], 'chosen through the link, no device token');
           // الإلغاء بضغطتين
+          linkNote = 'رُبط المتجر بـ Google Ads.';
           team().querySelector('[data-team-unlink="google"]').click();
           ok(/اضغط مرة أخرى لإلغاء الربط/.test(team().textContent), 'armed first');
           team().querySelector('[data-team-unlink="google"]').click();
           return tick().then(tick);
         }).then(function () {
           var d = calls.filter(function (x) { return x.action === 'store.disconnect'; })[0];
-          eq([d.store, d.platform, storeHasLink('google')], [S1, 'google', false]);
+          eq([d.store, d.platform, storeHasLink('google'), linkNote], [S1, 'google', false, ''], 'and the old link result is gone');
           ok(/أُلغي ربط المتجر بـ Google Ads/.test(team().textContent), team().textContent);
           // العضو جوّه متجر مربوط: بيقرا عن طريق الربط، ومن غير أزرار
           activeStore.role = 'viewer'; activeStore.links = { google: { at: 'x' } }; teamNote = '';
@@ -16186,21 +16187,21 @@
         window.showView = function (v) { views.push(v); };
         var deny = function (p) { history.replaceState({}, document.title, location.pathname + '?error=access_denied&state=' + encodeURIComponent(newOauthState(p))); };
         var rejected = function (p) { return msg('s.oauthRejected', { platform: p, msg: function () { return t('err.oauthDenied'); } })(); };
-        teamNote = ''; teamNoteErr = false;
+        linkNote = ''; linkNoteErr = false;
         markStoreLink(S1, 'google');
         deny('google');
-        eq([checkGoogleRedirect(), teamNote, teamNoteErr, views, takeStoreLink('google')], [false, rejected('Google'), true, ['settings'], null], 'Google: in the store card');
-        teamNote = ''; teamNoteErr = false;
+        eq([checkGoogleRedirect(), linkNote, linkNoteErr, views, takeStoreLink('google')], [false, rejected('Google'), true, ['settings'], null], 'Google: in the store card');
+        linkNote = ''; linkNoteErr = false;
         deny('google');
-        eq([checkGoogleRedirect(), connectStatus.textContent, teamNote, views.length, statusHelp.hidden], [false, rejected('Google'), '', 1, false], 'a personal Google login: the status line + help, as before');
+        eq([checkGoogleRedirect(), connectStatus.textContent, linkNote, views.length, statusHelp.hidden], [false, rejected('Google'), '', 1, false], 'a personal Google login: the status line + help, as before');
         markStoreLink(S1, 'snapchat');
         deny('snapchat');
-        eq([checkSnapchatRedirect(), teamNote, teamNoteErr, views.length, takeStoreLink('snapchat')], [false, rejected('Snapchat'), true, 2, null], 'Snapchat: in the store card');
+        eq([checkSnapchatRedirect(), linkNote, linkNoteErr, views.length, takeStoreLink('snapchat')], [false, rejected('Snapchat'), true, 2, null], 'Snapchat: in the store card');
       } finally { back(); }
       // رسائل فشل ربط المتجر: الصلاحية اتشالت، أو من غير صلاحية دائمة، أو غير كده — في سطر الحالة وفي بطاقة المتجر، والنجاح كمان
       var reasons = { S: [403, 'scope'], R: [409, 'refresh'], X: [502, 'upstream'] }, opened = [];
       window.showView = function (v) { opened.push(v); };
-      var inCard = function (text, err) { eq([connectStatus.textContent, teamNote, teamNoteErr, opened.slice(-1)[0]], [text, text, err, 'settings']); };
+      var inCard = function (text, err) { eq([connectStatus.textContent, linkNote, linkNoteErr, opened.slice(-1)[0]], [text, text, err, 'settings']); };
       return withStores({ 'store.connect': function (b) { return b.code === 'OK' ? { ok: true, accounts: [{ id: 'act_1', name: 'م' }] } : { reject: reasons[b.code][0], code: reasons[b.code][1] }; } }, function () {
         storeList = [{ id: S1, name: 'أ', role: 'owner', accounts: {}, links: {} }];
         activeStore = storeList[0];
@@ -16222,14 +16223,18 @@
           // البطاقة بتعرض الملاحظة أول ما قائمة المتاجر توصل (قبلها «جارٍ التحميل» بس)
           var keepState = storeState;
           storeState = 'ready';
+          var keepTeam = teamData;
+          teamData = null;
           try {
             renderTeamCard();
-            var note = document.querySelector('#teamBody [role="status"]');
-            ok(!!note && note.textContent === teamNote && !note.classList.contains('err'), 'the success is shown in the card');
+            var note = document.querySelector('#teamBody [data-link-note]'), html = document.getElementById('teamBody').innerHTML;
+            ok(!!note && note.textContent === linkNote && !note.classList.contains('err'), 'the success is shown in the card');
+            // جنب زرار الربط: تحت «حسابات المتجر» على طول، قبل الأعضاء (مش آخر البطاقة بعد الدعوة والسجل)
+            ok(html.indexOf('data-link-note') > html.indexOf('data-team-link') && html.indexOf('data-link-note') < html.indexOf(esc(t('team.loading'))), 'right under the store accounts');
             storeLinkSay(msg('store.link.err', { platform: 'Meta' }), true);
-            note = document.querySelector('#teamBody [role="status"]');
+            note = document.querySelector('#teamBody [data-link-note]');
             ok(!!note && note.textContent === msg('store.link.err', { platform: 'Meta' })() && note.classList.contains('err'), 'a failure is shown as an error');
-          } finally { storeState = keepState; }
+          } finally { storeState = keepState; teamData = keepTeam; }
         });
       }).then(restore, function (e) { restore(); throw e; });
     });
@@ -16348,23 +16353,23 @@
         arrive('code=MC1&state=' + encodeURIComponent(state));
         eq([checkMetaRedirect(), finished.length, connectStatus.textContent], [false, 1, msg('s.oauthMismatch', { platform: 'Meta' })()]);
         // state سليم بس من غير علامة «ربط المتجر» (المحاولة أقدم من نص ساعة): ابدأ تاني، مش ربط — في سطر الحالة بس (مفيش محاولة ربط شغّالة)
-        teamNote = ''; teamNoteErr = false;
+        linkNote = ''; linkNoteErr = false;
         var views = [];
         window.showView = function (v) { views.push(v); };
         arrive('code=MC2&state=' + encodeURIComponent(newOauthState('meta')));
-        eq([checkMetaRedirect(), finished.length, teamNote, views], [false, 1, '', []]);
+        eq([checkMetaRedirect(), finished.length, linkNote, views], [false, 1, '', []]);
         // العلامة موجودة بس الـ state مش اللي إحنا حاطّينه (رابط رجوع حد تاني فيه كوده — CSRF): مفيش ربط، والسبب في بطاقة المتجر
         markStoreLink(S1, 'meta');
         newOauthState('meta');
         arrive('code=EVIL&state=meta.' + new Array(33).join('f'));
         var mismatch = msg('s.oauthMismatch', { platform: 'Meta' })();
-        eq([checkMetaRedirect(), finished.length, connectStatus.textContent, teamNote, teamNoteErr, views], [false, 1, mismatch, mismatch, true, ['settings']], 'a forged return link');
+        eq([checkMetaRedirect(), finished.length, connectStatus.textContent, linkNote, linkNoteErr, views], [false, 1, mismatch, mismatch, true, ['settings']], 'a forged return link');
         // المالك رفض في شاشة Meta: رسالتنا (مش النص اللي في الرابط) في سطر الحالة وفي بطاقة المتجر، والعلامة اتمسحت
         markStoreLink(S1, 'meta');
         arrive('error=access_denied&error_code=200&error_description=' + encodeURIComponent('كلّمنا على الرقم ده') + '&error_reason=user_denied&state=' + encodeURIComponent(newOauthState('meta')));
         eq([checkMetaRedirect(), finished.length, takeStoreLink('meta')], [false, 1, null]);
         var denied = msg('s.oauthRejected', { platform: 'Meta', msg: function () { return t('err.oauthDenied'); } })();
-        eq([connectStatus.textContent, teamNote, teamNoteErr, views.length], [denied, denied, true, 2]);
+        eq([connectStatus.textContent, linkNote, linkNoteErr, views.length], [denied, denied, true, 2]);
         // رجوع منصة تانية: مش بتاع Meta، والرابط زي ما هو للي بعده
         arrive('code=G&state=google.x');
         eq([checkMetaRedirect(), location.search], [false, '?code=G&state=google.x']);
@@ -16604,10 +16609,12 @@
           valueEpisodes['meta:act_1'] = [{ id: 1 }];
           renderTeamCard();
           calls.length = 0;
+          linkNote = 'نتيجة ربط المتجر الأول';
           var sw = team().querySelector('[data-team-switch]');
           sw.value = S2;
           sw.dispatchEvent(new Event('change', { bubbles: true }));
           eq([activeStore.id, localStorage.getItem(STORE_KEY), valueEpisodes['meta:act_1']], [S2, S2, undefined], 'the other store, remembered, with its own record');
+          eq(linkNote, '', 'the first store\'s link result does not follow to the other store');
           eq(calls.map(function (c) { return [c.action, c.store]; }).filter(function (x) { return x[0] === 'usettings.get'; }), [['usettings.get', S2]], 'its settings');
           return settle();
         }).then(function () { showView('summary'); }, function (e) { showView('summary'); throw e; });
