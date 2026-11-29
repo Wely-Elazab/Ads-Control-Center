@@ -16190,13 +16190,13 @@
         linkNote = ''; linkNoteErr = false;
         markStoreLink(S1, 'google');
         deny('google');
-        eq([checkGoogleRedirect(), linkNote, linkNoteErr, views, takeStoreLink('google')], [false, rejected('Google'), true, ['settings'], null], 'Google: in the store card');
+        eq([checkGoogleRedirect(), linkNote, linkNoteErr, linkNoteP, views, takeStoreLink('google')], [false, rejected('Google'), true, 'google', ['settings'], null], 'Google: in the store card, Google row');
         linkNote = ''; linkNoteErr = false;
         deny('google');
         eq([checkGoogleRedirect(), connectStatus.textContent, linkNote, views.length, statusHelp.hidden], [false, rejected('Google'), '', 1, false], 'a personal Google login: the status line + help, as before');
         markStoreLink(S1, 'snapchat');
         deny('snapchat');
-        eq([checkSnapchatRedirect(), linkNote, linkNoteErr, views.length, takeStoreLink('snapchat')], [false, rejected('Snapchat'), true, 2, null], 'Snapchat: in the store card');
+        eq([checkSnapchatRedirect(), linkNote, linkNoteErr, linkNoteP, views.length, takeStoreLink('snapchat')], [false, rejected('Snapchat'), true, 'snapchat', 2, null], 'Snapchat: in the store card, Snapchat row');
       } finally { back(); }
       // رسائل فشل ربط المتجر: الصلاحية اتشالت، أو من غير صلاحية دائمة، أو غير كده — في سطر الحالة وفي بطاقة المتجر، والنجاح كمان
       var reasons = { S: [403, 'scope'], R: [409, 'refresh'], X: [502, 'upstream'] }, opened = [];
@@ -16227,13 +16227,15 @@
           teamData = null;
           try {
             renderTeamCard();
-            var note = document.querySelector('#teamBody [data-link-note]'), html = document.getElementById('teamBody').innerHTML;
-            ok(!!note && note.textContent === linkNote && !note.classList.contains('err'), 'the success is shown in the card');
-            // جنب زرار الربط: تحت «حسابات المتجر» على طول، قبل الأعضاء (مش آخر البطاقة بعد الدعوة والسجل)
-            ok(html.indexOf('data-link-note') > html.indexOf('data-team-link') && html.indexOf('data-link-note') < html.indexOf(esc(t('team.loading'))), 'right under the store accounts');
-            storeLinkSay(msg('store.link.err', { platform: 'Meta' }), true);
-            note = document.querySelector('#teamBody [data-link-note]');
-            ok(!!note && note.textContent === msg('store.link.err', { platform: 'Meta' })() && note.classList.contains('err'), 'a failure is shown as an error');
+            var notes = document.querySelectorAll('#teamBody [data-link-note]'), note = notes[0];
+            ok(notes.length === 1 && note.textContent === linkNote && !note.classList.contains('err'), 'the success is shown in the card');
+            // تحت زرار المنصة نفسها على طول (جوّه صفها) — مش آخر «حسابات المتجر» تحت صفوف المنصات التانية (٤٥٤ بكسل على الهاتف)
+            var under = function (n, p) { var prev = n && n.previousElementSibling; return !!prev && prev.classList.contains('team-link') && !!prev.querySelector('[data-team-link="' + p + '"]'); };
+            ok(under(note, 'meta'), 'right under the Meta button');
+            storeLinkSay('google', msg('store.link.err', { platform: 'Google Ads' }), true);
+            notes = document.querySelectorAll('#teamBody [data-link-note]'); note = notes[0];
+            ok(notes.length === 1 && note.textContent === msg('store.link.err', { platform: 'Google Ads' })() && note.classList.contains('err') && under(note, 'google'),
+              'a failure is shown as an error, under the Google button, and the Meta one is gone');
           } finally { storeState = keepState; teamData = keepTeam; }
         });
       }).then(restore, function (e) { restore(); throw e; });
@@ -16363,13 +16365,13 @@
         newOauthState('meta');
         arrive('code=EVIL&state=meta.' + new Array(33).join('f'));
         var mismatch = msg('s.oauthMismatch', { platform: 'Meta' })();
-        eq([checkMetaRedirect(), finished.length, connectStatus.textContent, linkNote, linkNoteErr, views], [false, 1, mismatch, mismatch, true, ['settings']], 'a forged return link');
+        eq([checkMetaRedirect(), finished.length, connectStatus.textContent, linkNote, linkNoteErr, linkNoteP, views], [false, 1, mismatch, mismatch, true, 'meta', ['settings']], 'a forged return link');
         // المالك رفض في شاشة Meta: رسالتنا (مش النص اللي في الرابط) في سطر الحالة وفي بطاقة المتجر، والعلامة اتمسحت
         markStoreLink(S1, 'meta');
         arrive('error=access_denied&error_code=200&error_description=' + encodeURIComponent('كلّمنا على الرقم ده') + '&error_reason=user_denied&state=' + encodeURIComponent(newOauthState('meta')));
         eq([checkMetaRedirect(), finished.length, takeStoreLink('meta')], [false, 1, null]);
         var denied = msg('s.oauthRejected', { platform: 'Meta', msg: function () { return t('err.oauthDenied'); } })();
-        eq([connectStatus.textContent, linkNote, linkNoteErr, views.length], [denied, denied, true, 2]);
+        eq([connectStatus.textContent, linkNote, linkNoteErr, linkNoteP, views.length], [denied, denied, true, 'meta', 2]);
         // رجوع منصة تانية: مش بتاع Meta، والرابط زي ما هو للي بعده
         arrive('code=G&state=google.x');
         eq([checkMetaRedirect(), location.search], [false, '?code=G&state=google.x']);

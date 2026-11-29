@@ -662,19 +662,20 @@
     renderTeamCard();
     render();
   }
-  // نتيجة «ربط المتجر» بعد الرجوع من شاشة المنصة: في سطر الحالة وكمان في بطاقة «المتجر وفريقه» تحت «حسابات المتجر» على طول — جنب
-  // زرار الربط نفسه (والإعدادات بتتفتح عليها). سطر الحالة فوق الصفحة، وتحميل الإعلانات بيكتب فوقه بعد ثواني: رفض Meta لكود اتجرّب حي
-  // ٢٩ نوفمبر ٢٠٢٦ ظهر ثانية واختفى، فالمالك مكانش هيعرف إن الربط فشل. وملاحظات الفريق العادية (teamNote) آخر البطاقة بعد الأعضاء والدعوة
-  // والسجل — بعيد عن الزرار. بتفضل لحد ربط أو إلغاء ربط تاني أو تغيير المتجر
-  var linkNote = '', linkNoteErr = false;
-  function storeLinkSay(m, err) {
+  // نتيجة «ربط المتجر» بعد الرجوع من شاشة المنصة: في سطر الحالة وكمان في بطاقة «المتجر وفريقه» جوّه صف المنصة نفسها تحت زرار الربط
+  // على طول (والإعدادات بتتفتح عليها). سطر الحالة فوق الصفحة، وتحميل الإعلانات بيكتب فوقه بعد ثواني: رفض Meta لكود اتجرّب حي
+  // ٢٩ نوفمبر ٢٠٢٦ ظهر ثانية واختفى، فالمالك مكانش هيعرف إن الربط فشل. وآخر «حسابات المتجر» كان على بُعد ٤٥٤ بكسل من زرار Meta (تحت
+  // صفّي Google وSnapchat) — تحت حافة شاشة الهاتف. ملاحظات الفريق العادية (teamNote) آخر البطاقة زي ما هي. بتفضل لحد إلغاء الربط أو تغيير المتجر
+  var linkNote = '', linkNoteErr = false, linkNoteP = '';
+  function storeLinkSay(p, m, err) {
     setStatus(m);
+    linkNoteP = p;
     linkNote = typeof m === 'function' ? m() : String(m);
     linkNoteErr = !!err;
     renderTeamCard();
     if (typeof showView === 'function') showView('settings');
   }
-  function linkNoteHtml() { return linkNote ? '<p class="set-card-text' + (linkNoteErr ? ' err' : '') + '" role="status" data-link-note>' + esc(linkNote) + '</p>' : ''; }
+  function linkNoteHtml(p) { return linkNote && linkNoteP === p ? '<p class="set-card-text' + (linkNoteErr ? ' err' : '') + '" role="status" data-link-note>' + esc(linkNote) + '</p>' : ''; }
   // الرجوع من شاشة موافقة المنصة بعلامة «ربط المتجر» (google.js / snapchat.js / meta.js): الكود لخادمنا يحفظه للمتجر — للمالك بس (الخادم بيتأكد)
   function finishStoreLink(store, p, code, verifier) {
     setStatus(msg('store.link.finishing', { platform: PLATFORM_NAMES[p] }));
@@ -685,12 +686,12 @@
       var s = storeList.filter(function (x) { return x.id === store; })[0];
       if (s) (s.links = s.links || {})[p] = { at: new Date().toISOString() };
       // المالك بيكمّل في «حسابات المتجر» (يختار حساب المتجر لو لسه، ويشوف الربط)
-      storeLinkSay(msg('store.link.done', { platform: PLATFORM_NAMES[p] }));
+      storeLinkSay(p, msg('store.link.done', { platform: PLATFORM_NAMES[p] }));
       syncStoreAccounts();
       renderTeamCard();
     }, function (e) {
       var k = e && e.code === 'scope' ? 'store.link.errScope' : (e && e.code === 'refresh' ? 'store.link.errRefresh' : 'store.link.err');
-      storeLinkSay(msg(k, { platform: PLATFORM_NAMES[p] }), true);
+      storeLinkSay(p, msg(k, { platform: PLATFORM_NAMES[p] }), true);
     });
   }
   // حسابات ربط المتجر (للمالك يختار منها حساب المتجر — هو اللي ربط): مرة لكل منصة لحد ما الربط يتغيّر
@@ -830,8 +831,8 @@
       }).join('') + '</select>'
       : '<b class="team-store-name">' + esc(activeStore.name || '—') + '</b>') + '</div>';
     html += '<p class="set-card-text">' + esc(t('team.yourRole', { role: roleName(activeStore.role) })) + '</p>';
-    // حسابات المتجر (من store.list — مش محتاجة الفريق)، ونتيجة «ربط المتجر» تحتها على طول (storeLinkSay) من غير ما تستنى الأعضاء
-    html += storeAccountsHtml() + linkNoteHtml();
+    // حسابات المتجر (من store.list — مش محتاجة الفريق)، ونتيجة «ربط المتجر» جوّه صف المنصة (storeLinkSay) من غير ما تستنى الأعضاء
+    html += storeAccountsHtml();
     // الفريق بيتقري لما صفحة الإعدادات تبقى ظاهرة بس (showView بيرسم البطاقة) — مش مع كل فتح للأداة
     if (!teamData) {
       var shown = document.getElementById('viewSettings');
@@ -940,6 +941,8 @@
         link = '<div class="team-link"><span class="set-card-text">' + esc(t(linked ? 'team.link.on' : 'team.link.off', { platform: PLATFORM_NAMES[p] })) + '</span>' +
           '<button type="button" class="ghost-btn" data-team-link="' + p + '">' + esc(t(linked ? 'team.link.again' : 'team.link.btn', { platform: PLATFORM_NAMES[p] })) + '</button>' +
           (linked ? teamButton('data-team-unlink="' + p + '"', 'team.link.remove', 'team.link.removeConfirm', teamArmed === 'unlink:' + p) : '') + '</div>' +
+          // نتيجة آخر ربط للمنصة دي تحت الزرار على طول (storeLinkSay)
+          linkNoteHtml(p) +
           // Meta: شاشة Login for Business بتطلب نشاط تجاري — المالك يعرف هيختار إيه قبل ما يضغط
           (p === 'meta' && !linked ? '<p class="set-card-text">' + esc(t('team.link.metaHint')) + '</p>' : '');
       }

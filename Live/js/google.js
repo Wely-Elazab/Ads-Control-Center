@@ -123,7 +123,7 @@
     // «ربط المتجر» (المرحلة ٢): الكود لخادمنا يحفظه للمتجر (ui.js finishStoreLink)، مش ربط شخصي على الجهاز. العلامة بتتمسح في كل الأحوال،
     // ولو الرجوع لمحاولة ربط متجر فالرفض بيظهر في بطاقة «المتجر وفريقه» كمان (ui.js storeLinkSay — سطر الحالة لوحده بيتكتب فوقه)
     var linkStore = takeStoreLink('google');
-    var say = function (m, o) { if (linkStore) storeLinkSay(m, true); else setStatus(m, o); };
+    var say = function (m, o) { if (linkStore) storeLinkSay('google', m, true); else setStatus(m, o); };
     var oauthError = oauthErrorFromUrl(params);
     if (oauthError) { say(msg('s.oauthRejected', { platform: 'Google', msg: oauthError }), { help: 'google' }); return false; }
     if (!code) return false;

@@ -580,7 +580,7 @@
     // «ربط المتجر» (المرحلة ٢): الكود لخادمنا يحفظه للمتجر (ui.js finishStoreLink)، مش ربط شخصي على الجهاز. العلامة بتتمسح في كل الأحوال،
     // ولو الرجوع لمحاولة ربط متجر فالرفض بيظهر في بطاقة «المتجر وفريقه» كمان (ui.js storeLinkSay — سطر الحالة لوحده بيتكتب فوقه)
     var linkStore = takeStoreLink('snapchat');
-    var say = function (m) { if (linkStore) storeLinkSay(m, true); else setStatus(m); };
+    var say = function (m) { if (linkStore) storeLinkSay('snapchat', m, true); else setStatus(m); };
     var oauthError = oauthErrorFromUrl(params);
     if (oauthError) { say(msg('s.oauthRejected', { platform: 'Snapchat', msg: oauthError })); return false; }
     if (!code) return false;

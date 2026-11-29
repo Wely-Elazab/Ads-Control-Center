@@ -103,7 +103,7 @@
     window.history.replaceState({}, document.title, window.location.pathname);   // وبيشيل #_=_ اللي Meta بتزوّده
     var linkStore = takeStoreLink('meta');   // بتتمسح في كل الأحوال
     // محاولة «ربط متجر»: النتيجة في بطاقة «المتجر وفريقه» كمان (ui.js storeLinkSay — سطر الحالة لوحده بيتكتب فوقه)
-    var say = function (m) { if (linkStore) storeLinkSay(m, true); else setStatus(m); };
+    var say = function (m) { if (linkStore) storeLinkSay('meta', m, true); else setStatus(m); };
     var oauthError = oauthErrorFromUrl(params);
     if (oauthError) { say(msg('s.oauthRejected', { platform: 'Meta', msg: oauthError })); return false; }
     if (!code) return false;
