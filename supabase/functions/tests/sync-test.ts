@@ -2231,6 +2231,32 @@ Deno.test('الملخص بربط المتجر (المرحلة ٤): عضو بلا
     await dropStoreDigests(ST, ['nobody']);
   } finally { restoreDigestEnv(); }
 });
+Deno.test('الملخص لحساب Google (٤ب): بربط المتجر بس — من غير ربط مفيش إثبات شخصي لـ Google على الخادم، والرقم ١٠ أرقام، والحالة «شغّال» بالربط', async () => {
+  const OWN = '11111111-2222-3333-4444-555555555555', ST = '0b0b0b0b-0000-4000-8000-0000000000c3', G = '1234567890';
+  const store = fakeDigestDb();
+  store.stores.push({ id: ST, owner_id: OWN });
+  store.storeAccounts.push({ store_id: ST, platform: 'google', account_id: G });
+  store.links.push({ store_id: ST, platform: 'google', connected_by: OWN });
+  const call = async (action: string, body: Record<string, unknown>, user: string | null) => {
+    const r = await handleDigest(action, body, null, user);
+    return { status: r.status, body: await r.json() };
+  };
+  try {
+    // من غير ربط المتجر: Google مالوش إثبات (لا مفتاح ولا نسخة شخصية على الخادم)
+    assertEquals(await call('digest.enable', { platform: 'google', accountId: G, email: 'o@x.com', consent: true }, OWN), { status: 400, body: { error: 'platform' } });
+    assertEquals(await call('digest.enable', { via: 'store', store: ST, platform: 'google', accountId: '123', email: 'o@x.com', consent: true }, OWN), { status: 400, body: { error: 'account' } });
+    const en = await call('digest.enable', { via: 'store', store: ST, platform: 'google', accountId: G, name: 'G Store', timezone: 'Asia/Riyadh', email: 'o@x.com', consent: true }, OWN);
+    assertEquals(en.status, 200);
+    assertEquals(en.body.accounts.map((a: any) => [a.platform, a.accountId, a.name, a.viaStore, a.tokenProblem]), [['google', G, 'G Store', true, false]]);
+    assertEquals([store.tokens.length, store.sealed.length], [0, 0], 'nothing stored for Google');
+    assertEquals((await call('digest.get', { platform: 'google', accountId: G }, OWN)).body.current, { platform: 'google', accountId: G, included: true, tokenWorks: true });
+    // الحد ١٠ لـ Google
+    for (let i = 0; i < 9; i++) store.accounts.push({ user_id: OWN, platform: 'google', account_id: '100000000' + i });
+    store.storeAccounts[0].account_id = '5555555555';
+    store.storeAccounts.push({ store_id: ST, platform: 'google', account_id: '5555555555' });
+    assertEquals(await call('digest.add', { via: 'store', store: ST, platform: 'google', accountId: '5555555555', name: 'Another' }, OWN), { status: 409, body: { error: 'too many' } });
+  } finally { restoreDigestEnv(); }
+});
 Deno.test('متجر الحساب للملخص (المرحلة ٤): الحساب نفسه في متجرين للمستخدم = أول متجر ربطه شغّال بالترتيب (متجر الصف، وبعدين اللي بيملكه، وبعدين اللي عضو فيه)، ومفيش ربط = الأول بدوره فيه', async () => {
   const U = '99999999-8888-7777-6666-555555555555', OTHER = '55555555-4444-3333-2222-111111111111', NOBODY = '12121212-3434-4565-8787-909090909090';
   const A = '0b0b0b0b-0000-4000-8000-0000000000a1', B = '0b0b0b0b-0000-4000-8000-0000000000b2', X = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
@@ -2286,7 +2312,7 @@ Deno.test('الملخص لكل مستخدم: التفعيل بحساب Meta ال
     const got = await call('digest.get', { accountId: 'act_2' }, A);
     assertEquals([got.body.current.accountId, got.body.current.included], ['act_2', true]);
     // الحد لكل منصة (٣١ أكتوبر: Meta ٢٠ وSnapchat ١٠): Meta مليانة ← حساب Meta زيادة مرفوض، وحساب Snapchat لسه ينفع
-    assertEquals(MAX_PER_PLATFORM, { meta: 20, snapchat: 10 });
+    assertEquals(MAX_PER_PLATFORM, { meta: 20, snapchat: 10, google: 10 });
     for (let i = 3; i <= MAX_PER_PLATFORM.meta; i++) store.accounts.push({ user_id: A, platform: 'meta', account_id: 'act_' + i });
     assertEquals((await call('digest.add', { token: T, accountId: 'act_99' }, A)).body.error, 'too many');
     const snap = await call('digest.add', { platform: 'snapchat', accountId: 'a1b2c3d4-e5f6-4a7b-8c9d-0123456789a0', sealed: 'v2.' + 'A'.repeat(16) + '.' + 'B'.repeat(40) }, A);
@@ -2954,7 +2980,7 @@ Deno.test('تحميل المحرك وقع: GitHub مردّش أو المحرك �
   } finally { restoreFetch(); }
 });
 Deno.test('المحرك الحقيقي: المُشغّل بيقيّمه، وكل اسم بيستخدمه منه موجود، وبيعرف الملف اللي نسخته على الموقع أحدث (من غير فرق نهايات السطور)', async () => {
-  const FILES = ['i18n.js', 'alerts.js', 'core.js', 'diagnosis.js', 'meta.js', 'snapchat.js'], texts: Record<string, string> = {}, asked: string[] = [];
+  const FILES = ['i18n.js', 'alerts.js', 'core.js', 'diagnosis.js', 'meta.js', 'snapchat.js', 'google.js'], texts: Record<string, string> = {}, asked: string[] = [];
   for (const f of FILES) texts[f] = await repoText('Live/js/' + f);
   const runnerSrc = await repoText('supabase/functions/sync/runner.ts');
   stubFetch((url) => {
@@ -2969,7 +2995,7 @@ Deno.test('المحرك الحقيقي: المُشغّل بيقيّمه، وكل
   browserGuards();
   try {
     assertEquals(await loadEngine(), ['alerts.js'], 'only the file that really differs — not the one with other line endings');
-    assertEquals([asked.filter((a) => a.indexOf('raw:') === 0).length, asked.filter((a) => a.indexOf('site:') === 0).length], [6, 6], 'six files from the pinned commit, six compared');
+    assertEquals([asked.filter((a) => a.indexOf('raw:') === 0).length, asked.filter((a) => a.indexOf('site:') === 0).length], [7, 7], 'seven files from the pinned commit (google.js since stage 4ب), seven compared');
     // كل g.* في runner.ts (والمستوى التاني زي g.DX.pegRate) موجود بعد التحميل — إلا اللي المُشغّل بيعرّفه بنفسه
     const G = globalThis as any;
     const own = new Set(['window', 'document', 'localStorage', 'sessionStorage', 'location', 'history', 'FB']);
@@ -3123,7 +3149,7 @@ function fakeRest(tables: Record<string, Row[]>, rpcs: Record<string, (args: any
 // ملفات المحرك من المستودع (لو المحرك لسه متحمّلش في التشغيل ده)
 async function engineFiles(): Promise<(url: string) => Response | null> {
   const texts: Record<string, string> = {};
-  for (const f of ['i18n.js', 'alerts.js', 'core.js', 'diagnosis.js', 'meta.js', 'snapchat.js']) texts[f] = await repoText('Live/js/' + f);
+  for (const f of ['i18n.js', 'alerts.js', 'core.js', 'diagnosis.js', 'meta.js', 'snapchat.js', 'google.js']) texts[f] = await repoText('Live/js/' + f);
   return (url: string) => {
     const f = url.split('/').pop() as string;
     return (url.indexOf('https://raw.githubusercontent.com/') === 0 || url.indexOf('https://adscenter.online/js/') === 0) && texts[f] ? new Response(texts[f], { status: 200 }) : null;
@@ -3206,6 +3232,12 @@ function runState() {
     stores: [] as Row[], store_members: [] as Row[], store_accounts: [] as Row[], store_connections: [] as Row[]
   };
 }
+// صف الحجز بالأعمدة اللي digest_claim الحقيقية بترجّعها بس (supabase/migrations/20261111120000_full_audit.sql) — من غير store_id. لحد ٢٩ نوفمبر
+// ٢٠٢٦ المحاكاة كانت بترجّع الصف كله، فالاختبارات كانت شايفة متجر الصف والإنتاج لأ (المُشغّل دلوقتي بيقراه لوحده — runner.ts rowStoreOf)
+function claimRow(r: Row, urgent: boolean): Row {
+  return { user_id: r.user_id, platform: r.platform, account_id: r.account_id, name: r.name, checked_at: r.checked_at, need_summary: r.need_summary,
+    need_monthly: r.need_monthly, urgent_due: urgent, edits_at: r.edits_at };
+}
 // كل اللي الاختبار محتاجه: الحالة، والطلبات اللي اتبعتت، والرسائل، وروابط الهبوط اللي اتفحصت، وأخطاء السجل. ctl = رد Meta للحساب والمفتاح
 // المحفوظ (ok / none = مفيش / garbage = مبيتفكّش). claim(urgent, need) = الحجز الجاي: فحص عاجل (بالنهار) أو قسم ملخص بس
 async function runWorld() {
@@ -3229,7 +3261,7 @@ async function runWorld() {
         (!x.claimed_until || x.claimed_until < now) && (!x.retry_after || x.retry_after < now));
       if (!r) return [];
       r.claimed_until = new Date(Date.now() + 180000).toISOString();
-      return [{ ...r, urgent_due: false }];
+      return [claimRow(r, false)];
     },
     vault_user_get: (x) => {
       if (ctl.vault === 'none' || x.p_user !== RUN_U || x.p_account !== 'act_1') return [];
@@ -3272,7 +3304,7 @@ async function runWorld() {
   // الحجز زي digest_claim الحقيقية: الصف نفسه بيتحجز (claimed_until ٣ دقايق)، والمُشغّل لازم يفكّه في الآخر
   const claim = (urgent = true, need: string | null = null) => {
     Object.assign(st.user_digest_accounts[0], { claimed_until: new Date(Date.now() + 180000).toISOString() }, need ? { need_summary: need } : {});
-    claims.push({ ...st.user_digest_accounts[0], urgent_due: urgent });
+    claims.push(claimRow(st.user_digest_accounts[0], urgent));
   };
   return { st, seen, mails, probes, vaultErrors, errs, ctl, claim, claimArgs, claims };
 }
@@ -3482,7 +3514,7 @@ async function snapWorld() {
   browserGuards();
   const claim = (urgent = true, need: string | null = null) => {
     Object.assign(st.user_digest_accounts[0], { claimed_until: new Date(Date.now() + 180000).toISOString() }, need ? { need_summary: need } : {});
-    claims.push({ ...st.user_digest_accounts[0], urgent_due: urgent });
+    claims.push(claimRow(st.user_digest_accounts[0], urgent));
   };
   return { st, seen, mails, probes, vaultErrors, errs, rotations, aad, ctl, claim };
 }
@@ -3610,6 +3642,235 @@ Deno.test('المُشغّل بربط المتجر لحساب Snapchat: بربط 
     await runAll('runner-key');
     const subj = w.mails.slice(b4).map((x) => String(x.subject));
     assert(subj.some((x) => /توقف وصولنا إلى حساب/.test(x)) && !subj.some((x) => /ربط المتجر|ربط متجرك/.test(x)), 'the usual lost-access mail: ' + subj.join(' | '));
+  });
+});
+// ---------- المُشغّل لحساب Google بربط المتجر (المرحلة ٤ب — ٢٩ نوفمبر ٢٠٢٦) ----------
+// نفس حالة Meta وSnapchat: إعلانين كويسين، وإعلان صرف ٣٢٠ من غير طلب ٣ أيام — بشكل رد api/google-ads-fetch.js (التكلفة بالمليون)
+const G_ACC = '1234567890', G_MCC = '9876543210';
+function googleRunPayload(extra: Row = {}) {
+  const M = 1000000, n = (v: number) => [v, v, v, v, v, v, v];
+  const ad = (id: string) => ({ adGroup: { id: 'ag1', name: 'AG', status: 'ENABLED' }, adGroupAd: { ad: { id, name: 'G ' + id, finalUrls: ['https://shop.example/g/' + id] },
+    status: 'ENABLED' }, campaign: { id: 'gc1', name: 'G camp', status: 'ENABLED' } });
+  const days = (id: string, spend: number[], buys: number[]) => RUN_KEYS.map((k, i) => ({ segments: { date: k }, adGroup: { id: 'ag1' }, adGroupAd: { ad: { id } },
+    metrics: { costMicros: String(spend[i] * M), conversions: buys[i], conversionsValue: buys[i] * 60, clicks: 40 } }));
+  return { ads: [ad('g1'), ad('g2'), ad('gw')],
+    metrics: [...days('g1', n(100), n(5)), ...days('g2', n(100), n(5)), ...days('gw', [100, 100, 100, 100, 100, 100, 20], [5, 5, 5, 0, 0, 0, 0])],
+    periodMetrics: null, storeMetrics: null, storePeriodMetrics: null, periodDaily: null, storePeriodDaily: null, pmax: [], pmaxPeriod: null,
+    range: { since: RUN_KEYS[0], until: RUN_KEYS[6] }, period: null, ...extra };
+}
+async function googleWorld() {
+  const st = runState(), seen: string[] = [], mails: any[] = [], errs: string[] = [], claims: Row[] = [];
+  st.user_digest_accounts = [{ user_id: RUN_U, platform: 'google', account_id: G_ACC, name: 'G Store', checked_at: '2026-11-18T06:00:00.000Z', claimed_until: null,
+    need_summary: null, need_monthly: null, edits_at: null, retry_after: null, store_id: RUN_STORE }];
+  st.user_settings = [{ user_id: RUN_U, settings: { acct: { ['google:' + G_ACC]: { maxCost: { conversion: 20, purchase: 20 } } } } }];
+  storeOf(st, 'google', G_ACC);
+  st.store_connections = [await linkRow('google', 'g-sealed-1', RUN_U, { login_customer_id: G_MCC })];
+  // hidden = الربط مبقاش شايف حساب المتجر في القائمة؛ diagFail = التقرير وقع؛ list = حساب المتجر مش في القائمة لأن جزء منها فشل عند Google
+  // (errors) أو لأنه مقفول على Google Ads (inactive)؛ adsErr = رمز خطأ ٤٠٣ من Google للإعلانات؛ workerAuth = Google رفضت الربط وقت التجديد؛
+  // broken = صفحة هبوط الإعلان g1 بترجّع ٤٠٤؛ periodOff = أرقام فترة الملخص رجعت بمدى غير اللي اتطلب
+  const ctl: { hidden?: boolean; diagFail?: boolean; list?: 'errors' | 'inactive'; adsErr?: string; workerAuth?: boolean; broken?: boolean; periodOff?: boolean } = {};
+  const eng = await engineFiles();
+  const rest = fakeRest(st, {
+    digest_claim: () => { const a = claims.shift(); return a ? [a] : []; },
+    runner_key_get: () => 'runner-key-0123456789abcdef0123456789abcdef',
+    beat: () => null
+  }, seen);
+  Deno.env.set('RESEND_API_KEY', 'test-resend-key');
+  stubFetch((url, init) => {
+    if (url.indexOf('/rest/v1/') > -1) return rest(url, init);
+    if (url.indexOf('https://api.resend.com/') === 0) { mails.push(JSON.parse(String(init && init.body))); return json({ id: 'mail-' + mails.length }); }
+    if (url.indexOf('https://shop.example/') === 0) return new Response('ok', { status: ctl.broken && url === 'https://shop.example/g/g1' ? 404 : 200 });
+    // ربط المتجر في Cloudflare (Live/api/store-fetch.js): نفس دوال Google في الأداة بنفس الباراميترات (التقرير: daily نطاقات DX.spans زي
+    // js/google.js loadGoogleDiagnosis، وwindows أول ٣ فترات)
+    if (url === 'https://adscenter.online/api/store-fetch') {
+      const body = JSON.parse(String(init && init.body)), p = body.params || {};
+      const spans = (v: unknown) => Array.isArray(v) ? v.map((x: any) => x.since + '..' + x.until).join(',') : 'not-a-list';
+      seen.push('store ' + body.endpoint + ' customer=' + (p.customerId || '-') + ' login=' + (p.loginCustomerId || '-') + (p.period ? ' period=' + (p.period.preset || '') : '') +
+        (p.clientTz ? ' tz=' + p.clientTz : '') + (body.endpoint === 'google-diagnosis' ? ' daily=' + spans(p.daily) + ' windows=' + spans(p.windows) : ''));
+      const wrapS = (status: number, data: unknown) => json(body.sealed ? { status, data, sealed: 'g-sealed-2', access: 'g-access-1', expiresIn: 3600 } : { status, data });
+      const wrap = (data: unknown) => wrapS(200, data);
+      // التجديد بمفتاح الربط: Google رفضته (invalid_grant) — الـ Worker بيقول AUTH (Live/api/store-fetch.js)
+      if (ctl.workerAuth && body.sealed) return json({ error: 'auth', code: 'AUTH' }, 401);
+      if (body.endpoint === 'google-list-accounts') {
+        // توقيت الحساب على Google غير توقيت المستخدم في الملخص (الكويت = نفس فرق الرياض): الطلبات بتوقيت الحساب
+        const mine = [{ id: G_ACC, name: 'G Store', currency: 'SAR', timeZone: 'Asia/Kuwait', loginCustomerId: G_MCC }];
+        return wrap({ accounts: ctl.hidden || ctl.list ? [] : mine, errors: ctl.list === 'errors' ? [{ customerId: '5555555555', error: 'Internal error', code: 'INTERNAL_ERROR' }] : [],
+          inactive: ctl.list === 'inactive' ? [G_ACC] : [] });
+      }
+      if (body.endpoint === 'google-ads-fetch' && ctl.adsErr) return wrapS(403, { error: 'Google said no', code: ctl.adsErr });
+      if (body.endpoint === 'google-diagnosis') return ctl.diagFail ? json({ status: 500, data: { error: 'down' } }) : wrap({ daily: [], dims: [], plat: null, numbers: null });
+      if (body.endpoint === 'google-ads-fetch' && p.period && p.period.preset === 'custom') {
+        // فترة الملخص: أرقامها لكل إعلان (٧٠٠ و٣٥ تحويل للكويسين، و٣٢٠ من غير تحويلات للمهدر) والمدى نفسه
+        const M = 1000000, sum = (id: string, spend: number, buys: number) => ({ adGroup: { id: 'ag1' }, adGroupAd: { ad: { id } }, metrics: { costMicros: String(spend * M), conversions: buys, conversionsValue: buys * 60 } });
+        return wrap(googleRunPayload({ periodMetrics: [sum('g1', 700, 35), sum('g2', 700, 35), sum('gw', 320, 0)],
+          period: { since: ctl.periodOff ? RUN_KEYS[0] : p.period.since, until: p.period.until } }));
+      }
+      if (body.endpoint === 'google-ads-fetch') return wrap(googleRunPayload());
+      return json({ error: 'unexpected', code: 'SERVER' }, 500);
+    }
+    return eng(url) || json({ message: 'unexpected ' + url }, 500);
+  });
+  browserGuards();
+  const claim = (urgent = true, need: string | null = null) => {
+    Object.assign(st.user_digest_accounts[0], { claimed_until: new Date(Date.now() + 180000).toISOString() }, need ? { need_summary: need } : {});
+    claims.push(claimRow(st.user_digest_accounts[0], urgent));
+  };
+  return { st, seen, mails, errs, ctl, claim };
+}
+async function withGoogleWorld(fn: (w: Awaited<ReturnType<typeof googleWorld>>) => Promise<void>) {
+  const undo = fixedClock(RUN_NOW), realErr = console.error;
+  const w = await googleWorld();
+  console.error = (...a: unknown[]) => { w.errs.push(a.map(String).join(' ')); };
+  try { await fn(w); } finally { console.error = realErr; restoreFetch(); undo(); }
+}
+Deno.test('المُشغّل لحساب Google بربط المتجر (٤ب): بنفس طلبات الأداة وبرقم المدير من الربط، والإعلان المهدر عاجل، والملخص من التقرير وسطر التكلفة؛ ومن غير ربط أو حساب مش ظاهر = «انقطع ربط متجرك بـ Google Ads»', async () => {
+  await withGoogleWorld(async (w) => {
+    // ١) الفحص العاجل بالربط: القائمة (الاسم والعملة والتوقيت) وبعدين الإعلانات — بحساب المتجر ورقم المدير من الربط
+    w.claim();
+    const r1 = await runAll('runner-key');
+    assertEquals([r1.claimed, r1.outcomes], [1, { 'google:ok': 1 }], 'log: ' + w.errs.join(' | '));
+    assertEquals(w.seen.filter((x) => x.indexOf('store ') === 0), ['store google-list-accounts customer=- login=-',
+      'store google-ads-fetch customer=' + G_ACC + ' login=' + G_MCC + ' period=last7 tz=Asia/Kuwait'],
+      'the account list, then the ads — the store account and the manager from the link, in the account\'s own time zone');
+    const q1 = w.st.digest_outbox.filter((r) => r.kind === 'urgent' && r.period === '');
+    assertEquals(q1.map((r) => [r.platform, r.account_id]), [['google', G_ACC]]);
+    assertEquals(q1[0].payload.fresh.map((a: any) => a.code), ['waste'], 'the wasting Google ad is urgent: ' + JSON.stringify(q1[0].payload.fresh).slice(0, 300));
+    assertEquals(q1[0].payload.name, 'G Store');
+    // التنبيه بمصدر الحساب وعملته زي الأداة (الكروت بمصدرها «google:الرقم» — alerts.js analyze بيجمّعها ويقرا معلومات الحساب بيه)
+    assertEquals([q1[0].payload.fresh[0].source, q1[0].payload.fresh[0].currency], ['google:' + G_ACC, 'SAR']);
+    assertEquals(w.st.user_alert_marks.filter((m) => m.kind === 'expiry').length, 0, 'no «access ends soon» for a link');
+    // صفحة هبوط إعلان Google (finalUrls) بترجّع ٤٠٤: تنبيه «الرابط معطّل» عاجل جنب المهدر
+    w.ctl.broken = true;
+    w.st.digest_outbox = [];
+    w.st.user_alert_marks = [];
+    w.claim();
+    await runAll('runner-key');
+    w.ctl.broken = false;
+    const q1b = w.st.digest_outbox.filter((r) => r.kind === 'urgent' && r.period === '');
+    assertEquals(q1b.length ? q1b[0].payload.fresh.map((a: any) => a.code).sort() : [], ['link-broken', 'waste'], 'log: ' + w.errs.join(' | '));
+    w.st.digest_outbox = [];
+    // ٢) الملخص: التقرير (google-diagnosis) وسطر التكلفة من أرقام الفترة (١٧٢٠ ÷ ٧٠ تحويل = ٢٤٫٦ ≈ ٢٥ لكل تحويل — المهدر بصرفه من غير
+    // تحويلات محسوب، زي الأداة ui.js costVsMax — والحد ٢٠)
+    fixedClock('2026-11-22T07:05:00.000Z');
+    w.st.user_digest_accounts[0].checked_at = '2026-11-22T06:50:00.000Z';
+    const n2 = w.seen.length;
+    w.claim(false, '2026-11-15..2026-11-21');
+    const r2 = await runAll('runner-key');
+    assertEquals(r2.outcomes, { 'google:ok': 1 }, 'log: ' + w.errs.join(' | '));
+    const sec = w.st.digest_outbox.filter((r) => r.kind === 'summary')[0];
+    assert(sec && sec.payload.sum && sec.payload.sum.composed, 'the summary section: ' + JSON.stringify(w.st.digest_outbox).slice(0, 300));
+    const asked2 = w.seen.slice(n2).filter((x) => x.indexOf('store google-') === 0);
+    assertEquals(asked2.map((x) => x.split(' ')[1]), ['google-list-accounts', 'google-ads-fetch', 'google-diagnosis', 'google-ads-fetch'], 'the list, the week, the report, the period');
+    // التقرير بنفس طلب الأداة: daily نطاقات (DX.spans) آخرها نهاية الفترة، وwindows الفترة نفسها الأول
+    const diag = asked2.filter((x) => x.indexOf('store google-diagnosis') === 0)[0] || '';
+    assert(/ daily=\d{4}-\d\d-\d\d\.\.2026-11-21( |,)/.test(diag) && / windows=2026-11-15\.\.2026-11-21,/.test(diag), 'the report request like the tool: ' + diag);
+    assertEquals(sec.payload.sum.composed.costCmp, 'التكلفة مقابل الحد الذي حددته (١٥–٢١ نوفمبر): ٢٥ ر.س لكل تحويل (حدك ٢٠ ر.س).', 'the cost line from the period numbers');
+    // أرقام الفترة رجعت بمدى غير اللي اتطلب: سطر التكلفة بيتشال (مش أرقام فترة تانية) والملخص بيكمّل
+    w.ctl.periodOff = true;
+    w.st.digest_outbox = [];
+    w.claim(false, '2026-11-15..2026-11-21');
+    await runAll('runner-key');
+    w.ctl.periodOff = false;
+    const secOff = w.st.digest_outbox.filter((r) => r.kind === 'summary')[0];
+    assert(secOff && secOff.payload.sum && secOff.payload.sum.composed, 'still a summary: ' + w.errs.join(' | '));
+    assertEquals(secOff.payload.sum.composed.costCmp, null, 'no cost line from another range');
+    // التقرير وقع: القسم بيستنى (مش رسالة ناقصة) والفحص نفسه تم
+    w.ctl.diagFail = true;
+    w.claim(false, '2026-11-15..2026-11-21');
+    const r3 = await runAll('runner-key');
+    assertEquals(r3.outcomes, { 'google:ok': 1 });
+    w.ctl.diagFail = false;
+    // ٣) الربط مبقاش شايف حساب المتجر: «انقطع ربط متجرك بـ Google Ads» للمالك
+    fixedClock(RUN_NOW);
+    w.ctl.hidden = true;
+    w.st.user_alert_marks = [];
+    const b4 = w.mails.length;
+    w.claim();
+    const r4 = await runAll('runner-key');
+    assertEquals(r4.outcomes, { 'google:lost': 1 });
+    const m4 = w.mails.slice(b4).find((x) => /انقطع ربط متجرك بـ Google Ads/.test(String(x.subject)));
+    assert(!!m4 && /ربط المتجر بـ Google Ads/.test(String(m4.html)), 'named like the tool\'s button: ' + w.mails.slice(b4).map((x) => x.subject).join(' | '));
+    // ٤) مفيش ربط خالص: نفس الرسالة (Google في الملخص بالربط بس — مفيش صلاحية شخصية نرجع لها)
+    w.ctl.hidden = false;
+    w.st.store_connections = [];
+    w.st.user_alert_marks = [];
+    const b5 = w.mails.length;
+    w.claim();
+    const r5 = await runAll('runner-key');
+    assertEquals(r5.outcomes, { 'google:lost': 1 });
+    assert(w.mails.slice(b5).some((x) => /انقطع ربط متجرك بـ Google Ads/.test(String(x.subject))), w.mails.slice(b5).map((x) => x.subject).join(' | '));
+    // ٥) عطل في قاعدة البيانات وقت البحث عن المتجر: نعيد بعدين
+    w.st.store_connections = [await linkRow('google', 'g-sealed-1', RUN_U, { login_customer_id: G_MCC })];
+    w.st.user_alert_marks = [];
+    const b6 = w.mails.length;
+    w.claim();
+    const realRest = w.st.store_accounts;
+    (w.st as any).store_accounts = undefined;
+    const r6 = await runAll('runner-key');
+    (w.st as any).store_accounts = realRest;
+    assertEquals([r6.outcomes, w.mails.length - b6], [{ 'google:google-retry': 1 }, 0], 'a database hiccup is a retry');
+  });
+});
+Deno.test('المُشغّل لحساب Google (٤ب): مقفول على Google Ads = من غير «انقطع» وسطر «لم نستطع قراءة» في الملخص؛ جزء من القائمة فشل = نعيد بعدين؛ Google رفضت الوصول للحساب أو الربط = «انقطع ربط متجرك»', async () => {
+  await withGoogleWorld(async (w) => {
+    const acct = w.st.user_digest_accounts[0];
+    const run = async (need: string | null = null) => {
+      w.st.user_alert_marks = [];
+      acct.retry_after = null;
+      const b = w.mails.length;
+      w.claim(!need, need);
+      const r = await runAll('runner-key');
+      return { outcomes: r.outcomes, mails: w.mails.slice(b).map((x) => String(x.subject)) };
+    };
+    const lostMail = (m: string[]) => m.some((x) => /انقطع ربط متجرك بـ Google Ads/.test(x));
+    // ١) جزء من القائمة فشل عند Google وحساب المتجر مش فيها (ممكن يكون في الجزء ده): عطل مؤقت — نعيد بعد ١٠ دقايق ومن غير رسالة
+    w.ctl.list = 'errors';
+    let r = await run();
+    assertEquals([r.outcomes, r.mails], [{ 'google:google-retry': 1 }, []], 'log: ' + w.errs.join(' | '));
+    assert(!!acct.retry_after, 'back in 10 minutes');
+    // ٢) مقفول على Google Ads (inactive): من غير رسالة ولا إعادة، وقسم الملخص بيبقى سطر «لم نستطع قراءة» (الملخص ميستناهوش)
+    w.ctl.list = 'inactive';
+    r = await run('2026-11-15..2026-11-21');
+    assertEquals([r.outcomes, r.mails], [{ 'google:google-inactive': 1 }, []]);
+    assertEquals([acct.retry_after, acct.need_summary], [null, null], 'no retry storm, and the summary does not wait for it');
+    assertEquals(w.st.digest_outbox.filter((x) => x.kind === 'summary').map((x) => x.payload), [{ missing: true, name: 'G Store' }]);
+    w.st.digest_outbox = [];
+    w.ctl.list = undefined;
+    // ٣) Google رفضت الوصول لحساب المتجر نفسه (٤٠٣ مش «مقفول»): «انقطع ربط متجرك بـ Google Ads»
+    w.ctl.adsErr = 'USER_PERMISSION_DENIED';
+    r = await run();
+    assertEquals(r.outcomes, { 'google:lost': 1 });
+    assert(lostMail(r.mails), r.mails.join(' | '));
+    // ٤) الإعلانات رجعت «مقفول» (اتقفل بين القائمة والإعلانات): من غير رسالة
+    w.ctl.adsErr = 'CUSTOMER_NOT_ENABLED';
+    r = await run();
+    assertEquals([r.outcomes, r.mails], [{ 'google:google-inactive': 1 }, []]);
+    // ٥) Google رفضت مفتاح الربط وقت التجديد: الربط بيتشال و«انقطع ربط متجرك»
+    w.ctl.adsErr = undefined;
+    w.ctl.workerAuth = true;
+    w.st.store_connections = [await linkRow('google', 'g-sealed-1', RUN_U, { login_customer_id: G_MCC })];
+    r = await run();
+    assertEquals(r.outcomes, { 'google:lost': 1 });
+    assertEquals(w.st.store_connections.length, 0, 'the link is removed');
+    assert(lostMail(r.mails), r.mails.join(' | '));
+  });
+});
+Deno.test('المُشغّل: إعدادات الحساب من متجر صفه في الملخص — digest_claim مبيرجّعش store_id فالمُشغّل بيقراه (من غيره كان بياخد إعدادات المتجر اللي بيملكه)', async () => {
+  await withGoogleWorld(async (w) => {
+    // المستخدم مشاهد في متجر الصف (RUN_STORE — مربوط، وإعداداته فيها الحد الأقصى للتكلفة)، وبيملك متجر تاني فيه نفس الحساب من غير ربط ولا حد
+    const OWNED = '0b0b0b0b-0000-4000-8000-0000000000bb';
+    storeOf(w.st, 'google', G_ACC, 'viewer');
+    w.st.stores.push({ id: OWNED, owner_id: RUN_U });
+    w.st.store_accounts.push({ store_id: OWNED, platform: 'google', account_id: G_ACC });
+    w.st.store_connections = [await linkRow('google', 'g-sealed-1', RUN_OTHER, { login_customer_id: G_MCC })];
+    (w.st as any).store_settings = [{ store_id: RUN_STORE, settings: { acct: { ['google:' + G_ACC]: { maxCost: { conversion: 20, purchase: 20 } } } } },
+      { store_id: OWNED, settings: {} }];
+    w.st.user_settings = [];
+    w.claim();
+    const r = await runAll('runner-key');
+    assertEquals(r.outcomes, { 'google:ok': 1 }, 'log: ' + w.errs.join(' | '));
+    const q = w.st.digest_outbox.filter((x) => x.kind === 'urgent' && x.period === '');
+    assertEquals(q.length ? q[0].payload.fresh.map((a: any) => a.code) : [], ['waste'], 'the row store\'s max cost (not the owned store\'s empty settings)');
   });
 });
 Deno.test('المُشغّل كله لحساب Snapchat: من الـ Worker بالنسخة المقفولة، والنسخة الجديدة بتتقفل وتتحفظ وتتبعت بعدها؛ الإعلان المهدر بيتحط في الطابور ويتبعت', async () => {
@@ -4180,13 +4441,13 @@ Deno.test('صمود المُشغّل: حد Meta للتطبيق بيوقف حسا
     w.claim();
     const r1 = await runAll('runner-key');
     assertEquals([r1.outcomes, (r1.meta as any).appPct], [{ 'meta:ok': 1 }, 80], 'log: ' + w.errs.join(' | '));
-    assertEquals(w.claimArgs, [['meta', 'snapchat'], ['snapchat']], 'no more Meta accounts in this run');
+    assertEquals(w.claimArgs, [['meta', 'snapchat', 'google'], ['snapchat', 'google']], 'no more Meta accounts in this run (Google since stage 4ب)');
     w.ctl.appUsage = undefined;
     // ٢) حجز لمستخدم مبقاش مفعّل (وقف ملخصه بعد ما الحساب اتحجز): الحجز بيتفك من غير فحص
     const OTHER = '33333333-4444-5555-6666-777777777777';
     w.st.user_digest_accounts.push({ user_id: OTHER, platform: 'meta', account_id: 'act_9', name: null, checked_at: null, claimed_until: '2026-11-18T07:08:00.000Z',
       need_summary: null, need_monthly: null, edits_at: null, retry_after: null });
-    w.claims.push({ ...w.st.user_digest_accounts[1], urgent_due: true });
+    w.claims.push(claimRow(w.st.user_digest_accounts[1], true));
     const r2 = await runAll('runner-key');
     assertEquals([r2.claimed, r2.outcomes, w.st.user_digest_accounts[1].claimed_until], [1, {}, null], 'released without a check');
     // ٣) فحص الحساب وقع (قاعدة البيانات رفضت قراءة البصمات): «خطأ»، والحساب بيرجع بعد ١٠ دقايق، والحجز اتفك

@@ -3069,7 +3069,7 @@
         return r.text();
       }).then(function (src) {
         var calls = src.match(/linkAlerts\(await brokenLinks\(cands\)[^;]*;/g) || [];
-        eq(calls.length, 2, 'the two places the runner checks links: ' + calls.join(' | '));
+        eq(calls.length, 3, 'the three places the runner checks links (Meta, Snapchat, Google since 4ب): ' + calls.join(' | '));
         ok(calls.every(function (c) { return /brokenLinks\(cands\), (fmt|alertFmt\(\))\)/.test(c); }), calls.join(' | '));
       });
     });
@@ -13031,7 +13031,7 @@
     });
     // الحد لكل منصة (٣١ أكتوبر ٢٠٢٦: Meta ٢٠ وSnapchat ١٠ — نفس digest.ts MAX_PER_PLATFORM)
     testAsync('حسابات Meta في الملخص وصلت حدها (٢٠): مفيش زرار إضافة لـ Meta ورسالة الحد باسم المنصة، وحساب Snapchat مفتوح لسه ينفع يتضاف', function () {
-      eq(DIGEST_MAX, { meta: 20, snapchat: 10 });
+      eq(DIGEST_MAX, { meta: 20, snapchat: 10, google: 10 });
       var full = [];
       for (var i = 1; i <= 20; i++) full.push({ platform: 'meta', accountId: 'act_9' + i, name: 'S' + i });
       return withDigest(function () { return ok200({ settings: ON, accounts: full }); }, function () {
@@ -13145,6 +13145,33 @@
           });
         }).then(back, function (e) { back(); throw e; });
       });
+    });
+    test('الملخص لحساب Google (٤ب): جوّه متجر مربوط بـ Google وحسابه هو المفتوح بس — وبرّه المتجر أو بالربط الشخصي مفيش (مفيش صلاحية Google شخصية على الخادم)', function () {
+      var G = '1234567890', LS = '0b0b0b0b-0000-4000-8000-0000000000ac';
+      var keep = { store: activeStore, list: storeList, src: activeSources.google, opts: platformOptions.google, info: accountInfo['google:' + G], sealed: window.sealedFor };
+      try {
+        activeSources.google = G;
+        platformOptions.google = [{ value: G, label: 'Google Ads — G Store (' + G + ')' }];
+        accountInfo['google:' + G] = { id: G, name: 'G Store', timeZone: 'Asia/Riyadh' };
+        // برّه متجر مربوط والجهاز مربوط بـ Google شخصياً (نسخة مقفولة على الجهاز): برضه مفيش إثبات لـ Google
+        window.sealedFor = function (p) { return 'SEALED_' + p; };
+        activeStore = null;
+        eq([digestProof('google', G), digestOpen().filter(function (o) { return o.platform === 'google'; }).length], [null, 0], 'no personal Google proof');
+        eq(digestProof('snapchat', 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee').sealed, 'SEALED_snapchat', 'the same device copy still proves Snapchat (the stub works)');
+        storeList = [{ id: LS, name: 'أ', role: 'viewer', accounts: { google: G }, links: { google: { at: 'x' } } }];
+        activeStore = storeList[0];
+        var p = digestProof('google', G);
+        eq([p.via, p.store, p.platform, p.accountId, p.name, p.timezone], ['store', LS, 'google', G, 'G Store', 'Asia/Riyadh'], 'through the store link');
+        eq(digestOpen().filter(function (o) { return o.platform === 'google'; }).map(function (o) { return o.accountId; }), [G]);
+        // المتجر مربوط بمنصة تانية بس: مفيش
+        activeStore.links = { snapchat: { at: 'x' } };
+        eq(digestProof('google', G), null);
+      } finally {
+        activeStore = keep.store; storeList = keep.list; window.sealedFor = keep.sealed;
+        if (keep.src == null) delete activeSources.google; else activeSources.google = keep.src;
+        if (keep.opts === undefined) delete platformOptions.google; else platformOptions.google = keep.opts;
+        if (keep.info === undefined) delete accountInfo['google:' + G]; else accountInfo['google:' + G] = keep.info;
+      }
     });
     testAsync('الملخص مفعّل بحساب Meta وحساب Snapchat مفتوح مش فيه: زرار إضافته بنسخته المقفولة، ومن غير نسخة مفيش زرار', function () {
       var accounts = [{ platform: 'meta', accountId: 'act_1', name: 'Store', tokenExpiresAt: '2026-11-27T20:42:24Z' }];
@@ -14611,7 +14638,7 @@
         return files.reduce(function (p, file) { return p.then(function () { return load(file); }); }, Promise.resolve()).then(function () {
           var missing = Object.keys(names).filter(function (n) { return typeof w[n] === 'undefined'; });
           f.remove();
-          eq(files, ['i18n.js', 'alerts.js', 'core.js', 'diagnosis.js', 'meta.js', 'snapchat.js'], 'engine files');
+          eq(files, ['i18n.js', 'alerts.js', 'core.js', 'diagnosis.js', 'meta.js', 'snapchat.js', 'google.js'], 'engine files (google.js since 4ب)');
           eq(missing, [], 'names runner.ts uses that the engine files do not define');
         }, function (e) { f.remove(); throw e; });
       });

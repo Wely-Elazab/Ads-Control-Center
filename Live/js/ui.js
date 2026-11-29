@@ -2195,7 +2195,7 @@
   // تحت). لما حساب في الملخص يتفتح بنجدده بهدوء، و«فصل» منصة بيخرّج حساباتها من الملخص ويحذف صلاحياتها (سياسة الخصوصية، البند ٧).
   // المنصات: Meta (المرحلة ١) وSnapchat (المرحلة ٢)، وGoogle بعدها. أقصى عدد لكل منصة (٣١ أكتوبر ٢٠٢٦: «اكبر عدد ممكن للحسابات لكل
   // منصة... المهم انه لا يحصل بينهم تعارض») — نفس supabase/functions/sync/digest.ts MAX_PER_PLATFORM
-  var DIGEST_MAX = { meta: 20, snapchat: 10 };
+  var DIGEST_MAX = { meta: 20, snapchat: 10, google: 10 };
   function digestFresh() {
     return { status: 'idle', data: null, editing: false, confirmOff: false, confirmRemove: null, busy: false, msg: null, msgErr: false, draft: null };
   }
@@ -2224,16 +2224,17 @@
   // ٢٠٢٦ — «واجعل الملخص لكل المنصات») = النسخة المقفولة من مفتاح التجديد اللي على الجهاز (core.js sealedFor) — بتتحفظ مشفّرة تاني على
   // الخادم ومتتفتحش غير في الـ Worker (api/digest-fetch.js). Meta الأول: التفعيل بأول حساب مفتوح، والباقي بزرار «أضف»
   // Snapchat: شكل UUID بالظبط زي الخادم (supabase/functions/sync/lib.ts UUID_SHAPE وapi/_input.js UUID) — المتساهل كان بيقبل ٣٦ شرطة
-  var DIGEST_ID = { meta: /^act_\d{1,30}$/, snapchat: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i };
+  // Google (المرحلة ٤ب — ٢٩ نوفمبر ٢٠٢٦): بربط المتجر بس — مفيش صلاحية Google شخصية على الخادم (رقم الحساب ١٠ أرقام زي digest.ts GOOGLE_ID)
+  var DIGEST_ID = { meta: /^act_\d{1,30}$/, snapchat: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, google: /^\d{10}$/ };
   // ربط المتجر (المرحلة ٤ — ٢٩ نوفمبر ٢٠٢٦): جوّه متجر مربوط بالمنصة والحساب المفتوح حساب المتجر — أي عضو بيشترك لنفسه من غير صلاحية على
   // المنصة: عضويته وحساب المتجر والربط هم الإثبات على الخادم (digest.ts via: 'store')، ومفيش مفتاح بيتبعت ولا بيتحفظ له
   function digestViaStore(platform, accountId) {
     return !!storeId() && storeHasLink(platform) && !!accountId && storeAccountOf(platform) === accountId;
   }
   function digestOpen() {
-    return ['meta', 'snapchat'].map(function (p) { return { platform: p, accountId: activeSources[p] }; }).filter(function (o) {
+    return ['meta', 'snapchat', 'google'].map(function (p) { return { platform: p, accountId: activeSources[p] }; }).filter(function (o) {
       return DIGEST_ID[o.platform].test(o.accountId || '') &&
-        (digestViaStore(o.platform, o.accountId) || (o.platform === 'meta' ? !!metaAccessToken() : !!sealedFor(o.platform)));
+        (digestViaStore(o.platform, o.accountId) || (o.platform === 'meta' ? !!metaAccessToken() : o.platform === 'snapchat' && !!sealedFor(o.platform)));
     });
   }
   // مفتاح الحساب في digestKnown و«لاحقاً»: رقم Meta لوحده (زي قبل ٣١ أكتوبر — اللي ضغط «لاحقاً» ميتسألش تاني)، وغيره بالمنصة
@@ -2241,7 +2242,7 @@
   // أول حساب مفتوح (التفعيل بيه، وحالته في digest.get)
   function digestAccount() { return digestOpen()[0] || null; }
   function digestTz(platform, accountId) {
-    return (platform === 'snapchat' ? valueTzOf['snapchat:' + accountId] : (accountInfo['meta:' + accountId] || {}).timeZone) || '';
+    return (platform === 'snapchat' ? valueTzOf['snapchat:' + accountId] : (accountInfo[(platform === 'google' ? 'google:' : 'meta:') + accountId] || {}).timeZone) || '';
   }
   // إثبات الوصول لحساب على المنصة دي (المفتوح لو مفيش رقم): Meta = مفتاح الجلسة، Snapchat = النسخة المقفولة واسم الحساب وتوقيته (الخادم
   // مبيقدرش يفتحها يتأكد منهم — Snapchat نفسها بترفض في أول فحص لو مفيش صلاحية). الاتنين لدخول المنصة كله مش لحساب واحد
@@ -2251,9 +2252,12 @@
     var o = (platformOptions[platform] || []).filter(function (x) { return x.value === id; })[0];
     // جوّه متجر مربوط: ربط المتجر قبل مفتاح الجهاز — نفس قاعدة الأداة (والمُشغّل بيقرا بالربط الأول برضه)
     if (digestViaStore(platform, id)) {
-      return { via: 'store', store: storeId(), platform: platform, accountId: id, name: o ? acctName(o.label) : null, timezone: digestTz(platform, id) || null };
+      // Google: اسم الحساب من معلوماته (القائمة بتزوّد الرقم بين قوسين — «G Store (1234567890)»)
+      var gi = platform === 'google' ? accountInfo['google:' + id] : null;
+      return { via: 'store', store: storeId(), platform: platform, accountId: id, name: gi && gi.name ? gi.name : o ? acctName(o.label) : null, timezone: digestTz(platform, id) || null };
     }
     if (platform === 'meta') { var token = metaAccessToken(); return token ? { token: token, accountId: id } : null; }
+    if (platform !== 'snapchat') return null;   // Google بربط المتجر بس
     var sealed = sealedFor(platform);
     return sealed ? { platform: platform, accountId: id, sealed: sealed, name: o ? acctName(o.label) : null, timezone: digestTz(platform, id) || null } : null;
   }

@@ -186,8 +186,9 @@ export type StoreLinks = {
 };
 let links: StoreLinks | null = null;
 export function setStoreLinks(l: StoreLinks | null) { links = l; }
-// المنصات اللي الملخص بيقراها بربط المتجر (Google في ٤ب — مش في المُشغّل لسه)
-const LINK_DIGEST = ['meta', 'snapchat'];
+// المنصات اللي الملخص بيقراها بربط المتجر — Google من ٤ب (٢٩ نوفمبر ٢٠٢٦)، وبالربط بس: مفيش صلاحية Google شخصية محفوظة عندنا
+const LINK_DIGEST = ['meta', 'snapchat', 'google'];
+const GOOGLE_ID = /^\d{10}$/;
 const STORE_SHAPE = new RegExp('^' + UUID_SHAPE + '$', 'i');
 
 // اسم الحساب: Meta من ad_accounts (بيتحدّث مع كل مزامنة)، والباقي اللي اتحفظ مع الحساب في الملخص
@@ -253,7 +254,8 @@ export async function dropStoreDigests(store: string, users: string[]): Promise<
 // لا يحصل بينهم تعارض»): كل حساب بيتفحص لوحده (runner.ts digest_claim). Meta: حصة كل حساب إعلاني لوحده عند Meta، والحد المشترك للتطبيق
 // بيحميه المُشغّل (META_APP_STOP_PCT). Snapchat: حسابات المستخدم ورا بعض (دخول واحد) — فأقل. بتزيد بعد القياس على حسابات حقيقية
 // (نفس الأرقام في Live/js/ui.js DIGEST_MAX)
-export const MAX_PER_PLATFORM: Record<string, number> = { meta: 20, snapchat: 10 };
+// Google (٤ب): ١٠ زي Snapchat — كل فحص بيطلب من Google Ads أكتر من طلب (الإعلانات والأرقام وحملات PMax)
+export const MAX_PER_PLATFORM: Record<string, number> = { meta: 20, snapchat: 10, google: 10 };
 async function logSend(user: string, account: string, type: string, status: string, providerId: string | null, error: string | null): Promise<void> {
   await db('send_log', { method: 'POST', headers: { 'prefer': 'return=minimal' },
     body: JSON.stringify({ user_id: user, account_id: account || '-', type, status, provider_id: providerId, error: error ? error.slice(0, 200) : null }) }).catch(() => {});
@@ -437,8 +439,8 @@ export async function handleDigest(action: string, body: any, origin: string | n
     const state = await digestState(user);
     // الحساب المفتوح في الأداة: في الملخص؟ وصلاحيته شغالة؟ Meta: طلب لـ Meta (لو الحساب في الملخص). Snapchat: آخر فحص للمُشغّل
     // (مفيش طريقة نتأكد بيها هنا — النسخة بتتفتح في الـ Worker بس)
-    const platform = body.platform === 'snapchat' ? 'snapchat' : 'meta';
-    const account = typeof body.accountId === 'string' && (platform === 'meta' ? META_ID : SNAP_ID).test(body.accountId) ? body.accountId : null;
+    const platform = body.platform === 'snapchat' || body.platform === 'google' ? body.platform : 'meta';
+    const account = typeof body.accountId === 'string' && (platform === 'meta' ? META_ID : platform === 'google' ? GOOGLE_ID : SNAP_ID).test(body.accountId) ? body.accountId : null;
     const row = account ? (state.accounts as any[]).find((a) => a.platform === platform && a.accountId === account) : null;
     // بيتقري بربط المتجر = شغّال طول ما الربط شغّال (المرحلة ٤)
     const works = !row ? null : row.viaStore ? true : platform === 'meta' ? await storedTokenWorks(user, account as string) : !row.tokenProblem;
@@ -501,9 +503,10 @@ export async function handleDigest(action: string, body: any, origin: string | n
   // (links.proof)، ومفيش مفتاح منصة بيتحفظ له: المُشغّل بيقرا بالربط طول ما هو عضو
   const viaStore = body.via === 'store';
   const platform = body.platform === undefined ? 'meta' : body.platform;
-  if (platform !== 'meta' && platform !== 'snapchat') return reply(400, { error: 'platform' }, origin);
+  // Google بربط المتجر بس (٤ب): مفيش إثبات شخصي لـ Google على الخادم
+  if (platform !== 'meta' && platform !== 'snapchat' && !(platform === 'google' && viaStore)) return reply(400, { error: 'platform' }, origin);
   const account = body.accountId;
-  if (typeof account !== 'string' || !(platform === 'meta' ? META_ID : SNAP_ID).test(account)) return reply(400, { error: 'account' }, origin);
+  if (typeof account !== 'string' || !(platform === 'meta' ? META_ID : platform === 'google' ? GOOGLE_ID : SNAP_ID).test(account)) return reply(400, { error: 'account' }, origin);
   let acc: any = null, linkStore: string | null = null;
   if (viaStore) {
     if (!links || LINK_DIGEST.indexOf(platform) < 0) return reply(400, { error: 'platform' }, origin);
