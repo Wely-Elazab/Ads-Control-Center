@@ -69,7 +69,8 @@
 
   // الرجوع من Google/Snapchat/TikTok (?code=...) لازم يتعالج الأول — بعدها استرجاع الجلسة المتزامن،
   // قبل ما أي رد async (زي تبديل كود الدخول) يحفظ جلسة جديدة فوق القديمة
-  var pendingRedirects = { google: checkGoogleRedirect(), snapchat: checkSnapchatRedirect(), tiktok: checkTikTokRedirect() };
+  // وMeta = رجوع «ربط المتجر» بس (meta.js checkMetaRedirect — الربط الشخصي لـ Meta نافذة مش إعادة توجيه)
+  var pendingRedirects = { google: checkGoogleRedirect(), snapchat: checkSnapchatRedirect(), tiktok: checkTikTokRedirect(), meta: checkMetaRedirect() };
   restoreSession(savedSession, pendingRedirects);
   resumeOnOpen(pendingRedirects);
 

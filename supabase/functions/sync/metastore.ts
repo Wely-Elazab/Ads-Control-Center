@@ -95,9 +95,11 @@ function oauth(params: Record<string, string>): string | null {
   if (!secret) return null;
   return GRAPH + '/oauth/access_token?' + new URLSearchParams({ client_id: META_APP_ID, client_secret: secret, ...params }).toString();
 }
-// كود شاشة Login for Business ← مفتاح المتجر (طلب من خادم لخادم بسر التطبيق — وثيقة Meta). 'code' = الكود اتستخدم أو انتهى أو مش لتطبيقنا
-export async function metaExchange(code: string): Promise<Got | 'code' | 'config' | null> {
-  const url = oauth({ code });
+// كود شاشة Login for Business ← مفتاح المتجر (طلب من خادم لخادم بسر التطبيق — وثيقة Meta). 'code' = الكود اتستخدم أو انتهى أو مش لتطبيقنا.
+// الشاشة بتتفتح بإعادة توجيه (meta.js connectStoreMeta)، ووثيقة Meta «Manually Build a Login Flow»: redirect_uri مطلوب هنا ولازم يطابق
+// الرابط اللي الشاشة اتفتحت بيه (connect.ts بيتأكد إنه رابط الأداة المسجّل)
+export async function metaExchange(code: string, redirectUri: string): Promise<Got | 'code' | 'config' | null> {
+  const url = oauth({ code, redirect_uri: redirectUri });
   if (!url) return 'config';
   const r = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT) }).catch(() => null);
   if (!r) return null;

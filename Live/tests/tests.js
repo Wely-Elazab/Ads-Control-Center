@@ -16284,20 +16284,75 @@
       }).then(function () { sessionTokens.meta = hadMeta; restore(); }, function (e) { sessionTokens.meta = hadMeta; restore(); throw e; });
     });
 
-    testAsync('ربط المتجر بـ Meta: الزرار بيفتح Login for Business بإعداد المتجر (كود مش مفتاح)، والكود لخادمنا، والنافذة المقفولة بتتقال', function () {
-      var restore = keepLink(), keepFB = window.FB, keepFin = window.finishStoreLink, asked = [], finished = [], answer = null;
-      window.FB = { login: function (cb, opts) { asked.push(opts); cb(answer); } };
+    testAsync('ربط المتجر بـ Meta: الزرار بيودّي لشاشة Login for Business بإعداد المتجر (إعادة توجيه مش نافذة — النافذة الممنوعة كانت بتسكت)، والرجوع بالعلامة لخادمنا بس، والرفض والرابط الغريب بيتقالوا', function () {
+      var restore = keepLink(), hadFB = 'FB' in window, prevFB = window.FB, keepFin = window.finishStoreLink, keepLeave = PageExit.leave, finished = [], left = [];
+      var back = function () {
+        window.finishStoreLink = keepFin; PageExit.leave = keepLeave;
+        if (hadFB) window.FB = prevFB; else delete window.FB;
+        try { sessionStorage.removeItem(STORE_LINK_KEY); sessionStorage.removeItem(OAUTH_STATE_KEY); } catch (e) { /* مقفول */ }
+        history.replaceState({}, document.title, location.pathname);
+        restore();
+      };
       window.finishStoreLink = function (s, p, code, v) { finished.push([s, p, code, v]); };
+      PageExit.leave = function (u) { left.push(String(u)); };
+      // مكتبة فيسبوك مش مطلوبة خالص (ممنوعة أو لسه بتتحمّل): الزرار شغّال برضه
+      delete window.FB;
+      var arrive = function (query) { history.replaceState({}, document.title, location.pathname + '?' + query + '#_=_'); };
       try {
-        answer = { authResponse: { code: 'META_CODE' }, status: 'connected' };
         connectStoreMeta(S1);
-        eq(asked[0], { config_id: '1497929718860056', response_type: 'code', override_default_response_type: true }, 'the store configuration — no scope');
-        eq(finished, [[S1, 'meta', 'META_CODE', null]]);
-        answer = { authResponse: null, status: 'unknown' };
-        connectStoreMeta(S1);
-        eq([finished.length, connectStatus.textContent], [1, msg('store.link.cancelled', { platform: 'Meta' })()]);
-      } finally { window.FB = keepFB; window.finishStoreLink = keepFin; restore(); }
+        eq(left.length, 1, 'the page goes to Meta (no popup to be blocked)');
+        var u = new URL(left[0]), q = u.searchParams;
+        eq([u.origin + u.pathname, q.get('client_id'), q.get('redirect_uri'), q.get('config_id'), q.get('response_type'), q.has('scope')],
+          ['https://www.facebook.com/' + GRAPH_VERSION + '/dialog/oauth', META_APP_ID, oauthReturnUrl(), '1497929718860056', 'code', false], 'the store configuration, a code, no scope');
+        var state = q.get('state');
+        ok(/^meta\.[0-9a-f]{32}$/.test(state) || state === 'meta.nostore', state);
+        // الرجوع بنفس الـ state والعلامة: الكود لخادمنا للمتجر، والرابط بيتنضّف (حتى #_=_ اللي Meta بتزوّده)
+        arrive('code=MC1&state=' + encodeURIComponent(state));
+        eq(checkMetaRedirect(), true);
+        eq([finished, location.search, location.hash], [[[S1, 'meta', 'MC1', null]], '', '']);
+        // نفس الرابط تاني (الـ state اتستخدم): مفيش ربط تاني
+        arrive('code=MC1&state=' + encodeURIComponent(state));
+        eq([checkMetaRedirect(), finished.length, connectStatus.textContent], [false, 1, msg('s.oauthMismatch', { platform: 'Meta' })()]);
+        // state سليم بس من غير علامة «ربط المتجر» (المحاولة أقدم من نص ساعة): ابدأ تاني، مش ربط
+        arrive('code=MC2&state=' + encodeURIComponent(newOauthState('meta')));
+        eq([checkMetaRedirect(), finished.length], [false, 1]);
+        // العلامة موجودة بس الـ state مش اللي إحنا حاطّينه (رابط رجوع حد تاني فيه كوده — CSRF): مفيش ربط
+        markStoreLink(S1, 'meta');
+        newOauthState('meta');
+        arrive('code=EVIL&state=meta.' + new Array(33).join('f'));
+        eq([checkMetaRedirect(), finished.length, connectStatus.textContent], [false, 1, msg('s.oauthMismatch', { platform: 'Meta' })()], 'a forged return link');
+        // المالك رفض في شاشة Meta: رسالتنا (مش النص اللي في الرابط)، والعلامة اتمسحت
+        markStoreLink(S1, 'meta');
+        arrive('error=access_denied&error_code=200&error_description=' + encodeURIComponent('كلّمنا على الرقم ده') + '&error_reason=user_denied&state=' + encodeURIComponent(newOauthState('meta')));
+        eq([checkMetaRedirect(), finished.length, takeStoreLink('meta')], [false, 1, null]);
+        eq(connectStatus.textContent, msg('s.oauthRejected', { platform: 'Meta', msg: function () { return t('err.oauthDenied'); } })());
+        // رجوع منصة تانية: مش بتاع Meta، والرابط زي ما هو للي بعده
+        arrive('code=G&state=google.x');
+        eq([checkMetaRedirect(), location.search], [false, '?code=G&state=google.x']);
+      } finally { back(); }
       return Promise.resolve();
+    });
+
+    testAsync('ربط المتجر بـ Meta: الأداة بتقرا الرجوع من شاشة Meta أول ما الصفحة تفتح (main.js) — العلامة والـ state بيتقروا، والرابط الغريب بيترفض من غير ما يوصل خادمنا', function () {
+      var had = sessionStorage.getItem(STORE_LINK_KEY), hadState = sessionStorage.getItem(OAUTH_STATE_KEY);
+      var back = function () {
+        if (had == null) sessionStorage.removeItem(STORE_LINK_KEY); else sessionStorage.setItem(STORE_LINK_KEY, had);
+        if (hadState == null) sessionStorage.removeItem(OAUTH_STATE_KEY); else sessionStorage.setItem(OAUTH_STATE_KEY, hadState);
+      };
+      // الإطار من نفس الموقع في نفس التاب = نفس sessionStorage (العلامة والـ state اللي الزرار بيحطهم قبل ما الصفحة تروح لـ Meta)
+      markStoreLink(S1, 'meta');
+      sessionStorage.setItem(OAUTH_STATE_KEY, 'meta.' + new Array(33).join('a'));
+      // الصفحة الحقيقية في إطار (زي toolFrame في اختبارات الشكل)
+      var f = document.createElement('iframe');
+      f.style.cssText = 'position:fixed;left:0;top:0;width:800px;height:600px;opacity:0;pointer-events:none';
+      f.src = '/pauseproof-live.html?t=' + Date.now() + '&code=X&state=meta.bad';
+      var loaded = new Promise(function (r) { f.onload = r; });
+      document.body.appendChild(f);
+      return loaded.then(function () {
+        var out = [sessionStorage.getItem(STORE_LINK_KEY), sessionStorage.getItem(OAUTH_STATE_KEY), /state=meta/.test(f.contentWindow.location.search)];
+        f.remove();
+        eq(out, [null, null, false], 'the page read the Meta return first thing');
+      }).then(back, function (e) { f.remove(); back(); throw e; });
     });
 
     testAsync('ربط المتجر بـ Meta و«ما حققته»: المتجر المربوط بيفتح حساب المتجر عن طريق خادمنا مرة واحدة، و«ما حققته» بيتسجّل بالربط من غير مفتاح الجهاز، والإلغاء بيرجّع الربط الشخصي', function () {

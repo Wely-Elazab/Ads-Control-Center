@@ -20,7 +20,7 @@
 //
 // Meta (المرحلة ٣ — ٢٩ نوفمبر ٢٠٢٦، metastore.ts): Facebook Login for Business بإعداد المتجر — مفتاح «مستخدم نظام» للحسابات اللي المالك
 // اختارها في شاشة Meta بس (قراءة بس، ٦٠ يوم بتتجدد). مفيش Cloudflare: سر تطبيق Meta هنا أصلاً (زي الملخص بالبريد)، فالخادم بيبدّل الكود
-// ويطلب Graph بنفسه. store.connect لـ Meta ← { store, platform: 'meta', code }، وstore.fetch ← endpoint 'meta-graph' وparams
+// ويطلب Graph بنفسه. store.connect لـ Meta ← { store, platform: 'meta', code, redirectUri }، وstore.fetch ← endpoint 'meta-graph' وparams
 // { path, query } أو دفعة { path: '/', method: 'POST', ids, fields }. والمفتاح بيتمسح من أي رد (روابط الصفحة التالية فيها المفتاح)
 import { USER_ID, SITE, db, rpc, reply } from './lib.ts';
 import { seal, unseal } from './digest.ts';
@@ -296,12 +296,13 @@ export async function handleConnect(action: string, body: any, userId: string, o
   // ربط المتجر وإلغاؤه وحساباته: المالك بس (قرار صاحب المنتج ٢٨ نوفمبر ٢٠٢٦)
   if (role !== 'owner') return reply(403, { error: 'role' }, origin);
 
-  // Meta: كود شاشة Login for Business (نافذة مكتبة فيسبوك — من غير رابط رجوع) ← الخادم بيبدّله بسر التطبيق ويحفظ المفتاح مشفّر. ربط قديم
-  // بيتبدّل، ومفتاحه بيتلغي عند Meta (محاولة)
+  // Meta: كود شاشة Login for Business (إعادة توجيه لـ Meta ورجوع على /app — meta.js) ← الخادم بيبدّله بسر التطبيق بنفس رابط الرجوع
+  // ويحفظ المفتاح مشفّر. رابط الرجوع لازم يكون رابط الأداة المسجّل عند Meta بس (Strict Mode بيرفض غيره أصلاً — ده تأكيد من عندنا قبل الطلب).
+  // ربط قديم بيتبدّل، ومفتاحه بيتلغي عند Meta (محاولة)
   if (action === 'store.connect' && platform === 'meta') {
     const code = str(body.code, 2048);
-    if (!code) return reply(400, { error: 'request' }, origin);
-    const ex = await metaExchange(code);
+    if (!code || body.redirectUri !== SITE + '/app') return reply(400, { error: 'request' }, origin);
+    const ex = await metaExchange(code, SITE + '/app');
     if (ex === 'code') return reply(409, { error: 'code' }, origin);
     if (!ex || ex === 'config') return reply(502, { error: 'upstream' }, origin);
     const old = await connOf(store, 'meta').catch(() => null);

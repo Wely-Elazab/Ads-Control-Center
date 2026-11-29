@@ -1750,6 +1750,8 @@ Deno.test('ربط المتجر: اختيار حساب المتجر من غير �
 // Graph API الوهمي: كود «GOOD» ← مفتاح MT_A لـ ٦٠ يوم، «GOOD2» ← MT_C، والتجديد ← MT_B، وMT_DEAD = Meta رفضته. روابط الصفحة التالية
 // فيها المفتاح زي Graph الحقيقي
 const MT_A = 'EAAmetaTokenAAAAAAAAAAAAAAAAAAAA', MT_B = 'EAAmetaTokenBBBBBBBBBBBBBBBBBBBB', MT_C = 'EAAmetaTokenCCCCCCCCCCCCCCCCCCCC', MT_DEAD = 'EAAmetaTokenDEADDDDDDDDDDDDDDDDD';
+// رابط الرجوع المسجّل في إعدادات Login for Business (الشاشة بتتفتح بإعادة توجيه — meta.js connectStoreMeta)
+const META_RU = 'https://adscenter.online/app';
 type MetaCtl = { calls: { url: string; method: string; body: string }[]; down: boolean; accountsFail: boolean };
 function metaWorld(extra: Partial<LinkWorld> = {}): { w: LinkWorld; m: MetaCtl } {
   const m: MetaCtl = { calls: [], down: false, accountsFail: false };
@@ -1762,6 +1764,8 @@ function metaWorld(extra: Partial<LinkWorld> = {}): { w: LinkWorld; m: MetaCtl }
       if (q.get('client_id') !== '2950488078638871' || q.get('client_secret') !== 'test-app-secret') return json({ error: { code: 1, message: 'app' } }, 400);
       const code = q.get('code');
       if (code) {
+        // زي Meta الحقيقية (وثيقة «Manually Build a Login Flow»): كود شاشة اتفتحت بإعادة توجيه بيتبدّل بنفس رابط الرجوع المسجّل بس (Strict Mode)
+        if (q.get('redirect_uri') !== META_RU) return json({ error: { code: 100, message: 'Error validating verification code. Please make sure your redirect_uri is identical' } }, 400);
         if (code === 'GOOD') return json({ access_token: MT_A, token_type: 'bearer', expires_in: 5184000 });
         if (code === 'GOOD2') return json({ access_token: MT_C, token_type: 'bearer' });
         if (code === 'LONG') return json({ access_token: MT_A, token_type: 'bearer', expires_in: 99999999 });
@@ -1802,13 +1806,18 @@ const metaFetchAs = (who: string, params: Record<string, unknown>) => linkCallAs
 Deno.test('ربط المتجر بـ Meta: المالك بس بيربط بكود Login for Business — الخادم بيبدّله بسر التطبيق ويحفظ المفتاح مشفّر لـ ٦٠ يوم، وإعادة الربط بتلغي القديم عند Meta', async () => {
   const { w, m } = metaWorld();
   try {
-    assertEquals(await linkCallAs(LM, 'store.connect', { platform: 'meta', code: 'GOOD' }), [403, { error: 'role' }]);
-    assertEquals(await linkCallAs(w.owner, 'store.connect', { platform: 'meta' }), [400, { error: 'request' }]);
+    assertEquals(await linkCallAs(LM, 'store.connect', { platform: 'meta', code: 'GOOD', redirectUri: META_RU }), [403, { error: 'role' }]);
+    assertEquals(await linkCallAs(w.owner, 'store.connect', { platform: 'meta', redirectUri: META_RU }), [400, { error: 'request' }]);
+    // رابط الرجوع: رابط الأداة المسجّل عند Meta بس (أي رابط تاني بيترفض عندنا قبل ما يوصل Meta)
+    for (const ru of [undefined, '', 'https://evil.example/app', 'http://adscenter.online/app', META_RU + '?x=1', META_RU + '/', 'https://adscenter.online/'] as (string | undefined)[]) {
+      assertEquals(await linkCallAs(w.owner, 'store.connect', { platform: 'meta', code: 'GOOD', redirectUri: ru }), [400, { error: 'request' }], String(ru));
+    }
     assertEquals(m.calls.length, 0, 'nothing reached Meta');
-    const [st, out] = await linkCallAs(w.owner, 'store.connect', { platform: 'meta', code: 'GOOD' });
-    assertEquals([st, out.accounts.map((a: any) => a.id)], [200, ['act_111', 'act_222']], 'the owner picks from what he granted');
+    const [st, out] = await linkCallAs(w.owner, 'store.connect', { platform: 'meta', code: 'GOOD', redirectUri: META_RU });
+    assertEquals([st, out.accounts.map((a: any) => a.id)], [200, ['act_111', 'act_222']], 'the owner picks from what they granted');
     const ex = new URL(m.calls[0].url);
-    assertEquals([ex.pathname, ex.searchParams.get('code'), ex.searchParams.get('client_secret'), ex.searchParams.has('redirect_uri')], ['/v26.0/oauth/access_token', 'GOOD', 'test-app-secret', false]);
+    assertEquals([ex.pathname, ex.searchParams.get('code'), ex.searchParams.get('client_secret'), ex.searchParams.get('redirect_uri')], ['/v26.0/oauth/access_token', 'GOOD', 'test-app-secret', META_RU],
+      'exchanged with the same return link the screen was opened with');
     const row = w.links.meta;
     assert(row.sealed_ct.indexOf(MT_A) < 0 && row.access_ct === null, 'stored encrypted, no cache');
     assertEquals(await unseal(row.sealed_ct, row.sealed_iv, linkAad(STORE, 'meta', 'sealed')), MT_A);
@@ -1818,19 +1827,19 @@ Deno.test('ربط المتجر بـ Meta: المالك بس بيربط بكود 
     assertEquals(w.audit!.map((a) => [a.action, a.target]), [['connect', 'meta']]);
     // إعادة الربط: المفتاح الجديد مكان القديم، والقديم بيتلغي عند Meta
     m.calls = [];
-    assertEquals((await linkCallAs(w.owner, 'store.connect', { platform: 'meta', code: 'GOOD2' }))[0], 200);
+    assertEquals((await linkCallAs(w.owner, 'store.connect', { platform: 'meta', code: 'GOOD2', redirectUri: META_RU }))[0], 200);
     assertEquals(await unseal(w.links.meta.sealed_ct, w.links.meta.sealed_iv, linkAad(STORE, 'meta', 'sealed')), MT_C);
     assertEquals(m.calls.filter((c) => c.url.indexOf('/oauth/revoke') > -1).map((c) => new URL(c.url).searchParams.get('revoke_token')), [MT_A], 'the replaced key is revoked at Meta');
     // كود مستخدم أو غلط: «اربط تاني»، ومفيش حفظ
     const before = w.links.meta.sealed_ct;
-    assertEquals(await linkCallAs(w.owner, 'store.connect', { platform: 'meta', code: 'USED' }), [409, { error: 'code' }]);
+    assertEquals(await linkCallAs(w.owner, 'store.connect', { platform: 'meta', code: 'USED', redirectUri: META_RU }), [409, { error: 'code' }]);
     assertEquals(w.links.meta.sealed_ct, before);
     // مدة أطول من ٦٠ يوم في الرد: بنحسبها ٦٠ (التجديد قبل آخر مدة الإعداد مش بعدها)
-    assertEquals((await linkCallAs(w.owner, 'store.connect', { platform: 'meta', code: 'LONG' }))[0], 200);
+    assertEquals((await linkCallAs(w.owner, 'store.connect', { platform: 'meta', code: 'LONG', redirectUri: META_RU }))[0], 200);
     assert((Date.parse(w.links.meta.access_exp) - Date.now()) / 86400000 <= 60, 'capped at 60 days');
     // من غير سر التطبيق: خطأ عندنا مش في الكود
     Deno.env.delete('META_APP_SECRET');
-    assertEquals(await linkCallAs(w.owner, 'store.connect', { platform: 'meta', code: 'GOOD' }), [502, { error: 'upstream' }]);
+    assertEquals(await linkCallAs(w.owner, 'store.connect', { platform: 'meta', code: 'GOOD', redirectUri: META_RU }), [502, { error: 'upstream' }]);
   } finally { Deno.env.set('META_APP_SECRET', 'test-app-secret'); restoreFetch(); }
 });
 
