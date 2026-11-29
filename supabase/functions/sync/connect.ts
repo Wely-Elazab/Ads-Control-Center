@@ -17,10 +17,16 @@
 // مخاطرة متبقية (موثّقة في التصميم): أفعال Snapchat اللي بتجيب كائن برقمه (سجل التعديلات، والصور، والمنتجات، والمعاينات) مبتاخدش رقم
 // الحساب، فمنقدرش نربطها بحساب المتجر. اللي يجيب بيها كائن من حساب تاني عند اللي ربط المتجر (المالك نفسه) لازم يعرف رقمه بالظبط — والأداة
 // عمرها ما بتعرضه. Google كل أفعاله بحساب واحد (customerId) فمحمي بالكامل
+//
+// Meta (المرحلة ٣ — ٢٩ نوفمبر ٢٠٢٦، metastore.ts): Facebook Login for Business بإعداد المتجر — مفتاح «مستخدم نظام» للحسابات اللي المالك
+// اختارها في شاشة Meta بس (قراءة بس، ٦٠ يوم بتتجدد). مفيش Cloudflare: سر تطبيق Meta هنا أصلاً (زي الملخص بالبريد)، فالخادم بيبدّل الكود
+// ويطلب Graph بنفسه. store.connect لـ Meta ← { store, platform: 'meta', code }، وstore.fetch ← endpoint 'meta-graph' وparams
+// { path, query } أو دفعة { path: '/', method: 'POST', ids, fields }. والمفتاح بيتمسح من أي رد (روابط الصفحة التالية فيها المفتاح)
 import { USER_ID, SITE, db, rpc, reply } from './lib.ts';
 import { seal, unseal } from './digest.ts';
 import { roleIn, storeAccounts, audit, LINK_PLATFORMS } from './stores.ts';
-const ENDPOINTS: Record<string, string[]> = { google: ['google-ads-fetch', 'google-diagnosis', 'google-list-accounts'], snapchat: ['snapchat-ads-fetch'] };
+import { META_REFRESH_MS, metaAccounts, metaBatch, metaDead, metaExchange, metaGraph, metaPath, metaQuery, metaRefresh, metaRevoke, onlyStoreMetaAccount } from './metastore.ts';
+const ENDPOINTS: Record<string, string[]> = { google: ['google-ads-fetch', 'google-diagnosis', 'google-list-accounts'], snapchat: ['snapchat-ads-fetch'], meta: ['meta-graph'] };
 const SNAP_ACTIONS = ['accounts', 'ads', 'changes', 'daily', 'thumbs', 'products', 'preview', 'diagnosis'];
 // أفعال Snapchat بحساب: رقم الحساب لازم يكون حساب المتجر
 const SNAP_BY_ACCOUNT = ['ads', 'daily', 'diagnosis'];
@@ -62,6 +68,54 @@ async function connOf(store: string, platform: string): Promise<any | null> {
 const iso = (t: number) => new Date(t).toISOString();
 const where = (store: string, platform: string, version?: number) =>
   'store_connections?store_id=eq.' + store + '&platform=eq.' + platform + (version != null ? '&version=eq.' + version : '');
+// الربط اللي المنصة شالته بيتمسح — بإصداره: لو المالك ربط تاني في نفس اللحظة، الربط الجديد مبيتمسحش
+async function dropLink(store: string, platform: string, version: number): Promise<void> {
+  await db(where(store, platform, version), { method: 'DELETE', headers: { 'prefer': 'return=minimal' } }).catch(() => null);
+}
+
+// ---------- Meta: المفتاح نفسه محفوظ مشفّر (مفيش مفتاح تجديد ولا كاش)، وبيتجدد لما يفضل أقل من ٣٠ يوم ----------
+async function metaToken(store: string, conn: any): Promise<string | 'reconnect'> {
+  let token: string;
+  try { token = await unseal(conn.sealed_ct, conn.sealed_iv, linkAad(store, 'meta', 'sealed')); } catch (_) { return 'reconnect'; }
+  const exp = Date.parse(conn.access_exp), v = Number(conn.version);
+  // انتهى (محدش فتح المتجر ٦٠ يوم والمسح اليومي لسه مجاش): Meta مبتجددش مفتاح منتهي، فالمالك يربط تاني
+  if (!(exp > Date.now())) { await dropLink(store, 'meta', v); return 'reconnect'; }
+  if (exp - Date.now() >= META_REFRESH_MS) return token;
+  const fresh = await metaRefresh(token);
+  if (fresh === 'dead') { await dropLink(store, 'meta', v); return 'reconnect'; }
+  if (!fresh) return token;   // عطل مؤقت: القديم لسه شغّال لحد آخر مدته، والطلب الجاي يحاول تاني
+  const s = await seal(fresh.token, linkAad(store, 'meta', 'sealed'));
+  const now = Date.now();
+  await db(where(store, 'meta', v), PATCH({ sealed_ct: s.ct, sealed_iv: s.iv, access_exp: iso(now + fresh.expiresIn * 1000), version: v + 1, used_at: iso(now) })).catch(() => null);
+  return fresh.token;
+}
+// القراءة بربط Meta: نفس مسار الأداة وباراميتراتها — مسارات الحساب لحساب المتجر بس، وقائمة الحسابات بحساب المتجر بس (حتى في الخطأ:
+// الرسالة والرمز بس)، والدفعة بيبنيها الخادم (metaBatch)
+async function metaFetch(store: string, conn: any, acct: string, p: any, origin: string | null): Promise<Response> {
+  let path = '/', query: Record<string, string> = {}, batch: ReturnType<typeof metaBatch> = null, accountsList = false;
+  if (p.method === 'POST') {
+    if (p.path !== '/' || !(batch = metaBatch(p.ids, p.fields))) return reply(400, { error: 'request' }, origin);
+  } else {
+    if (p.method !== undefined && p.method !== 'GET') return reply(400, { error: 'request' }, origin);
+    const mp = metaPath(p.path, acct);
+    if (mp === 'account') return reply(409, { error: 'account' }, origin);
+    const q = metaQuery(p.query);
+    if (!mp || !q) return reply(400, { error: 'request' }, origin);
+    path = p.path; query = q; accountsList = mp.kind === 'accounts';
+  }
+  const token = await metaToken(store, conn);
+  if (token === 'reconnect') return reply(409, { error: 'reconnect' }, origin);
+  const res = await metaGraph(token, path, query, batch);
+  if (!res) return reply(502, { error: 'upstream' }, origin);
+  if (metaDead(res.data)) { await dropLink(store, 'meta', Number(conn.version)); return reply(409, { error: 'reconnect' }, origin); }
+  await touch(store, 'meta', conn);
+  let data = res.data;
+  if (accountsList) {
+    const e: any = res.status === 200 ? null : (res.data && (res.data as any).error) || {};
+    data = e ? { error: { message: typeof e.message === 'string' ? e.message : null, code: typeof e.code === 'number' ? e.code : null } } : onlyStoreMetaAccount(res.data, acct);
+  }
+  return reply(200, { status: res.status, data }, origin);
+}
 
 // ---------- القراءة بربط المتجر: الكاش، وإلا التجديد بقفل ----------
 type LinkOut = { status: number; data: unknown } | { error: string; http: number };
@@ -140,6 +194,11 @@ export async function linkCall(store: string, platform: string, conn: any, endpo
 export async function linkAccounts(store: string, platform: string): Promise<{ id: string; name: string; loginCustomerId?: string | null }[] | null> {
   const conn = await connOf(store, platform);
   if (!conn) return null;
+  // Meta: الحسابات اللي المالك اختارها في شاشة Meta نفسها
+  if (platform === 'meta') {
+    const token = await metaToken(store, conn);
+    return token === 'reconnect' ? null : await metaAccounts(token);
+  }
   const out = await linkCall(store, platform, conn, platform === 'google' ? 'google-list-accounts' : 'snapchat-ads-fetch',
     platform === 'google' ? {} : { action: 'accounts' });
   if ('error' in out || out.status !== 200) return null;
@@ -201,6 +260,7 @@ async function storeFetch(store: string, platform: string, body: any, origin: st
   if (!acct) return reply(409, { error: 'account' }, origin);
   const conn = await connOf(store, platform);
   if (!conn) return reply(404, { error: 'connection' }, origin);
+  if (platform === 'meta') return metaFetch(store, conn, acct, p, origin);
   let filter = false;
   if (platform === 'google') {
     if (endpoint === 'google-list-accounts') filter = true;
@@ -236,6 +296,25 @@ export async function handleConnect(action: string, body: any, userId: string, o
   // ربط المتجر وإلغاؤه وحساباته: المالك بس (قرار صاحب المنتج ٢٨ نوفمبر ٢٠٢٦)
   if (role !== 'owner') return reply(403, { error: 'role' }, origin);
 
+  // Meta: كود شاشة Login for Business (نافذة مكتبة فيسبوك — من غير رابط رجوع) ← الخادم بيبدّله بسر التطبيق ويحفظ المفتاح مشفّر. ربط قديم
+  // بيتبدّل، ومفتاحه بيتلغي عند Meta (محاولة)
+  if (action === 'store.connect' && platform === 'meta') {
+    const code = str(body.code, 2048);
+    if (!code) return reply(400, { error: 'request' }, origin);
+    const ex = await metaExchange(code);
+    if (ex === 'code') return reply(409, { error: 'code' }, origin);
+    if (!ex || ex === 'config') return reply(502, { error: 'upstream' }, origin);
+    const old = await connOf(store, 'meta').catch(() => null);
+    const s = await seal(ex.token, linkAad(store, 'meta', 'sealed'));
+    const now = Date.now();
+    await db('store_connections?on_conflict=store_id,platform', { method: 'POST', headers: { 'prefer': 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify({
+      store_id: store, platform: 'meta', sealed_ct: s.ct, sealed_iv: s.iv, access_ct: null, access_iv: null, access_exp: iso(now + ex.expiresIn * 1000),
+      login_customer_id: null, connected_by: userId, connected_at: iso(now), used_at: iso(now), refreshing_until: null, version: now
+    }) });
+    await audit(store, userId, 'connect', 'meta');
+    if (old) { try { await metaRevoke(await unseal(old.sealed_ct, old.sealed_iv, linkAad(store, 'meta', 'sealed'))); } catch (_) { /* مفتاح قديم متفكّش: مفيش حاجة نلغيها */ } }
+    return reply(200, { ok: true, accounts: (await metaAccounts(ex.token)) || [] }, origin);
+  }
   if (action === 'store.connect') {
     const code = str(body.code, 2048), redirectUri = str(body.redirectUri, 512);
     const verifier = body.codeVerifier === undefined ? undefined : str(body.codeVerifier, 128);
@@ -267,10 +346,13 @@ export async function handleConnect(action: string, body: any, userId: string, o
     return reply(200, { ok: true, accounts }, origin);
   }
   if (action === 'store.disconnect') {
+    // Meta: المفتاح بيتلغي عند Meta كمان (محاولة — الربط بيتمسح عندنا في كل الأحوال)
+    const metaOld = platform === 'meta' ? await connOf(store, 'meta').catch(() => null) : null;
     // سطر السجل بس لو كان فيه ربط فعلاً واتشال
     const r = await db(where(store, platform) + '&select=platform', { method: 'DELETE', headers: { 'prefer': 'return=representation' } });
     const gone = await r.json().catch(() => null);
     if (Array.isArray(gone) && gone.length) await audit(store, userId, 'disconnect', platform);
+    if (metaOld) { try { await metaRevoke(await unseal(metaOld.sealed_ct, metaOld.sealed_iv, linkAad(store, 'meta', 'sealed'))); } catch (_) { /* متفكّش */ } }
     return reply(200, { ok: true }, origin);
   }
   if (action === 'store.link.accounts') {

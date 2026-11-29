@@ -20,6 +20,7 @@ import { handle } from '../sync/handler.ts';
 import { activationMail, adminMail, handleJoin, joinReminders } from '../sync/join.ts';
 import { TEAM, handleInvite, handleStores, inviteMail, newInviteToken, storeName, tokenHash } from '../sync/stores.ts';
 import { handleConnect, hasLink, linkAad, onlyStoreAccount, resetConnectForTests, setLinkLogin, setSleepForTests } from '../sync/connect.ts';
+import { META_REFRESH_MS, metaBatch, metaDead, metaPath, metaQuery, onlyStoreMetaAccount, scrub } from '../sync/metastore.ts';
 
 // مفتاح تشفير تجريبي (٣٢ بايت) — بيتقري وقت أول استخدام، مش وقت الاستيراد
 Deno.env.set('TOKEN_ENC_KEY', btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))));
@@ -1311,7 +1312,8 @@ const SNAP_ACCT = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', SNAP_OTHER = 'ffffffff
 // upstream = رد Cloudflare لكل طلبات القراءة (حالة وجسم)؛ inner = حالة رد المنصة جوّه الرد الناجح؛ onRenew = بيحصل وسط التجديد (المالك ربط
 // تاني مثلاً)؛ keyReply = رد runner_key_get؛ workerDown = الشبكة لـ Cloudflare وقعت
 type LinkWorld = StoreWorld & { links: Record<string, any>; workerCalls: any[]; refreshFails?: boolean; validAccess?: string; connectReply?: { status: number; body: any };
-  upstream?: { status: number; body: any }; inner?: number; onRenew?: () => void; keyReply?: unknown; workerDown?: boolean };
+  upstream?: { status: number; body: any }; inner?: number; onRenew?: () => void; keyReply?: unknown; workerDown?: boolean;
+  graph?: (url: string, init?: RequestInit) => Response };   // Graph API الوهمي (ربط Meta — المرحلة ٣)
 function linkData(b: any): unknown {
   if (b.endpoint === 'google-list-accounts') {
     return { accounts: [{ id: '1111111111', name: 'Store', loginCustomerId: '9999999999' }, { id: '2222222222', name: 'Other client', loginCustomerId: null }, { name: 'no id' }, { id: 7 }],
@@ -1324,7 +1326,7 @@ function linkData(b: any): unknown {
 }
 function linkWorld(extra: Partial<LinkWorld> = {}): LinkWorld {
   const w: LinkWorld = { owner: '11111111-2222-3333-4444-555555555555', members: { [LM]: 'manager', [LV]: 'viewer' },
-    accounts: { google: '1111111111', snapchat: SNAP_ACCT }, links: {}, workerCalls: [], validAccess: 'ACCESS_A', ...extra };
+    accounts: { google: '1111111111', snapchat: SNAP_ACCT, meta: 'act_111' }, links: {}, workerCalls: [], validAccess: 'ACCESS_A', ...extra };
   resetConnectForTests();
   setSleepForTests(() => Promise.resolve());
   stubFetch((url, init) => {
@@ -1366,6 +1368,7 @@ function linkWorld(extra: Partial<LinkWorld> = {}): LinkWorld {
       w.validAccess = 'ACCESS_B';
       return json({ status: inner, data, sealed: 'v2.SEALED_B', access: 'ACCESS_B', expiresIn: 3600 });
     }
+    if (w.graph && url.indexOf('https://graph.facebook.com/') === 0) return w.graph(url, init);
     throw new Error('unexpected fetch ' + url);
   });
   return w;
@@ -1393,7 +1396,7 @@ Deno.test('ربط المتجر: المالك بس بيربط بكود شاشة �
     assertEquals(await linkCallAs(LM, 'store.connect', go), [403, { error: 'role' }], 'a manager does not connect the store');
     assertEquals(await linkCallAs(LV, 'store.connect', go), [403, { error: 'role' }]);
     assertEquals(await linkCallAs(LX, 'store.connect', go), [404, { error: 'store' }], 'not in the store = not found');
-    assertEquals(await linkCallAs(w.owner, 'store.connect', { ...go, platform: 'meta' }), [400, { error: 'platform' }], 'Meta is Stage 3');
+    assertEquals(await linkCallAs(w.owner, 'store.connect', { ...go, platform: 'tiktok' }), [400, { error: 'platform' }], 'no store link for TikTok');
     assertEquals(await linkCallAs(w.owner, 'store.connect', { ...go, code: '' }), [400, { error: 'request' }]);
     assertEquals(w.workerCalls.length, 0, 'nothing reached Cloudflare');
     const [st, out] = await linkCallAs(w.owner, 'store.connect', go);
@@ -1679,11 +1682,11 @@ Deno.test('ربط المتجر: السباقات والمالك — الربط �
     assertEquals(await linkCallAs(LV, 'store.fetch', ads), [404, { error: 'connection' }]);
     assertEquals(await linkCallAs(w.owner, 'store.link.accounts', { platform: 'google' }), [404, { error: 'connection' }]);
     assertEquals([await hasLink(STORE, 'google'), w.workerCalls.length], [false, 0]);
-    // hasLink: منصات ربط المتجر بس (Meta مفيش)، ومتجر برقم صحيح بس
+    // hasLink: منصات ربط المتجر بس (TikTok مفيش)، ومتجر برقم صحيح بس
     await seedLink(w, 'google');
-    w.links.meta = { ...w.links.google, platform: 'meta' };
-    assertEquals([await hasLink(STORE, 'google'), await hasLink(STORE, 'meta'), await hasLink('nope', 'google')], [true, false, false]);
-    delete w.links.meta;
+    w.links.tiktok = { ...w.links.google, platform: 'tiktok' };
+    assertEquals([await hasLink(STORE, 'google'), await hasLink(STORE, 'tiktok'), await hasLink('nope', 'google')], [true, false, false]);
+    delete w.links.tiktok;
     // رقم المدير بشكله الصحيح بس (١٠ أرقام)
     await setLinkLogin(STORE, '12345');
     assertEquals(w.links.google.login_customer_id, null);
@@ -1731,15 +1734,261 @@ Deno.test('ربط المتجر: الربط والإلغاء — الطلب ال�
   } finally { restoreFetch(); }
 });
 
-Deno.test('ربط المتجر: اختيار حساب المتجر من غير مفتاح — Snapchat بأي أحرف بيتحفظ زي ما المنصة كتبته، وMeta لازم مفتاح (مفيش ربط متجر لـ Meta)', async () => {
+Deno.test('ربط المتجر: اختيار حساب المتجر من غير مفتاح — Snapchat بأي أحرف بيتحفظ زي ما المنصة كتبته، ومنصة مالهاش ربط متجر مرفوضة كمنصة', async () => {
   const w = linkWorld({ accounts: {} });
   try {
     await seedLink(w, 'snapchat');
     const r = await handleStoreAccount({ store: STORE, platform: 'snapchat', accountId: SNAP_ACCT.toUpperCase() }, w.owner, null);
     assertEquals([r.status, (await r.json()).accounts], [200, { snapchat: SNAP_ACCT }]);
-    const m = await handleStoreAccount({ store: STORE, platform: 'meta', accountId: 'act_1' }, w.owner, null);
-    assertEquals([m.status, await m.json()], [400, { error: 'token' }]);
+    // TikTok مالوش ربط متجر ولا حساب متجر: «منصة غير مقبولة» مش «مش مربوط»
+    const m = await handleStoreAccount({ store: STORE, platform: 'tiktok', accountId: '123' }, w.owner, null);
+    assertEquals([m.status, await m.json()], [400, { error: 'platform' }]);
   } finally { restoreFetch(); }
+});
+
+// ---------- ربط المتجر بـ Meta (metastore.ts + connect.ts — المرحلة ٣، ٢٩ نوفمبر ٢٠٢٦) ----------
+// Graph API الوهمي: كود «GOOD» ← مفتاح MT_A لـ ٦٠ يوم، «GOOD2» ← MT_C، والتجديد ← MT_B، وMT_DEAD = Meta رفضته. روابط الصفحة التالية
+// فيها المفتاح زي Graph الحقيقي
+const MT_A = 'EAAmetaTokenAAAAAAAAAAAAAAAAAAAA', MT_B = 'EAAmetaTokenBBBBBBBBBBBBBBBBBBBB', MT_C = 'EAAmetaTokenCCCCCCCCCCCCCCCCCCCC', MT_DEAD = 'EAAmetaTokenDEADDDDDDDDDDDDDDDDD';
+type MetaCtl = { calls: { url: string; method: string; body: string }[]; down: boolean; accountsFail: boolean };
+function metaWorld(extra: Partial<LinkWorld> = {}): { w: LinkWorld; m: MetaCtl } {
+  const m: MetaCtl = { calls: [], down: false, accountsFail: false };
+  const w = linkWorld({ ...extra, graph: (url, init) => {
+    const method = (init && init.method) || 'GET', body = init && init.body ? String(init.body) : '';
+    m.calls.push({ url, method, body });
+    if (m.down) throw new TypeError('network down');
+    const u = new URL(url), q = u.searchParams, path = u.pathname.replace(/^\/v\d+\.\d+/, '');
+    if (path === '/oauth/access_token') {
+      if (q.get('client_id') !== '2950488078638871' || q.get('client_secret') !== 'test-app-secret') return json({ error: { code: 1, message: 'app' } }, 400);
+      const code = q.get('code');
+      if (code) {
+        if (code === 'GOOD') return json({ access_token: MT_A, token_type: 'bearer', expires_in: 5184000 });
+        if (code === 'GOOD2') return json({ access_token: MT_C, token_type: 'bearer' });
+        if (code === 'LONG') return json({ access_token: MT_A, token_type: 'bearer', expires_in: 99999999 });
+        return json({ error: { code: 100, message: 'bad code' } }, 400);
+      }
+      if (q.get('fb_exchange_token') === MT_DEAD) return json({ error: { code: 190, message: 'expired' } }, 400);
+      if (q.get('grant_type') !== 'fb_exchange_token' || q.get('set_token_expires_in_60_days') !== 'true') return json({ error: { code: 1, message: 'grant' } }, 400);
+      return json({ access_token: MT_B, token_type: 'bearer', expires_in: 5184000 });
+    }
+    if (path === '/oauth/revoke') return json({ success: true });
+    const tok = method === 'POST' ? new URLSearchParams(body).get('access_token') : q.get('access_token');
+    if (tok === MT_DEAD) return json({ error: { code: 190, message: 'Session has expired' } }, 400);
+    if (path === '/me/adaccounts') {
+      if (m.accountsFail) return json({ error: { code: 200, message: 'Permissions error', error_data: { blame: ['act_222', 'act_333'] } } }, 403);
+      if (q.get('after') === 'X') return json({ data: [] });
+      return json({ data: [{ id: 'act_111', name: 'Store' }, { id: 'act_222', name: 'Other client' }],
+        paging: { cursors: { after: 'X' }, next: 'https://graph.facebook.com/v26.0/me/adaccounts?access_token=' + tok + '&after=X' } });
+    }
+    if (path === '/act_111/insights') return json({ data: [{ spend: '5' }], paging: { cursors: { after: 'Y' }, next: 'https://graph.facebook.com/v26.0/act_111/insights?access_token=' + tok + '&after=Y' } });
+    if (path === '/9001/previews') return json({ data: [{ body: '<iframe src="x">' }] });
+    if (path === '/9001') return json({ id: '9001', source: 'https://video.example/v.mp4' });
+    if (path === '/' && method === 'POST') {
+      const batch = JSON.parse(new URLSearchParams(body).get('batch') || '[]');
+      return json(batch.map((b: any) => ({ code: 200, body: JSON.stringify({ id: b.relative_url.split('?')[0], link: 'https://graph.facebook.com/x?access_token=' + tok }) })));
+    }
+    return json({ error: { code: 100, message: 'unknown path ' + path } }, 400);
+  } });
+  return { w, m };
+}
+async function seedMeta(w: LinkWorld, o: { token?: string; expMs?: number; version?: number; sealedFor?: string; usedAt?: string } = {}) {
+  const s = await seal(o.token || MT_A, linkAad(o.sealedFor || STORE, 'meta', 'sealed'));
+  w.links.meta = { store_id: STORE, platform: 'meta', sealed_ct: s.ct, sealed_iv: s.iv, access_ct: null, access_iv: null,
+    access_exp: new Date(Date.now() + (o.expMs === undefined ? 50 * 86400000 : o.expMs)).toISOString(), login_customer_id: null,
+    connected_by: w.owner, connected_at: '2026-11-29T10:00:00Z', used_at: o.usedAt || new Date().toISOString(), refreshing_until: null, version: o.version || 1 };
+}
+const metaFetchAs = (who: string, params: Record<string, unknown>) => linkCallAs(who, 'store.fetch', { platform: 'meta', endpoint: 'meta-graph', params });
+
+Deno.test('ربط المتجر بـ Meta: المالك بس بيربط بكود Login for Business — الخادم بيبدّله بسر التطبيق ويحفظ المفتاح مشفّر لـ ٦٠ يوم، وإعادة الربط بتلغي القديم عند Meta', async () => {
+  const { w, m } = metaWorld();
+  try {
+    assertEquals(await linkCallAs(LM, 'store.connect', { platform: 'meta', code: 'GOOD' }), [403, { error: 'role' }]);
+    assertEquals(await linkCallAs(w.owner, 'store.connect', { platform: 'meta' }), [400, { error: 'request' }]);
+    assertEquals(m.calls.length, 0, 'nothing reached Meta');
+    const [st, out] = await linkCallAs(w.owner, 'store.connect', { platform: 'meta', code: 'GOOD' });
+    assertEquals([st, out.accounts.map((a: any) => a.id)], [200, ['act_111', 'act_222']], 'the owner picks from what he granted');
+    const ex = new URL(m.calls[0].url);
+    assertEquals([ex.pathname, ex.searchParams.get('code'), ex.searchParams.get('client_secret'), ex.searchParams.has('redirect_uri')], ['/v26.0/oauth/access_token', 'GOOD', 'test-app-secret', false]);
+    const row = w.links.meta;
+    assert(row.sealed_ct.indexOf(MT_A) < 0 && row.access_ct === null, 'stored encrypted, no cache');
+    assertEquals(await unseal(row.sealed_ct, row.sealed_iv, linkAad(STORE, 'meta', 'sealed')), MT_A);
+    const days = (Date.parse(row.access_exp) - Date.now()) / 86400000;
+    assert(days > 59.9 && days <= 60, '60 days: ' + days);
+    assert(Number(row.version) > 1e12 && row.connected_by === w.owner && row.login_customer_id === null);
+    assertEquals(w.audit!.map((a) => [a.action, a.target]), [['connect', 'meta']]);
+    // إعادة الربط: المفتاح الجديد مكان القديم، والقديم بيتلغي عند Meta
+    m.calls = [];
+    assertEquals((await linkCallAs(w.owner, 'store.connect', { platform: 'meta', code: 'GOOD2' }))[0], 200);
+    assertEquals(await unseal(w.links.meta.sealed_ct, w.links.meta.sealed_iv, linkAad(STORE, 'meta', 'sealed')), MT_C);
+    assertEquals(m.calls.filter((c) => c.url.indexOf('/oauth/revoke') > -1).map((c) => new URL(c.url).searchParams.get('revoke_token')), [MT_A], 'the replaced key is revoked at Meta');
+    // كود مستخدم أو غلط: «اربط تاني»، ومفيش حفظ
+    const before = w.links.meta.sealed_ct;
+    assertEquals(await linkCallAs(w.owner, 'store.connect', { platform: 'meta', code: 'USED' }), [409, { error: 'code' }]);
+    assertEquals(w.links.meta.sealed_ct, before);
+    // مدة أطول من ٦٠ يوم في الرد: بنحسبها ٦٠ (التجديد قبل آخر مدة الإعداد مش بعدها)
+    assertEquals((await linkCallAs(w.owner, 'store.connect', { platform: 'meta', code: 'LONG' }))[0], 200);
+    assert((Date.parse(w.links.meta.access_exp) - Date.now()) / 86400000 <= 60, 'capped at 60 days');
+    // من غير سر التطبيق: خطأ عندنا مش في الكود
+    Deno.env.delete('META_APP_SECRET');
+    assertEquals(await linkCallAs(w.owner, 'store.connect', { platform: 'meta', code: 'GOOD' }), [502, { error: 'upstream' }]);
+  } finally { Deno.env.set('META_APP_SECRET', 'test-app-secret'); restoreFetch(); }
+});
+
+Deno.test('ربط المتجر بـ Meta: أي عضو بيقرا حساب المتجر بس — المسارات المحصورة، والقائمة بحساب المتجر، والدفعة بيبنيها الخادم، والمفتاح عمره ما بيرجع للمتصفح', async () => {
+  const { w, m } = metaWorld();
+  try {
+    await seedMeta(w, { usedAt: new Date(Date.now() - 2 * 86400000).toISOString() });
+    const [st, out] = await metaFetchAs(LV, { path: '/act_111/insights', query: { fields: 'spend', time_range: { since: '2026-11-01', until: '2026-11-28' }, access_token: 'stolen', method: 'post' } });
+    assertEquals([st, out.status, out.data.data], [200, 200, [{ spend: '5' }]], 'a viewer reads the store account');
+    assert(Date.parse(w.links.meta.used_at) > Date.now() - 60000, 'used now (the daily purge keeps a store in use)');
+    const q = new URL(m.calls[0].url).searchParams;
+    assertEquals([q.getAll('access_token'), q.get('time_range'), q.has('method')], [[MT_A], '{"since":"2026-11-01","until":"2026-11-28"}', false],
+      'the store key only; objects as JSON; no method override');
+    assert(JSON.stringify(out).indexOf(MT_A) < 0 && out.data.paging.next.indexOf('access_token=&') > -1, 'the next-page link has no key: ' + out.data.paging.next);
+    // حساب تاني، ومسارات مش من اللي الأداة بتطلبها: مرفوضة قبل Meta
+    m.calls = [];
+    for (const [p, want] of [['/act_222/insights', 409], ['/act_111/customaudiences', 400], ['/act_111', 400], ['/me', 400], ['/9001/likes', 400],
+      ['/oauth/access_token', 400], ['/v25.0/act_111/insights', 400]] as [string, number][]) {
+      assertEquals((await metaFetchAs(LV, { path: p }))[0], want, p);
+    }
+    assertEquals((await metaFetchAs(LV, { path: '/act_111/insights', query: { Fields: 'x' } }))[0], 400, 'query keys are lower case');
+    assertEquals((await metaFetchAs(LV, { path: '/act_111/insights', method: 'DELETE' }))[0], 400);
+    assertEquals(m.calls.length, 0, 'nothing reached Meta');
+    // كائن برقمه (المفتاح نفسه مبيوصلش غير للي المالك اختاره)
+    assertEquals((await metaFetchAs(LV, { path: '/9001/previews', query: { ad_format: 'MOBILE_FEED_STANDARD' } }))[1].data, { data: [{ body: '<iframe src="x">' }] });
+    assertEquals((await metaFetchAs(LV, { path: '/9001', query: { fields: 'source' } }))[1].data.id, '9001');
+    // قائمة الحسابات: حساب المتجر بس، من غير صفحات — وفي الخطأ الرسالة والرمز بس
+    assertEquals((await metaFetchAs(LM, { path: '/me/adaccounts', query: { fields: 'id,name', limit: 100 } }))[1], { status: 200, data: { data: [{ id: 'act_111', name: 'Store' }] } });
+    m.accountsFail = true;
+    assertEquals((await metaFetchAs(LM, { path: '/me/adaccounts' }))[1], { status: 403, data: { error: { message: 'Permissions error', code: 200 } } });
+    m.accountsFail = false;
+    // الدفعة: أرقام وحقول بس — الخادم بيبني كل عنصر، والرد من غير المفتاح
+    m.calls = [];
+    const [bs, bo] = await metaFetchAs(LV, { path: '/', method: 'POST', ids: ['5', '6'], fields: 'id,name,creative{body}' });
+    assertEquals([bs, bo.data.length, bo.data[0].code], [200, 2, 200]);
+    const sent = new URLSearchParams(m.calls[0].body);
+    assertEquals([m.calls[0].method, JSON.parse(sent.get('batch')!), sent.get('access_token')],
+      ['POST', [{ method: 'GET', relative_url: '5?fields=id%2Cname%2Ccreative%7Bbody%7D' }, { method: 'GET', relative_url: '6?fields=id%2Cname%2Ccreative%7Bbody%7D' }], MT_A]);
+    assert(JSON.stringify(bo).indexOf(MT_A) < 0, 'no key inside the batch bodies');
+    for (const bad of [{ ids: ['act_1'], fields: 'id' }, { ids: Array.from({ length: 51 }, (_, i) => String(i)), fields: 'id' }, { ids: ['5'], fields: 'id&access_token=x' }, { ids: [], fields: 'id' }]) {
+      assertEquals((await metaFetchAs(LV, { path: '/', method: 'POST', ...bad }))[0], 400, JSON.stringify(bad).slice(0, 60));
+    }
+    assertEquals((await metaFetchAs(LV, { path: '/x', method: 'POST', ids: ['5'], fields: 'id' }))[0], 400);
+    // الشبكة وقعت: «خطأ» من غير مسح الربط
+    m.down = true;
+    assertEquals(await metaFetchAs(LV, { path: '/act_111/insights' }), [502, { error: 'upstream' }]);
+    m.down = false;
+    assert(!!w.links.meta);
+  } finally { restoreFetch(); }
+});
+
+Deno.test('ربط المتجر بـ Meta: المفتاح بيتجدد لما يفضل أقل من ٣٠ يوم، والمنتهي أو اللي Meta رفضته بيتمسح، والعطل المؤقت بيكمّل بالقديم', async () => {
+  const { w, m } = metaWorld();
+  const read = { path: '/act_111/insights' };
+  try {
+    // ١٠ أيام فاضلين: تجديد بسر التطبيق، والمفتاح الجديد بيتحفظ بإصدار جديد ومدة ٦٠ يوم، والطلب بيروح بيه
+    await seedMeta(w, { expMs: 10 * 86400000, version: 3 });
+    assertEquals((await metaFetchAs(LV, read))[0], 200);
+    const ref = new URL(m.calls[0].url).searchParams;
+    assertEquals([ref.get('grant_type'), ref.get('set_token_expires_in_60_days'), ref.get('fb_exchange_token')], ['fb_exchange_token', 'true', MT_A]);
+    assertEquals(new URL(m.calls[1].url).searchParams.get('access_token'), MT_B, 'read with the new key');
+    const row = w.links.meta;
+    assertEquals([await unseal(row.sealed_ct, row.sealed_iv, linkAad(STORE, 'meta', 'sealed')), row.version], [MT_B, 4]);
+    assert(Date.parse(row.access_exp) > Date.now() + 59 * 86400000);
+    // ٤٠ يوم فاضلين: من غير تجديد
+    await seedMeta(w, { expMs: 40 * 86400000 });
+    m.calls = [];
+    await metaFetchAs(LV, read);
+    assertEquals(m.calls.map((c) => new URL(c.url).pathname), ['/v26.0/act_111/insights']);
+    // التجديد وقع (الشبكة): الطلب بيكمّل بالقديم — لسه شغّال لحد آخر مدته
+    await seedMeta(w, { expMs: 10 * 86400000 });
+    let n = 0;
+    const g = w.graph!;
+    w.graph = (url, init) => { if (url.indexOf('/oauth/access_token') > -1 && !n++) throw new TypeError('down'); return g(url, init); };
+    m.calls = [];
+    assertEquals((await metaFetchAs(LV, read))[0], 200);
+    assertEquals(new URL(m.calls[m.calls.length - 1].url).searchParams.get('access_token'), MT_A);
+    w.graph = g;
+    // المالك ربط تاني وسط التجديد: المفتاح المجدَّد مبيتكتبش فوق الربط الجديد (بإصدار الربط)
+    await seedMeta(w, { expMs: 10 * 86400000, version: 5 });
+    const fresh = await seal(MT_C, linkAad(STORE, 'meta', 'sealed'));
+    w.graph = (url, init) => {
+      if (url.indexOf('fb_exchange_token') > -1) w.links.meta = { ...w.links.meta, sealed_ct: fresh.ct, sealed_iv: fresh.iv, version: 1764400000000 };
+      return g(url, init);
+    };
+    assertEquals((await metaFetchAs(LV, read))[0], 200);
+    w.graph = g;
+    assertEquals([await unseal(w.links.meta.sealed_ct, w.links.meta.sealed_iv, linkAad(STORE, 'meta', 'sealed')), w.links.meta.version], [MT_C, 1764400000000], 'the new link stays');
+    // Meta رفضت المفتاح في التجديد أو في الطلب: الربط بيتمسح والمالك يربط تاني
+    await seedMeta(w, { token: MT_DEAD, expMs: 10 * 86400000 });
+    assertEquals(await metaFetchAs(LV, read), [409, { error: 'reconnect' }]);
+    assertEquals(w.links.meta, undefined);
+    await seedMeta(w, { token: MT_DEAD });
+    assertEquals(await metaFetchAs(LV, read), [409, { error: 'reconnect' }]);
+    assertEquals(w.links.meta, undefined);
+    // انتهى (محدش فتح المتجر ٦٠ يوم): من غير ما نسأل Meta
+    await seedMeta(w, { expMs: -1000 });
+    m.calls = [];
+    assertEquals(await metaFetchAs(LV, read), [409, { error: 'reconnect' }]);
+    assertEquals([w.links.meta, m.calls.length], [undefined, 0]);
+    // مفتاح متشفّر لمتجر تاني (مفتاح الخادم اتغيّر غلط): «اربط تاني» من غير ما يتمسح
+    await seedMeta(w, { sealedFor: 'aaaaaaaa-8888-7777-6666-555555555555' });
+    assertEquals(await metaFetchAs(LV, read), [409, { error: 'reconnect' }]);
+    assert(!!w.links.meta);
+  } finally { restoreFetch(); }
+});
+
+Deno.test('ربط المتجر بـ Meta: الإلغاء بيلغي المفتاح عند Meta، وحسابات الربط للمالك بس، و«ما حققته» للعضو عن طريق الربط', async () => {
+  const { w, m } = metaWorld();
+  try {
+    await seedMeta(w);
+    assertEquals((await linkCallAs(w.owner, 'store.link.accounts', { platform: 'meta' }))[1].accounts.map((a: any) => a.id), ['act_111', 'act_222']);
+    assertEquals(await linkCallAs(LM, 'store.link.accounts', { platform: 'meta' }), [403, { error: 'role' }]);
+    // مفتاح المتجر انتهى: «مش مربوط» من غير ما نسأل Meta بمفتاح ميّت
+    await seedMeta(w, { expMs: -1000 });
+    m.calls = [];
+    assertEquals(await linkCallAs(w.owner, 'store.link.accounts', { platform: 'meta' }), [404, { error: 'connection' }]);
+    assertEquals([m.calls.length, w.links.meta], [0, undefined]);
+    await seedMeta(w);
+    // العضو بيسجّل «ما حققته» لحساب المتجر في Meta عن طريق الربط (من غير مفتاح شخصي)
+    let posted = 0;
+    const prev = globalThis.fetch;
+    globalThis.fetch = ((input: any, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (url.indexOf('/rest/v1/alert_episodes') > -1) { if ((init && init.method) === 'POST') posted++; return Promise.resolve(json([])); }
+      return prev(input, init);
+    }) as typeof fetch;
+    const ep = await handleEpisodes('episodes.sync', { store: STORE, platform: 'meta', accountId: 'act_111', open: [{ ad: '9', kind: 'waste' }] }, LV, null);
+    assertEquals([ep.status, posted], [200, 1]);
+    globalThis.fetch = prev;
+    m.calls = [];
+    assertEquals(await linkCallAs(w.owner, 'store.disconnect', { platform: 'meta' }), [200, { ok: true }]);
+    assertEquals(w.links.meta, undefined);
+    assertEquals(m.calls.filter((c) => c.url.indexOf('/oauth/revoke') > -1).map((c) => new URL(c.url).searchParams.get('revoke_token')), [MT_A]);
+    assertEquals(w.audit!.slice(-1)[0].target, 'meta');
+  } finally { restoreFetch(); }
+});
+
+Deno.test('ربط المتجر بـ Meta: التحقق الصافي — المسار والباراميترات والدفعة ومسح المفتاح', () => {
+  assertEquals(metaPath('/me/adaccounts', 'act_1'), { kind: 'accounts' });
+  assertEquals(metaPath('/act_1/ads', 'act_1'), { kind: 'account', edge: 'ads' });
+  assertEquals(metaPath('/act_2/ads', 'act_1'), 'account');
+  assertEquals(metaPath('/123/previews', 'act_1'), { kind: 'object', id: '123', edge: 'previews' });
+  assertEquals(metaPath('/123', 'act_1'), { kind: 'object', id: '123', edge: null });
+  assertEquals([metaPath('/act_1/ads/', 'act_1'), metaPath('/123/comments', 'act_1'), metaPath('/me', 'act_1'), metaPath(5, 'act_1'), metaPath('/' + '1'.repeat(250), 'act_1')],
+    [null, null, null, null, null]);
+  assertEquals(metaQuery({ fields: 'a', limit: 5, time_range: { since: 'x' }, access_token: 't', method: 'post', batch: '[]', callback: 'f', skip: null }),
+    { fields: 'a', limit: '5', time_range: '{"since":"x"}' });
+  assertEquals([metaQuery({ 'a-b': '1' }), metaQuery([]), metaQuery('x'), metaQuery({ a: 'x'.repeat(8001) })], [null, null, null, null]);
+  assertEquals(metaQuery(undefined), {});
+  assertEquals(metaBatch(['1'], 'id,name'), [{ method: 'GET', relative_url: '1?fields=id%2Cname' }]);
+  assertEquals([metaBatch('1', 'id'), metaBatch(['1'], 'id name'), metaBatch([1], 'id'), metaBatch(['1'], 'x'.repeat(4001))], [null, null, null, null]);
+  assertEquals(scrub('a?access_token=TOK&b=TOK', 'TOK'), 'a?access_token=&b=');
+  assertEquals(scrub('same', ''), 'same');
+  assertEquals([metaDead({ error: { code: 190 } }), metaDead({ error: { code: '102' } }), metaDead({ error: { code: 200 } }), metaDead(null), metaDead('x')], [true, true, false, false, false]);
+  assertEquals(onlyStoreMetaAccount({ data: [{ id: 'act_1' }, { id: 'act_2' }], paging: { next: 'u' } }, 'act_2'), { data: [{ id: 'act_2' }] });
+  assertEquals(onlyStoreMetaAccount(null, 'act_2'), { data: [] });
+  assertEquals(META_REFRESH_MS, 30 * 86400000);
 });
 
 Deno.test('حسابات المتجر: الإعدادات لكل حساب لحسابات المتجر بس — القراءة بتتفلتر، والحفظ لحساب تاني بيترفض، والنقل القديم بيتفلتر، والبريد كمان', async () => {

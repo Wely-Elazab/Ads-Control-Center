@@ -31,8 +31,8 @@ export type StoreRole = 'owner' | 'manager' | 'viewer';
 export const TEAM = { invitesOpen: true };
 // المنصات اللي ليها «حساب المتجر» (تيك توك لسه مش متاح في الأداة)
 export const STORE_PLATFORMS = ['meta', 'snapchat', 'google'];
-// المنصات اللي ليها «ربط المتجر» (المرحلة ٢ — connect.ts): الفريق بيقرا عن طريق خادمنا. Meta في المرحلة ٣
-export const LINK_PLATFORMS = ['google', 'snapchat'];
+// المنصات اللي ليها «ربط المتجر» (المرحلة ٢ — connect.ts، وMeta من المرحلة ٣ — metastore.ts): الفريق بيقرا عن طريق خادمنا
+export const LINK_PLATFORMS = ['google', 'snapchat', 'meta'];
 const MEMBER_ROLES = ['manager', 'viewer'];
 const INVITE_MS = 7 * 86400000, INVITES_PER_HOUR = 20, AUDIT_LIMIT = 30, CLOSED_KEEP_MS = 30 * 86400000;
 const TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/;

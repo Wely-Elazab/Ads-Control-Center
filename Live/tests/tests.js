@@ -15904,10 +15904,11 @@
     // ربط المتجر لـ Google وSnapchat (المرحلة ٢ — ٢٨ نوفمبر ٢٠٢٦): جوّه متجر مربوط الطلبات بتروح لخادمنا، والمالك بيربط ويلغي
     function keepLink() {
       var base = keepAccounts(), o = { gads: window.loadGoogleAdsForAccount, sads: window.loadSnapchatAdsForAccount, gacc: window.loadGoogleAccounts,
-        api: window.apiPost, cg: window.connectStoreGoogle, cs: window.connectStoreSnapchat, view: window.showView, cache: Object.assign({}, linkAccountsCache) };
+        api: window.apiPost, cg: window.connectStoreGoogle, cs: window.connectStoreSnapchat, cm: window.connectStoreMeta, macc: window.loadAdAccounts,
+        view: window.showView, cache: Object.assign({}, linkAccountsCache) };
       return function () {
         window.loadGoogleAdsForAccount = o.gads; window.loadSnapchatAdsForAccount = o.sads; window.loadGoogleAccounts = o.gacc; window.apiPost = o.api;
-        window.connectStoreGoogle = o.cg; window.connectStoreSnapchat = o.cs; window.showView = o.view;
+        window.connectStoreGoogle = o.cg; window.connectStoreSnapchat = o.cs; window.connectStoreMeta = o.cm; window.loadAdAccounts = o.macc; window.showView = o.view;
         storeLinkFor = {}; storeLinkBusy = {}; linkAccountsBusy = {};
         Object.keys(linkAccountsCache).forEach(function (k) { delete linkAccountsCache[k]; }); Object.assign(linkAccountsCache, o.cache);
         base();
@@ -16004,6 +16005,7 @@
       var restore = keepLink(), started = [];
       window.connectStoreGoogle = function (s) { started.push(['google', s]); };
       window.connectStoreSnapchat = function (s) { started.push(['snapchat', s]); };
+      window.connectStoreMeta = function (s) { started.push(['meta', s]); };
       ['google', 'snapchat', 'meta', 'tiktok'].forEach(function (p) { delete platformOptions[p]; });
       return withStores({
         'store.link.accounts': { accounts: [{ id: '1111111111', name: 'Store G' }, { id: '2222222222', name: 'Other' }] },
@@ -16023,10 +16025,12 @@
           var pick = b.querySelector('[data-team-acct-pick="google"]');
           eq([pick.value, pick.options.length], ['1111111111', 2], 'the owner picks from the store link\'s accounts');
           ok(/ربط المتجر بـ Google Ads/.test(b.querySelector('.team-log').textContent), 'the log');
-          ok(!b.querySelector('[data-team-link="meta"]'), 'Meta is Stage 3');
+          // Meta (المرحلة ٣): زرار الربط، ومعاه إيه اللي المالك هيختاره في شاشة Meta
+          ok(!!b.querySelector('[data-team-link="meta"]') && /في شاشة Meta اختر نشاطك التجاري ثم حساب المتجر الإعلاني/.test(b.textContent), 'Meta: the button and what to pick');
           b.querySelector('[data-team-link="snapchat"]').click();
           b.querySelector('[data-team-link="google"]').click();
-          eq(started, [['snapchat', S1], ['google', S1]], 'connect / reconnect through the platform consent screen');
+          b.querySelector('[data-team-link="meta"]').click();
+          eq(started, [['snapchat', S1], ['google', S1], ['meta', S1]], 'connect / reconnect through the platform consent screen');
           // اختيار حساب تاني من الربط: من غير مفتاح الجهاز (الخادم بيتأكد من الربط)
           pick.value = '2222222222';
           b.querySelector('[data-team-acct-save="google"]').click();
@@ -16232,6 +16236,203 @@
           eq([tr.store, teamNote], [S1, t('team.transferredLinked')]);
         });
       }).then(restore, function (e) { restore(); throw e; });
+    });
+
+    // ربط المتجر بـ Meta (المرحلة ٣ — ٢٩ نوفمبر ٢٠٢٦): Facebook Login for Business بإعداد المتجر، وطلبات Graph عن طريق خادمنا
+    testAsync('ربط المتجر بـ Meta: جوّه متجر مربوط طلبات Meta بتروح لخادمنا بنفس المسار والرد، والدفعة أرقام وحقول بس، والربط اللي اتشال زي الجلسة المنتهية، وبرّه المتجر مفتاح الجهاز', function () {
+      var restore = keepLink(), hadMeta = sessionTokens.meta, mode = '';
+      ['google', 'snapchat', 'meta', 'tiktok'].forEach(function (p) { delete platformOptions[p]; });
+      return withStores({
+        'store.fetch': function (b) {
+          if (mode === 'gone') return { reject: 409, code: 'reconnect' };
+          if (mode === 'none') return { reject: 404, code: 'connection' };
+          if (b.params.method === 'POST') return { status: 200, data: b.params.ids.map(function (id) { return { code: 200, body: JSON.stringify({ id: id }) }; }) };
+          return { status: 200, data: { data: [{ id: 'act_1', name: 'Store M' }] } };
+        }
+      }, function (calls) {
+        storeList = [{ id: S1, name: 'أ', role: 'viewer', accounts: { meta: 'act_1' }, links: { meta: { at: 'x' } } }];
+        activeStore = storeList[0];
+        sessionTokens.meta = { token: 'device-meta', expiresAt: Date.now() + 3600000 };
+        return new Promise(function (resolve) { metaApi('/act_1/insights', { fields: 'spend', time_range: JSON.stringify({ since: 'a', until: 'b' }) }, resolve); }).then(function (resp) {
+          var c = calls.slice(-1)[0];
+          eq([c.action, c.store, c.platform, c.endpoint, c.params], ['store.fetch', S1, 'meta', 'meta-graph', { path: '/act_1/insights', query: { fields: 'spend', time_range: '{"since":"a","until":"b"}' } }],
+            'through our server — the device key never goes');
+          eq(resp, { data: [{ id: 'act_1', name: 'Store M' }] }, 'the same shape as Graph');
+          // الدفعة: أرقام وحقول بس (الخادم بيبنيها)
+          return new Promise(function (resolve) { fetchMetaAdsByIds(['5', '6'], 'id,name', resolve); });
+        }).then(function (items) {
+          eq([calls.slice(-1)[0].params, items.map(function (x) { return x.id; })], [{ path: '/', method: 'POST', ids: ['5', '6'], fields: 'id,name' }, ['5', '6']]);
+          // الربط اتشال (Meta رفضته، أو الملكية اتنقلت والصفحة مفتوحة): كود ١٩٠ زي الجلسة المنتهية
+          mode = 'gone';
+          return new Promise(function (resolve) { metaApi('/act_1/ads', { fields: 'id' }, resolve); });
+        }).then(function (resp) {
+          eq([resp.error.code, isMetaAuthError(resp.error)], [190, true]);
+          // ...ونفس الكلام لو الربط مبقاش موجود أصلاً (اتلغى من جهاز تاني والصفحة مفتوحة)
+          mode = 'none';
+          return new Promise(function (resolve) { metaApi('/act_1/ads', { fields: 'id' }, resolve); });
+        }).then(function (resp) {
+          eq(resp.error.code, 190, 'no link any more = like an expired session');
+          // برّه المتجر المربوط: مفتاح الجهاز زي الأول (من غير خادمنا)
+          activeStore = { id: S2, role: 'owner', accounts: {}, links: {} };
+          var before = calls.length, fetched = [], realFetch = window.fetch;
+          window.fetch = function (u) { fetched.push(String(u)); return Promise.resolve(new Response('{"data":[]}', { status: 200, headers: { 'Content-Type': 'application/json' } })); };
+          return new Promise(function (resolve) { metaApi('/act_9/ads', { fields: 'id' }, resolve); }).then(function () {
+            window.fetch = realFetch;
+            eq([calls.length - before, fetched.length, /graph\.facebook\.com\/v\d+\.\d+\/act_9\/ads\?/.test(fetched[0]) && /access_token=device-meta/.test(fetched[0])], [0, 1, true], 'the personal connection again');
+          }, function (e) { window.fetch = realFetch; throw e; });
+        });
+      }).then(function () { sessionTokens.meta = hadMeta; restore(); }, function (e) { sessionTokens.meta = hadMeta; restore(); throw e; });
+    });
+
+    testAsync('ربط المتجر بـ Meta: الزرار بيفتح Login for Business بإعداد المتجر (كود مش مفتاح)، والكود لخادمنا، والنافذة المقفولة بتتقال', function () {
+      var restore = keepLink(), keepFB = window.FB, keepFin = window.finishStoreLink, asked = [], finished = [], answer = null;
+      window.FB = { login: function (cb, opts) { asked.push(opts); cb(answer); } };
+      window.finishStoreLink = function (s, p, code, v) { finished.push([s, p, code, v]); };
+      try {
+        answer = { authResponse: { code: 'META_CODE' }, status: 'connected' };
+        connectStoreMeta(S1);
+        eq(asked[0], { config_id: '1497929718860056', response_type: 'code', override_default_response_type: true }, 'the store configuration — no scope');
+        eq(finished, [[S1, 'meta', 'META_CODE', null]]);
+        answer = { authResponse: null, status: 'unknown' };
+        connectStoreMeta(S1);
+        eq([finished.length, connectStatus.textContent], [1, msg('store.link.cancelled', { platform: 'Meta' })()]);
+      } finally { window.FB = keepFB; window.finishStoreLink = keepFin; restore(); }
+      return Promise.resolve();
+    });
+
+    testAsync('ربط المتجر بـ Meta و«ما حققته»: المتجر المربوط بيفتح حساب المتجر عن طريق خادمنا مرة واحدة، و«ما حققته» بيتسجّل بالربط من غير مفتاح الجهاز، والإلغاء بيرجّع الربط الشخصي', function () {
+      var restore = keepLink(), loads = 0, hadMeta = sessionTokens.meta;
+      window.loadAdAccounts = function () { loads++; };
+      return withStores({ 'episodes.sync': { episodes: [] } }, function (calls) {
+        storeList = [{ id: S1, name: 'أ', role: 'viewer', accounts: { meta: 'act_1' }, links: { meta: { at: 'x' } } }];
+        activeStore = storeList[0];
+        storeLinkFor = {}; storeLinkBusy = {};
+        startStoreLink('meta');
+        startStoreLink('meta');
+        eq([loads, storeLinkFor.meta], [1, S1 + ':act_1'], 'loaded once through the link');
+        // «ما حققته»: الإثبات ربط المتجر — مفتاح الجهاز مبيتبعتش حتى لو موجود
+        sessionTokens.meta = { token: 'device-meta', expiresAt: Date.now() + 3600000 };
+        return accountCall('episodes.sync', 'meta:act_1', { open: [] }).then(function () {
+          var c = calls.filter(function (x) { return x.action === 'episodes.sync'; })[0];
+          eq([c.platform, c.accountId, c.store, 'platformToken' in c], ['meta', 'act_1', S1, false]);
+          // ربط Meta اتلغى: الربط الشخصي على الجهاز بيرجّع حساباته
+          activeStore.links = {};
+          leaveStoreLink('meta');
+          eq([loads, storeLinkFor.meta], [2, null], 'the personal Meta accounts come back');
+          // من غير ربط ومن غير مفتاح: مفيش طلب
+          delete sessionTokens.meta;
+          return accountCall('episodes.sync', 'meta:act_1', { open: [] }).then(function () { throw new Error('should not send'); }, function (e) { eq(e.code, 'session'); });
+        });
+      }).then(function () { sessionTokens.meta = hadMeta; restore(); }, function (e) { sessionTokens.meta = hadMeta; restore(); throw e; });
+    });
+
+    // طلب صاحب المنتج ٢٩ نوفمبر ٢٠٢٦ للمنصات التلاتة: عند فتح الصفحة مفيش تحميل بمفتاح الجهاز لمنصة المتجر مربوط بيها (كان أول طلب بيطلع قبل
+    // ما قائمة المتاجر توصل، وبعده تحميل تاني بالربط)
+    testAsync('ربط المتجر وفتح الصفحة: التحميل بمفتاح الجهاز بيستنى قائمة المتاجر — جوّه متجر مربوط مبيحصلش خالص، وغير كده مرة واحدة، والقائمة المتأخرة بعد المهلة، ومن غير دخول على طول', function () {
+      var restore = keepLink(), keepState = storeState, ran = [];
+      window.loadAdAccounts = function () { ran.push('link-load'); };
+      return withStores({ 'store.list': { stores: [{ id: S1, name: 'أ', role: 'viewer', accounts: { meta: 'act_1', google: '1111111111' }, links: { meta: { at: 'x' } } }] } }, function (calls) {
+        storeState = 'none'; storeList = []; activeStore = null; storeWaiters = [];
+        // TikTok مالوش ربط متجر: على طول
+        afterStores('tiktok', function () { ran.push('tiktok'); });
+        eq(ran, ['tiktok']);
+        // Meta وGoogle: بيستنوا القائمة (طلب واحد ليها)
+        afterStores('meta', function () { ran.push('meta'); });
+        afterStores('google', function () { ran.push('google'); });
+        eq([ran.slice(), calls.filter(function (c) { return c.action === 'store.list'; }).length], [['tiktok'], 1], 'waiting for the store list');
+        return tick().then(tick).then(function () {
+          // المتجر مربوط بـ Meta بس: Meta بيتقري بالربط (مش بمفتاح الجهاز)، وGoogle بمفتاح الجهاز عادي
+          eq(ran, ['tiktok', 'google', 'link-load'], 'no device-key load for the linked platform');
+          // القائمة معروفة: على طول
+          afterStores('google', function () { ran.push('google2'); });
+          eq(ran.slice(-1)[0], 'google2');
+          // القائمة اتأخرت: بعد المهلة التحميل الشخصي زي الأول — مرة واحدة حتى لو القائمة وصلت بعدها
+          storeState = 'loading'; activeStore = null;
+          var keepMs = AFTER_STORES_MS;
+          AFTER_STORES_MS = 5;
+          afterStores('snapchat', function () { ran.push('late'); });
+          AFTER_STORES_MS = keepMs;
+          return new Promise(function (r) { setTimeout(r, 40); });
+        }).then(function () {
+          eq(ran.slice(-1)[0], 'late');
+          flushStoreWaiters();
+          eq(ran.filter(function (x) { return x === 'late'; }).length, 1, 'once');
+        });
+      }).then(function () {
+        // من غير دخول للأداة: على طول زي الأول
+        var keepRead = AuthLogin.read;
+        AuthLogin.read = function () { return null; };
+        try { afterStores('meta', function () { ran.push('signedOut'); }); } finally { AuthLogin.read = keepRead; }
+        eq(ran.slice(-1)[0], 'signedOut');
+        storeState = keepState; storeWaiters = [];
+        restore();
+      }, function (e) { storeState = keepState; storeWaiters = []; restore(); throw e; });
+    });
+
+    testAsync('ربط المتجر وفتح الصفحة: استرجاع الجلسة مبيحمّلش بمفتاح الجهاز المنصات اللي المتجر مربوط بيها — والمنصة التانية عادي', function () {
+      var restore = keepLink(), loaded = [], keepState = storeState, keepTok = Object.assign({}, sessionTokens), keepResume = window.metaResume;
+      var keepG = googleAccessToken, keepS = snapchatAccessToken;
+      var back = function () {
+        storeState = keepState; window.metaResume = keepResume; googleAccessToken = keepG; snapchatAccessToken = keepS;
+        Object.keys(sessionTokens).forEach(function (k) { delete sessionTokens[k]; }); Object.assign(sessionTokens, keepTok);
+        restore(); saveSession();
+      };
+      window.loadSource = function (p, id) { loaded.push([p, id]); };
+      window.metaResume = function () { loaded.push(['meta-resume']); };
+      return withStores({}, function () {
+        storeState = 'ready';
+        storeList = [{ id: S1, name: 'أ', role: 'viewer', accounts: {}, links: { google: { at: 'x' }, meta: { at: 'y' } } }];
+        activeStore = storeList[0];
+        var later = Date.now() + 3600000;
+        restoreSession({ active: { google: '1111111111', snapchat: 'snap-1', meta: 'act_1' },
+          tokens: { google: { token: 'g', expiresAt: later }, snapchat: { token: 's', expiresAt: later }, meta: { token: 'm', expiresAt: later } } }, {});
+        eq(loaded, [['snapchat', 'snap-1']], 'only the platform the store is not linked on');
+      }).then(back, function (e) { back(); throw e; });
+    });
+
+    testAsync('ربط المتجر وفتح الصفحة: الربط الشخصي المحفوظ مبيترجّعش لمنصة المتجر مربوط بيها — Snapchat بيتجدد، وGoogle وMeta لأ', function () {
+      var restore = keepLink(), done = [], keepState = storeState, keepAuto = window.autoReconnectMeta, keepExp = window.markExpired;
+      var hadG = sealedFor('google'), hadS = sealedFor('snapchat'), keepPS = {};
+      var fake = 'v2.' + new Array(17).join('a') + '.' + new Array(30).join('b');
+      ['google', 'snapchat', 'meta'].forEach(function (p) { keepPS[p] = platformState[p]; delete platformOptions[p]; delete activeSources[p]; delete platformState[p]; });
+      keepSealed('google', fake); keepSealed('snapchat', fake);
+      window.markExpired = function (p) { done.push('renew:' + p); };
+      window.autoReconnectMeta = function () { done.push('meta'); };
+      var back = function () {
+        storeState = keepState; window.autoReconnectMeta = keepAuto; window.markExpired = keepExp; keepSealed('google', hadG); keepSealed('snapchat', hadS);
+        Object.keys(keepPS).forEach(function (p) { if (keepPS[p]) platformState[p] = keepPS[p]; else delete platformState[p]; });
+        restore();
+      };
+      return withStores({}, function () {
+        storeState = 'ready';
+        storeList = [{ id: S1, name: 'أ', role: 'viewer', accounts: {}, links: { google: { at: 'x' }, meta: { at: 'y' } } }];
+        activeStore = storeList[0];
+        resumeOnOpen({});
+        eq(done, ['renew:snapchat'], 'only the platform the store is not linked on');
+        // من غير ربط: التلاتة زي الأول
+        activeStore = { id: S2, role: 'owner', accounts: {}, links: {} };
+        done.length = 0;
+        resumeOnOpen({});
+        eq(done, ['renew:google', 'renew:snapchat', 'meta']);
+      }).then(back, function (e) { back(); throw e; });
+    });
+
+    test('ربط المتجر و«ما حققته»: الحساب جاهز يتسجّل بالربط من غير مفتاح الجهاز — ومن غير ربط ولا مفتاح لأ', function () {
+      var keep = { act: activeSources.meta, st: userSetState, store: activeStore, tok: sessionTokens.meta, load: loadingPlatforms.meta, num: numbersPending.meta };
+      var cand = { source: 'meta:act_1', id: 'x1' };
+      try {
+        activeSources.meta = 'act_1'; userSetState = 'ready'; delete sessionTokens.meta; loadingPlatforms.meta = false; numbersPending.meta = false;
+        candidates.push(cand);
+        activeStore = { id: S1, role: 'viewer', accounts: { meta: 'act_1' }, links: { meta: { at: 'x' } } };
+        eq(valueReady('meta:act_1'), true, 'the store link is the proof');
+        activeStore = { id: S1, role: 'viewer', accounts: { meta: 'act_1' }, links: {} };
+        eq(valueReady('meta:act_1'), false, 'no link and no key');
+      } finally {
+        var i = candidates.indexOf(cand); if (i > -1) candidates.splice(i, 1);
+        if (keep.act) activeSources.meta = keep.act; else delete activeSources.meta;
+        userSetState = keep.st; activeStore = keep.store; loadingPlatforms.meta = keep.load; numbersPending.meta = keep.num;
+        if (keep.tok) sessionTokens.meta = keep.tok; else delete sessionTokens.meta;
+      }
     });
 
     testAsync('بطاقة «المتجر وفريقه»: الدعوة (والبريد الغلط)، والإزالة بضغطتين، والدور، والمغادرة، والحذف باسم المتجر بس، والتبديل بين المتاجر', function () {

@@ -75,6 +75,19 @@
     }, { scope: 'ads_read' });
   }
 
+  // ربط المتجر بـ Meta (المالك — ui.js، المرحلة ٣): Facebook Login for Business بإعداد «Ads Center store connection» في لوحة التطبيق
+  // (اتعمل ٢٩ نوفمبر ٢٠٢٦ بموافقة صاحب المنتج): مفتاح «مستخدم نظام» للحسابات الإعلانية اللي المالك بيختارها في شاشة Meta بس، قراءة بس
+  // (ads_read ومهمة ANALYZE)، ٦٠ يوم بتتجدد. الكود بيروح لخادمنا يبدّله ويحفظه (ui.js finishStoreLink) — نافذة منبثقة، فمفيش علامة رجوع
+  var META_STORE_CONFIG = '1497929718860056';
+  function connectStoreMeta(store) {
+    if (typeof FB === 'undefined') { setStatus(msg(fbSdkFailed ? 's.metaSdkBlocked' : 's.metaSdkLoading')); return; }
+    FB.login(function (response) {
+      var code = response && response.authResponse && response.authResponse.code;
+      if (code) finishStoreLink(store, 'meta', code, null);
+      else setStatus(msg('store.link.cancelled', { platform: 'Meta' }));
+    }, { config_id: META_STORE_CONFIG, response_type: 'code', override_default_response_type: true });
+  }
+
   var META_ACCOUNT_FIELDS = 'id,name,account_status,timezone_name,currency,spend_cap,amount_spent';
 
   // خطأ 190 (أو 102) = جلسة فيسبوك انتهت أو اتلغت — العميل محتاج يربط تاني بس، مش عطل
@@ -142,6 +155,9 @@
   // صريح مع الطلب، لأن على الهاتف مكتبة فيسبوك مبتعرفش إن العميل رابط. غير كده المكتبة بتستخدم جلستها زي الأول.
   // نفس شكل FB.api: (path, params, cb) أو (path, method, params, cb)
   function metaApi(path, a, b, c) {
+    // ربط المتجر (المرحلة ٣ — ٢٩ نوفمبر ٢٠٢٦): جوّه متجر مربوط بـ Meta الطلب بيروح لخادمنا (ui.js metaStoreCall ← store.fetch) بنفس
+    // المسار والباراميترات، والرد بنفس شكل Graph — مفتاح المتجر عمره ما بيوصل هنا ولا محتاج دخول فيسبوك على الجهاز
+    if (typeof storeLinked === 'function' && storeLinked('meta')) { metaViaStore(path, a, b, c); return; }
     // معانا مفتاح: Graph API على طول من غير مكتبة فيسبوك (نفس طريقة المُشغّل على الخادم — runner.ts graph). المكتبة على الشبكة
     // البطيئة بتتأخر أو جزء منها مبيتحمّلش (حساب حقيقي ١٠ و١١ أكتوبر ٢٠٢٦: «تعذّر تحميل الحسابات» وهي بتتحمّل)، وحاجب الإعلانات
     // بيمنعها كلها — والأرقام مالهاش دعوة بيها. المكتبة بتفضل للدخول نفسه (FB.login)، وللطلب من غير مفتاح (جلسة المكتبة)
@@ -162,6 +178,14 @@
       return;
     }
     return FB.api(path, a, b, c);
+  }
+  // نفس شكل FB.api: (path, params, cb) أو (path, method, params, cb) — عن طريق ربط المتجر (ui.js metaStoreCall)
+  function metaViaStore(path, a, b, c) {
+    var method = 'GET', params = {}, cb = function () {};
+    if (typeof a === 'string') { method = a.toUpperCase(); if (typeof b === 'function') cb = b; else { params = b || {}; cb = c || cb; } }
+    else if (typeof a === 'function') cb = a;
+    else { params = a || {}; cb = b || cb; }
+    metaStoreCall(path, method, params).then(cb);
   }
   // نفس شكل FB.api: (path, params, cb) أو (path, method, params, cb). القيم اللي مش نص بتتبعت JSON (زي المكتبة)، والخطأ بيرجع
   // { error } زي ما Graph بيرجّعه (حتى مع ٤٠٠/٤٠٣)، وفشل الشبكة نفسه { error: { message } }
@@ -422,14 +446,16 @@
   }
   // طلبات مجمّعة (Batch): لحد ٥٠ عنصر برقمه في طلب واحد. Meta لغت ?ids= من v26.0
   // («The ids query parameter is deprecated») — فالطريقة القديمة كانت بتفشل في صمت.
-  // query = الحقول بصيغة ?fields=... — بيرجّع قائمة العناصر اللي رجعت (الفاشل بيتشال)
-  function graphBatch(ids, query, onDone) {
-    var out = [], chunks = [];
+  // fields = الحقول — بيرجّع قائمة العناصر اللي رجعت (الفاشل بيتشال). جوّه متجر مربوط بـ Meta (المرحلة ٣) بنبعت الأرقام والحقول بس،
+  // وخادمنا بيبني الدفعة بنفسه (sync metastore.ts metaBatch)
+  function graphBatch(ids, fields, onDone) {
+    var out = [], chunks = [], query = 'fields=' + encodeURIComponent(fields);
     for (var i = 0; i < ids.length; i += 50) chunks.push(ids.slice(i, i + 50));
     (function next(i) {
       if (i >= chunks.length) { onDone(out); return; }
       var batch = chunks[i].map(function (id) { return { method: 'GET', relative_url: encodeURIComponent(id) + '?' + query }; });
-      metaApi('/', 'POST', { batch: JSON.stringify(batch), include_headers: false }, function (resp) {
+      var linked = typeof storeLinked === 'function' && storeLinked('meta');
+      metaApi('/', 'POST', linked ? { ids: chunks[i], fields: fields } : { batch: JSON.stringify(batch), include_headers: false }, function (resp) {
         if (Array.isArray(resp)) {
           resp.forEach(function (r) {
             if (!r || r.code !== 200) return;
@@ -443,7 +469,7 @@
   // تكملة: إعلانات صرفت في الفترة ومكانتش في الدفعات اللي اتسحبت (اتحذفت أو اتأرشفت بعد ما صرفت،
   // أو في حساب أكبر من الحد) — بنجيبها برقمها عشان صرفها يتحسب في الإجمالي
   function fetchMetaAdsByIds(ids, fields, onDone) {
-    graphBatch(ids, 'fields=' + encodeURIComponent(fields), onDone);
+    graphBatch(ids, fields, onDone);
   }
 
   function loadAdsForAccount(accountId) {
@@ -1041,7 +1067,7 @@
     var storyIds = Object.keys(byStory);
     if (storyIds.length) {
       jobs.push(function (next) {
-        graphBatch(storyIds, 'fields=full_picture', function (posts) {
+        graphBatch(storyIds, 'full_picture', function (posts) {
           posts.forEach(function (post) {
             if (post.full_picture && byStory[post.id]) byStory[post.id].forEach(function (ad) { ad._fullImage = post.full_picture; });
           });

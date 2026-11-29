@@ -36,22 +36,25 @@
     var active = obj(saved.active);
     Object.keys(active).forEach(function (p) {
       if (!hasSession(p)) return;
+      // التحميل بمفتاح الجهاز بيستنى قائمة المتاجر (ui.js afterStores): جوّه متجر مربوط بالمنصة الربط هو اللي بيقرا عن طريق خادمنا من أول طلب
       if (p !== 'meta') {
         activeSources[p] = active[p];
         accountSelect.value = active[p]; // القائمة تفضل مطابقة للحساب المعروض فعلاً
-        loadSource(p, active[p]);
+        afterStores(p, function () { loadSource(p, active[p]); });
         return;
       }
       activeSources.meta = active.meta;
-      // المكتبة اتمنعت قبل ما نوصل هنا ومفيش مفتاح ولا ربط محفوظ — كارت خطأ واضح بدل جلسة معلّقة. بالمفتاح أو بالربط المحفوظ الحساب بيتحمّل
-      // من غير المكتبة خالص (metaApi): قبل كده كان بياخد كارت «المكتبة محجوبة» وهو يقدر يشتغل (التدقيق الشامل ١٢ نوفمبر ٢٠٢٦)
-      if (fbSdkFailed && !validToken(sessionTokens.meta) && !sealedFor('meta')) { onFbSdkFailed(); return; }
-      // بنعيد قراءة بيانات الحساب (الحالة وحد الصرف) بدل ما نعتمد على المحفوظ من جلسة قديمة —
-      // حساب اتحل عنده مشكلة الدفع كان هيفضل ظاهر إن إعلاناته كلها متوقفة
-      metaResume(function () { loadAdAccounts(active.meta); }, function () {
-        delete activeSources.meta;
-        setPlatformOptions('meta', []);
-        markExpired('meta');
+      afterStores('meta', function () {
+        // المكتبة اتمنعت قبل ما نوصل هنا ومفيش مفتاح ولا ربط محفوظ — كارت خطأ واضح بدل جلسة معلّقة. بالمفتاح أو بالربط المحفوظ الحساب بيتحمّل
+        // من غير المكتبة خالص (metaApi): قبل كده كان بياخد كارت «المكتبة محجوبة» وهو يقدر يشتغل (التدقيق الشامل ١٢ نوفمبر ٢٠٢٦)
+        if (fbSdkFailed && !validToken(sessionTokens.meta) && !sealedFor('meta')) { onFbSdkFailed(); return; }
+        // بنعيد قراءة بيانات الحساب (الحالة وحد الصرف) بدل ما نعتمد على المحفوظ من جلسة قديمة —
+        // حساب اتحل عنده مشكلة الدفع كان هيفضل ظاهر إن إعلاناته كلها متوقفة
+        metaResume(function () { loadAdAccounts(active.meta); }, function () {
+          delete activeSources.meta;
+          setPlatformOptions('meta', []);
+          markExpired('meta');
+        });
       });
     });
     saveSession();
@@ -68,15 +71,21 @@
   // قبل ما أي رد async (زي تبديل كود الدخول) يحفظ جلسة جديدة فوق القديمة
   var pendingRedirects = { google: checkGoogleRedirect(), snapchat: checkSnapchatRedirect(), tiktok: checkTikTokRedirect() };
   restoreSession(savedSession, pendingRedirects);
+  resumeOnOpen(pendingRedirects);
 
-  // تاب جديد (أو الأداة اتفتحت من اختصار على الهاتف): التاب مفيهوش جلسة، بس الربط محفوظ على الجهاز —
-  // نفس مسار الجلسة المنتهية: تجديد بهدوء، وبعده آخر حساب اختاره العميل، من غير شاشة «اربط حسابك»
-  ['google', 'snapchat'].forEach(function (p) {
-    if (!pendingRedirects[p] && !isConnected(p) && sealedFor(p)) markExpired(p);
-  });
-  // وMeta في تاب جديد: لو العميل كان رابطها ومعملش «فصل» (آخر حساب لسه محفوظ — «فصل» بيمسحه): الربط المحفوظ على
-  // الجهاز الأول، وبعده مكتبة فيسبوك. نجح = نفس الحساب على طول. غير كده بتفضل شاشة «اربط حسابك» زي الأول، من غير رسالة خطأ
-  autoReconnectMeta();
+  // الربط الشخصي المحفوظ على الجهاز بعد استرجاع الجلسة — كل واحد بعد قائمة المتاجر (ui.js afterStores): جوّه متجر مربوط بالمنصة مفيش ربط
+  // شخصي يترجّع، الربط بيقرا عن طريق خادمنا. دالة (مش كود على مستوى الملف) عشان الاختبارات تقدر تستدعيها
+  function resumeOnOpen(pending) {
+    // تاب جديد (أو الأداة اتفتحت من اختصار على الهاتف): التاب مفيهوش جلسة، بس الربط محفوظ على الجهاز —
+    // نفس مسار الجلسة المنتهية: تجديد بهدوء، وبعده آخر حساب اختاره العميل، من غير شاشة «اربط حسابك»
+    ['google', 'snapchat'].forEach(function (p) {
+      // واتأكدنا تاني إنها مش متصلة: استرجاع الجلسة اللي قبلها ممكن يكون حمّلها
+      if (!pending[p] && !isConnected(p) && sealedFor(p)) afterStores(p, function () { if (!isConnected(p)) markExpired(p); });
+    });
+    // وMeta في تاب جديد: لو العميل كان رابطها ومعملش «فصل» (آخر حساب لسه محفوظ — «فصل» بيمسحه): الربط المحفوظ على
+    // الجهاز الأول، وبعده مكتبة فيسبوك. نجح = نفس الحساب على طول. غير كده بتفضل شاشة «اربط حسابك» زي الأول، من غير رسالة خطأ
+    afterStores('meta', function () { autoReconnectMeta(); });
+  }
   function autoReconnectMeta() {
     var last = lastAccounts.meta;
     // المكتبة ممنوعة والربط محفوظ على الجهاز: الربط بيشتغل من غيرها
