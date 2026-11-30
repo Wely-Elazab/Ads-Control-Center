@@ -785,8 +785,9 @@ function fakeJoinDb(opts: { budget?: boolean; recent?: number; mailFails?: boole
   return store;
 }
 Deno.test('طلب الانضمام: الخادم هو الحاجز — التنظيف، ورابط فيسبوك على facebook.com بس، وفخ البرامج، والموافقة، والمكرر، وحد الساعة، وحصة البريد', async () => {
-  const good = { role: 'media_buyer', name: '  سارة   ك  ', business: 'متجر', store: 'shop.example/a', country: 'السعودية', platforms: ['meta', 'evil', 'snapchat'],
-    fb: '@sara.k', email: 'Sara@X.example', whatsapp: '+٩٦٦ ٥٠ ١٢٣ ٤٥٦٧', consent: true, ms: 9000, lang: 'en' };
+  // بريد Google وSnapchat جايين من صفحة قديمة متخزّنة (اتشالوا من النموذج ٢٩ نوفمبر ٢٠٢٦): بيتجاهلوا ومبيتحفظوش
+  const good = { role: 'owner_self', name: '  سارة   ك  ', business: 'متجر', store: 'shop.example/a', country: 'السعودية', platforms: ['meta', 'evil', 'snapchat', 'google'],
+    fb: '@sara.k', email: 'Sara@X.example', googleEmail: 'g@x.example', snapEmail: 's@x.example', whatsapp: '+٩٦٦ ٥٠ ١٢٣ ٤٥٦٧', consent: true, ms: 9000, lang: 'en' };
   const send = async (b: Record<string, unknown>) => { const r = await handleJoin('join', b, null); return [r.status, await r.json()]; };
   try {
     // فخ البرامج: الحقل المخفي أو أسرع من ثانيتين ونص — «تم» من غير حفظ ولا بريد
@@ -795,23 +796,25 @@ Deno.test('طلب الانضمام: الخادم هو الحاجز — التن�
     assertEquals(await send({ ...good, ms: 1200 }), [200, { ok: true }]);
     assertEquals([s.reqs.length, s.mails.length], [0, 0], 'a bot gets «ok» and nothing is kept');
     // كل حقل غلط بيترفض باسمه — والحاجة الأهم: رابط فيسبوك لأي دومين تاني (بيتفتح من إشعار صاحب الأداة)
+    // الصفة: صاحب متجر بس من ٢٩ نوفمبر ٢٠٢٦ (OPEN_ROLES) — «مسؤول إعلانات» و«وكالة» القديمة بتترفض في طلب جديد (الوكالة بدعوة من المالك)
     const bad: [Record<string, unknown>, string][] = [
-      [{ role: 'admin' }, 'role'], [{ role: '__proto__' }, 'role'], [{ name: ' ' }, 'name'], [{ store: 'javascript:alert(1)' }, 'store'], [{ store: 'localhost' }, 'store'],
+      [{ role: 'admin' }, 'role'], [{ role: '__proto__' }, 'role'], [{ role: 'media_buyer' }, 'role'], [{ role: 'agency' }, 'role'], [{ name: ' ' }, 'name'], [{ store: 'javascript:alert(1)' }, 'store'], [{ store: 'localhost' }, 'store'],
       [{ platforms: ['evil'] }, 'platforms'], [{ fb: 'https://facebook.com.evil.example/sara.k' }, 'fb'], [{ fb: 'https://www.facebook.com@evil.example/sara.k' }, 'fb'], [{ fb: 'https://evil.example/facebook.com/sara.k' }, 'fb'],
       [{ fb: 'evilfacebook.com/sara.k' }, 'fb'], [{ fb: 'evil.com/sara.k' }, 'fb'], [{ fb: "https://www.facebook.com/x'onmouseover=1" }, 'fb'], [{ fb: 'https://www.facebook.com/a(b)' }, 'fb'],
-      [{ fb: 'https://www.facebook.com/profile.php?id=12' }, 'fb'], [{ email: 'x' }, 'email'], [{ snapEmail: 'no' }, 'snapEmail'],
+      [{ fb: 'https://www.facebook.com/profile.php?id=12' }, 'fb'], [{ email: 'x' }, 'email'],
       [{ whatsapp: '12' }, 'whatsapp'], [{ whatsapp: 'call me' }, 'whatsapp'], [{ consent: 'yes' }, 'consent']];
     for (const [patch, field] of bad) assertEquals(await send({ ...good, ...patch }), [400, { error: 'field', field }], JSON.stringify(patch));
     assertEquals(s.reqs.length, 0, 'nothing kept from a bad form');
     // السليم: متنظّف ومتحفوظ، وإشعار واحد لصاحب الأداة
     assertEquals(await send(good), [200, { ok: true }]);
     const r = s.reqs[0];
-    assertEquals([r.email, r.name, r.store_url, r.fb_profile, r.platforms, r.snap_email, r.whatsapp, r.lang, r.consent_version, r.role],
-      ['sara@x.example', 'سارة ك', 'https://shop.example/a', 'https://www.facebook.com/sara.k', ['meta', 'snapchat'], 'sara@x.example', '+966 50 123 4567', 'en', '2026-11-26', 'media_buyer']);
+    assertEquals([r.email, r.name, r.store_url, r.fb_profile, r.platforms, r.google_email, r.snap_email, r.whatsapp, r.lang, r.consent_version, r.role],
+      ['sara@x.example', 'سارة ك', 'https://shop.example/a', 'https://www.facebook.com/sara.k', ['meta', 'google', 'snapchat'], null, null, '+966 50 123 4567', 'en', '2026-11-29', 'owner_self']);
     assertEquals(s.mails.map((m) => m.to), [['support@adscenter.online']], 'one notice to the owner');
-    // نفس البريد تاني على طول: الطلب بيتحدّث (٢) من غير إشعار جديد (١٠ دقايق)
+    // نفس البريد تاني على طول: الطلب بيتحدّث (٢) من غير إشعار جديد (١٠ دقايق) — وبريد Google المحفوظ قبل ٢٩ نوفمبر بيتمسح
+    s.reqs[0].google_email = 'old@x.example';
     assertEquals(await send({ ...good, name: 'سارة' }), [200, { ok: true }]);
-    assertEquals([s.reqs.length, s.reqs[0].submissions, s.reqs[0].name, s.mails.length], [1, 2, 'سارة', 1]);
+    assertEquals([s.reqs.length, s.reqs[0].submissions, s.reqs[0].name, s.mails.length, s.reqs[0].google_email], [1, 2, 'سارة', 1, null]);
     // «<script>» في رابط فيسبوك: بيتحفظ مترمّز على facebook.com (محلّل الروابط بيرمّز «<» و«>» في المسار) — مفيش «<» يوصل للإشعار
     assertEquals(await send({ ...good, fb: 'https://www.facebook.com/<script>' }), [200, { ok: true }]);
     assertEquals(s.reqs[0].fb_profile, 'https://www.facebook.com/%3Cscript%3E');
@@ -4588,7 +4591,8 @@ Deno.test('الدخول — عطل مؤقت: مفاتيح التوقيع أو ق
 // الإشعار فشل = الطلب محفوظ والعميل بياخد «تم»؛ رسالة التفعيل فيها سطر TikTok لو طلبه؛ التذكير قبل الموعد بساعة = «ساعة واحدة»؛ والأرقام في
 // إشعارات صاحب الأداة عربية (١٢٤)
 Deno.test('حواف الانضمام: الحقول الفاضية، ورسالة سقف اليوم مرة واحدة، والعدّاد الواقع، والإشعار الفاشل، وTikTok في التفعيل، و«ساعة واحدة»، وأرقام عربية', async () => {
-  const good = { role: 'agency', name: 'سارة', business: 'متجر', store: 'shop.example', country: 'السعودية', platforms: ['meta'], fb: '@sara.k',
+  // طلب جديد بصفة صاحب متجر (من ٢٩ نوفمبر ٢٠٢٦)، والطلب القديم المحفوظ (req) لسه بصفة «وكالة» — بيتعرض عادي
+  const good = { role: 'owner_managed', name: 'سارة', business: 'متجر', store: 'shop.example', country: 'السعودية', platforms: ['meta'], fb: '@sara.k',
     email: 'sara@x.example', consent: true, ms: 9000 };
   const send = async (b: Record<string, unknown>) => { const r = await handleJoin('join', b, null); return [r.status, await r.json()]; };
   const req = (o: Record<string, unknown>) => ({ id: JOIN_ID, email: 'sara@x.example', role: 'agency', name: 'سارة', business: 'B', store_url: 'https://shop.example/',

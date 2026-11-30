@@ -1,7 +1,8 @@
 // طلبات الانضمام للتجربة المغلقة (نموذج /join) — بدل رسالة البريد الجاهزة (mailto) اللي كانت بتضيع لو مفيش برنامج بريد
-//   join          ← { lang, role, name, business, store, country, platforms, fb?, googleEmail?, snapEmail?, email, whatsapp?, consent: true, hp, ms }
-//                    snapEmail (من ٢٦ أكتوبر ٢٠٢٦): بريد Snapchat لو اختاره — بيوصلنا في الإشعار بس، ومش محتاجينه في التفعيل
-//                    role = «أنت:» في النموذج (من ٥ أكتوبر ٢٠٢٦): media_buyer / agency / owner_self / owner_managed
+//   join          ← { lang, role, name, business, store, country, platforms, fb?, email, whatsapp?, consent: true, hp, ms }
+//                    role = «من يدير إعلانات متجرك؟» (من ٢٩ نوفمبر ٢٠٢٦): owner_self / owner_managed بس (OPEN_ROLES) — الأداة لصاحب
+//                    المتجر، والوكالة بتدخل بدعوة منه. media_buyer / agency من ٥ أكتوبر لحد ٢٨ نوفمبر (بتتعرض في الطلبات القديمة بس).
+//                    بريد Google Ads وبريد Snapchat اتشالوا ٢٩ نوفمبر (تقليل البيانات — مبيستخدموش في التفعيل): الطلب الجديد بيحفظهم null
 //                    عام (من غير دخول): بيتحفظ في pilot_requests، ويوصلنا إشعار على support@ فيه البيانات وزرار «أرسلت الدعوة»
 //   join.peek     ← { id, sig }  صفحة /invited (الرابط الموقّع اللي في إشعارنا): بيانات الطلب عشان نراجعها قبل الإرسال
 //   join.activate ← { id, sig }  بيضيف البريد لقائمة الدخول (app_access)، ويبعت للعميل رسالة التفعيل (كلمة مرور الدخول،
@@ -21,16 +22,19 @@ import { linkSig, sameString, cleanEmail } from './digest.ts';
 // نسخة الشروط وسياسة الخصوصية اللي وافق عليها مقدّم الطلب — ٢٥ أكتوبر ٢٠٢٦: سجل التنبيهات العاجلة (episodes.ts)، و٢٦ أكتوبر: بريد Snapchat،
 // و٢٦ نوفمبر: سجل لوحة «ما حققته مع الأداة» بمبالغه وطول عمر الحساب. والموافقة على السجل ده بقت في نموذج الانضمام نفسه (قرار صاحب المنتج
 // ٢٦ نوفمبر: «من ضمن شروط التسجيل بحيث يقبلها قبل التفعيل»): اللي وافق على VALUE_CONSENT_FROM أو أحدث، اللوحة بتبدأ له لوحدها من غير
-// ملاحظتها (settings.ts usettings.get). أي نسخة جاية لازم تفضل >= VALUE_CONSENT_FROM طالما السجل ده جوه الشروط
-const CONSENT_VERSION = '2026-11-26';
+// ملاحظتها (settings.ts usettings.get). أي نسخة جاية لازم تفضل >= VALUE_CONSENT_FROM طالما السجل ده جوه الشروط.
+// ٢٩ نوفمبر ٢٠٢٦: سياسة الخصوصية اتغيّرت (المتجر وفريقه وربطه، وطلب الانضمام من غير بريد Google وSnapchat)
+const CONSENT_VERSION = '2026-11-29';
 export const VALUE_CONSENT_FROM = '2026-11-26';
 const SIG_LABEL = 'ads-center/join-invited/v1:';
 const PLATFORMS = ['meta', 'google', 'snapchat', 'tiktok'];
-// «أنت:» — لازم تطابق join.html وقيد الجدول (pilot_requests.role). الأسماء دي اللي بتظهر في إشعارنا وصفحة /invited
+// الصفة — لازم تطابق قيد الجدول (pilot_requests.role). الأسماء دي اللي بتظهر في إشعارنا وصفحة /invited (القديمة للطلبات اللي قبل كده)
 const ROLES: Record<string, string> = {
   media_buyer: 'مسؤول إعلانات', agency: 'وكالة تسويق',
   owner_self: 'صاحب متجر يدير إعلاناته بنفسه', owner_managed: 'صاحب متجر يدير إعلاناته مسؤول إعلانات أو وكالة'
 };
+// اللي بيتقبل في طلب جديد — لازم تطابق join.html (من ٢٩ نوفمبر ٢٠٢٦: الأداة لصاحب المتجر بس، والوكالة بدعوة منه)
+const OPEN_ROLES = ['owner_self', 'owner_managed'];
 const HOURLY_MAX = 30;                 // أكتر من كده في الساعة = حد بيغرقنا — بنرفض لحد ما الساعة تعدّي
 // سقف يومي لرسائل الإدارة اللي النموذج العام بيطلّعها — إشعارات الطلبات والتذكيرات معاً (التدقيق الشامل ١١ نوفمبر ٢٠٢٦): النموذج من غير
 // دخول، و٣٠ طلب في الساعة = مئات الرسائل في اليوم، تكفي لاستنزاف حصة خدمة البريد فتقف رموز الدخول والتنبيهات العاجلة عند كل المستخدمين
@@ -298,7 +302,7 @@ async function submit(b: any, origin: string | null): Promise<Response> {
   // الحقل المخفي اتملا، أو النموذج اتملا في أقل من ثانيتين ونص: برنامج — بنرد عادي من غير ما نحفظ حاجة
   if ((typeof b.hp === 'string' && b.hp) || !(Number(b.ms) >= MIN_FILL_MS)) return reply(200, { ok: true }, origin);
   const lang = b.lang === 'en' ? 'en' : 'ar';
-  const role = typeof b.role === 'string' && Object.prototype.hasOwnProperty.call(ROLES, b.role) ? b.role : null;
+  const role = typeof b.role === 'string' && OPEN_ROLES.indexOf(b.role) > -1 ? b.role : null;
   if (!role) return bad('role');
   const name = line(b.name, 100); if (!name) return bad('name');
   const business = line(b.business, 120); if (!business) return bad('business');
@@ -309,10 +313,6 @@ async function submit(b: any, origin: string | null): Promise<Response> {
   let fb: string | null = null;
   if (platforms.indexOf('meta') > -1) { fb = cleanFb(b.fb); if (!fb) return bad('fb'); }
   const email = cleanEmail(b.email); if (!email) return bad('email');
-  let google: string | null = null;
-  if (platforms.indexOf('google') > -1) { google = b.googleEmail ? cleanEmail(b.googleEmail) : email; if (!google) return bad('googleEmail'); }
-  let snap: string | null = null;
-  if (platforms.indexOf('snapchat') > -1) { snap = b.snapEmail ? cleanEmail(b.snapEmail) : email; if (!snap) return bad('snapEmail'); }
   let whatsapp: string | null = null;
   if (b.whatsapp) { whatsapp = cleanPhone(b.whatsapp); if (!whatsapp) return bad('whatsapp'); }
   if (b.consent !== true) return bad('consent');
@@ -322,7 +322,8 @@ async function submit(b: any, origin: string | null): Promise<Response> {
   if (Array.isArray(recent) && recent.length > HOURLY_MAX) return reply(429, { error: 'busy' }, origin);
 
   const now = new Date().toISOString();
-  const fields = { role, name, business, store_url: store, country, platforms, fb_profile: fb, google_email: google, snap_email: snap, whatsapp, lang,
+  // بريد Google وSnapchat: null حتى في الطلب المتكرر (بيمسح اللي اتحفظ قبل ٢٩ نوفمبر لنفس البريد — تقليل البيانات)
+  const fields = { role, name, business, store_url: store, country, platforms, fb_profile: fb, google_email: null, snap_email: null, whatsapp, lang,
     consent_at: now, consent_version: CONSENT_VERSION, updated_at: now };
   const prev = await one('email=eq.' + encodeURIComponent(email));
   let row: Req;

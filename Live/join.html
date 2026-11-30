@@ -45,18 +45,18 @@
 
   <section data-join-state="form">
     <h1><span class="only-ar">اطلب الانضمام إلى التجربة</span><span class="only-en">Request to join the pilot</span></h1>
-    <p><span class="only-ar">الأداة متاحة حالياً لعدد محدود من مسؤولي الإعلانات والوكالات وأصحاب المتاجر ضمن تجربة مغلقة. أرسل إلينا بياناتك، وسنراجع طلبك ونفعّل حسابك خلال ٢٤ ساعة، ثم نرسل إليك خطوات الربط على بريدك.</span><span class="only-en">The tool is currently available to a limited number of media buyers, agencies and store owners in a closed pilot. Send us your details, and we'll review your request, activate your access within 24 hours and email you the connection steps.</span></p>
+    <p><span class="only-ar">الأداة متاحة حالياً لعدد محدود من أصحاب المتاجر الإلكترونية ضمن تجربة مغلقة. أرسل إلينا بياناتك، وسنراجع طلبك ونفعّل حسابك خلال ٢٤ ساعة، ثم نرسل إليك خطوات الربط على بريدك.</span><span class="only-en">The tool is currently available to a limited number of online store owners in a closed pilot. Send us your details, and we'll review your request, activate your access within 24 hours, and email you the connection steps.</span></p>
+    <!-- الوكالة ومسؤول الإعلانات بيدخلوا بدعوة من صاحب المتجر (المرحلة ٥ — ٢٩ نوفمبر ٢٠٢٦: الأداة لصاحب المتجر بس) -->
+    <p class="fine" id="jAgencyNote"><span class="only-ar">تدير إعلانات متجر لغيرك؟ لا تحتاج إلى طلب انضمام: يدعوك صاحب المتجر من الأداة بعد انضمامه («الإعدادات» ← «المتجر وفريقه»).</span><span class="only-en">Running ads for someone else's store? No need to request: the store owner invites you from the tool once they've joined ("Settings" → "Store &amp; team").</span></p>
 
     <form id="joinForm" class="join-form" novalidate>
-      <!-- «أنت:» — مين اللي بيطلب (قرار صاحب المنتج ٥ أكتوبر ٢٠٢٦: الأداة الحالية لمسؤول الإعلانات، والسؤال ده
-           بيدّينا دليل من أول طلب بدل التخمين). القيم لازم تطابق ROLES في join.ts وقيد الجدول pilot_requests.role -->
+      <!-- «من يدير إعلانات متجرك؟» (من ٢٩ نوفمبر ٢٠٢٦ — قبلها «أنت:» بأربع صفات منها مسؤول إعلانات ووكالة). القيمتين لازم يطابقوا
+           OPEN_ROLES في join.ts، وقيد الجدول pilot_requests.role لسه بيقبل القديمة (طلبات قبل كده) -->
       <fieldset class="field">
-        <legend><span class="only-ar">أنت:</span><span class="only-en">You are:</span></legend>
+        <legend><span class="only-ar">من يدير إعلانات متجرك؟</span><span class="only-en">Who runs your store's ads?</span></legend>
         <div class="checks">
-          <label class="check"><input type="radio" name="role" value="media_buyer" id="jRole1" required> <span><span class="only-ar">مسؤول إعلانات (مستقل أو لدى شركة)</span><span class="only-en">A media buyer (freelance or in-house)</span></span></label>
-          <label class="check"><input type="radio" name="role" value="agency"> <span><span class="only-ar">وكالة تسويق</span><span class="only-en">A marketing agency</span></span></label>
-          <label class="check"><input type="radio" name="role" value="owner_self"> <span><span class="only-ar">صاحب متجر، وأدير إعلاناتي بنفسي</span><span class="only-en">A store owner who runs their own ads</span></span></label>
-          <label class="check"><input type="radio" name="role" value="owner_managed"> <span><span class="only-ar">صاحب متجر، ويدير إعلاناتي مسؤول إعلانات أو وكالة</span><span class="only-en">A store owner whose ads are run by a media buyer or agency</span></span></label>
+          <label class="check"><input type="radio" name="role" value="owner_self" id="jRole1" required> <span><span class="only-ar">أنا</span><span class="only-en">I do</span></span></label>
+          <label class="check"><input type="radio" name="role" value="owner_managed"> <span><span class="only-ar">مسؤول إعلانات أو وكالة</span><span class="only-en">A media buyer or agency</span></span></label>
         </div>
       </fieldset>
 
@@ -65,13 +65,13 @@
         <input id="jName" name="name" type="text" autocomplete="name" maxlength="100" required>
       </div>
       <div class="field">
-        <label for="jBusiness"><span class="only-ar">اسم النشاط التجاري (المتجر أو الوكالة)</span><span class="only-en">Business name (store or agency)</span></label>
+        <label for="jBusiness"><span class="only-ar">اسم المتجر</span><span class="only-en">Store name</span></label>
         <input id="jBusiness" name="business" type="text" autocomplete="organization" maxlength="120" required>
       </div>
       <div class="field">
         <label for="jStore"><span class="only-ar">رابط المتجر</span><span class="only-en">Store link</span></label>
         <input id="jStore" name="store" type="text" inputmode="url" autocomplete="url" maxlength="300" dir="ltr" placeholder="example.com" required aria-describedby="jStoreHint">
-        <p class="hint" id="jStoreHint"><span class="only-ar">إن كنت تدير إعلانات أكثر من متجر، فاكتب رابط أحدها.</span><span class="only-en">If you run ads for several stores, enter one of them.</span></p>
+        <p class="hint" id="jStoreHint"><span class="only-ar">إن كان لديك أكثر من متجر، فاكتب رابط أحدها، وتضيف الباقي من الأداة بعد التفعيل.</span><span class="only-en">If you have more than one store, enter one of them; you can add the rest in the tool after activation.</span></p>
       </div>
       <div class="field">
         <label for="jCountry"><span class="only-ar">البلد</span><span class="only-en">Country</span></label>
@@ -91,7 +91,7 @@
       <div class="field" data-for="meta" hidden>
         <label for="jFb"><span class="only-ar">رابط حسابك الشخصي على فيسبوك</span><span class="only-en">Your personal Facebook profile link</span></label>
         <input id="jFb" name="fb" type="text" inputmode="url" maxlength="300" dir="ltr" placeholder="facebook.com/…" aria-describedby="jFbHint">
-        <p class="hint" id="jFbHint"><span class="only-ar">الحساب نفسه الذي تدخل به إلى مدير الإعلانات. من تطبيق فيسبوك: افتح ملفك الشخصي، ثم اضغط ⋯ وانسخ رابط الملف الشخصي.</span><span class="only-en">The same account you use for Ads Manager. In the Facebook app: open your profile, tap ⋯ and copy your profile link.</span></p>
+        <p class="hint" id="jFbHint"><span class="only-ar">حسابك على فيسبوك الذي له صلاحية على الحساب الإعلاني لمتجرك. من تطبيق فيسبوك: افتح ملفك الشخصي، ثم اضغط ⋯ وانسخ رابط الملف الشخصي.</span><span class="only-en">The Facebook account that has access to your store's ad account. In the Facebook app: open your profile, tap ⋯ and copy your profile link.</span></p>
       </div>
 
       <div class="field">
@@ -100,20 +100,8 @@
         <p class="hint" id="jEmailHint"><span class="only-ar">سنرسل إليه خطوات التفعيل بعد مراجعة طلبك، فتأكد من صحته.</span><span class="only-en">We'll send the activation steps here once we've reviewed your request, so please double-check it.</span></p>
       </div>
 
-      <div class="field" data-for="google" hidden>
-        <label for="jGoogle"><span class="only-ar">بريد Google Ads (إن كان مختلفاً عن بريدك أعلاه)</span><span class="only-en">Google Ads email (if different from the one above)</span></label>
-        <input id="jGoogle" name="googleEmail" type="email" maxlength="254" dir="ltr" aria-describedby="jGoogleHint">
-        <p class="hint" id="jGoogleHint"><span class="only-ar">البريد الذي تدخل به إلى Google Ads.</span><span class="only-en">The email you use to sign in to Google Ads.</span></p>
-      </div>
-
-      <!-- بريد Snapchat (طلب صاحب المنتج ٢٦ أكتوبر ٢٠٢٦): زي Meta وGoogle، عشان العميل ميقلقش إن سناب شات مفيهاش حاجة — بيوصلنا مع
-           إشعار الطلب ومبيستخدمش في التفعيل (Snapchat مش محتاج تسجيل مختبِر) -->
-      <div class="field" data-for="snapchat" hidden>
-        <label for="jSnap"><span class="only-ar">بريد Snapchat (إن كان مختلفاً عن بريدك أعلاه)</span><span class="only-en">Snapchat email (if different from the one above)</span></label>
-        <input id="jSnap" name="snapEmail" type="email" maxlength="254" dir="ltr" aria-describedby="jSnapHint">
-        <p class="hint" id="jSnapHint"><span class="only-ar">البريد الذي تدخل به إلى Snapchat Ads Manager.</span><span class="only-en">The email you use to sign in to Snapchat Ads Manager.</span></p>
-      </div>
-
+      <!-- بريد Google Ads وبريد Snapchat اتشالوا ٢٩ نوفمبر ٢٠٢٦ (قرار صاحب المنتج — تقليل البيانات): مبيستخدموش في التفعيل
+           (مستخدمي الاختبار في Google اتشالوا ١٥ نوفمبر بعد ما التطبيق اتنقل للإنتاج، وSnapchat مش محتاجة تسجيل مختبِر) -->
       <div class="field">
         <label for="jWhatsapp"><span class="only-ar">رقم واتساب (اختياري)</span><span class="only-en">WhatsApp number (optional)</span></label>
         <input id="jWhatsapp" name="whatsapp" type="tel" inputmode="tel" autocomplete="tel" maxlength="30" dir="ltr">

@@ -4544,13 +4544,16 @@
       return fetch('/join.html?t=' + Date.now()).then(function (r) { return r.text(); }).then(function (html) {
         var doc = new DOMParser().parseFromString(html, 'text/html'), form = doc.getElementById('joinForm');
         ok(form, 'form');
-        ['role', 'name', 'business', 'store', 'country', 'fb', 'email', 'googleEmail', 'whatsapp', 'consent', 'hpx'].forEach(function (n) {
+        ['role', 'name', 'business', 'store', 'country', 'fb', 'email', 'whatsapp', 'consent', 'hpx'].forEach(function (n) {
           ok(form.elements[n], 'field: ' + n);
         });
-        // «أنت:» أول حاجة في النموذج، وقيمها نفس ROLES في join.ts وقيد الجدول (pilot_requests.role)
+        // بريد Google Ads وبريد Snapchat اتشالوا ٢٩ نوفمبر ٢٠٢٦ (قرار صاحب المنتج — تقليل البيانات، مبيستخدموش في التفعيل)
+        ok(!form.elements.googleEmail && !form.elements.snapEmail && !doc.getElementById('jGoogle') && !doc.getElementById('jSnap'), 'no Google/Snapchat email fields');
+        // «من يدير إعلانات متجرك؟» أول حاجة في النموذج، وقيمها نفس OPEN_ROLES في join.ts (من ٢٩ نوفمبر ٢٠٢٦: صاحب المتجر بس —
+        // الوكالة بتدخل بدعوة منه، والسطر ده بيقولها تحت المقدمة)
         var roles = form.querySelectorAll('input[name="role"]');
-        eq(Array.prototype.map.call(roles, function (c) { return c.type + ':' + c.value; }),
-          ['radio:media_buyer', 'radio:agency', 'radio:owner_self', 'radio:owner_managed']);
+        eq(Array.prototype.map.call(roles, function (c) { return c.type + ':' + c.value; }), ['radio:owner_self', 'radio:owner_managed']);
+        ok(doc.querySelector('#jAgencyNote .only-ar') && doc.querySelector('#jAgencyNote .only-en'), 'the agency line, both languages');
         eq(form.querySelector('input, select, textarea').name, 'role', 'role comes first');
         ok(Array.prototype.every.call(roles, function (c) {
           var l = c.closest('label');
@@ -4559,7 +4562,7 @@
         eq(Array.prototype.map.call(form.querySelectorAll('input[name="platforms"]'), function (c) { return c.value; }), ['meta', 'google', 'snapchat', 'tiktok']);
         ok(form.elements.consent.required, 'consent required');
         ok(form.querySelector('.consent .only-ar a[href="/terms#pilot"]') && form.querySelector('.consent .only-en a[href="/terms#pilot-en"]'), 'links the pilot terms');
-        ok(doc.querySelector('[data-for="meta"] #jFb') && doc.querySelector('[data-for="google"] #jGoogle'), 'platform fields');
+        ok(doc.querySelector('[data-for="meta"] #jFb') && doc.querySelectorAll('[data-for]').length === 1, 'the Facebook field is the only platform field');
       });
     });
     test('إلغاء دخول Meta بيوضّح السبب ويظهر رابط خطوات Meta', function () {
@@ -5122,44 +5125,40 @@
       });
     });
     // js/join-form.js على مقاس موبايل: الطلب بيتبعت لدالة sync (fetch وهمي هنا — مفيش طلب حقيقي)
-    testAsync('نموذج الانضمام: «أنت:» إجباري، وحقل فيسبوك مع Meta بس، والغلط بيظهر على الحقل، والطلب بيتبعت كامل', function () {
+    testAsync('نموذج الانضمام: «من يدير إعلانات متجرك؟» إجباري، وحقل فيسبوك مع Meta بس، والغلط بيظهر على الحقل، والطلب بيتبعت كامل من غير بريد Google وSnapchat', function () {
       var f;
       return framePage('/join.html', 375, 800).then(function (fr) {
         f = fr;
         var d = f.contentDocument, w = f.contentWindow, form = d.getElementById('joinForm'), err = d.getElementById('joinError');
-        var fbBox = d.querySelector('[data-for="meta"]'), googleBox = d.querySelector('[data-for="google"]');
-        ok(fbBox.hidden && googleBox.hidden, 'platform fields hidden at first');
+        var fbBox = d.querySelector('[data-for="meta"]');
+        ok(fbBox.hidden, 'the Facebook field is hidden at first');
         form.querySelector('input[value="meta"]').click();
-        ok(!fbBox.hidden && googleBox.hidden, 'facebook field shows with Meta only');
+        ok(!fbBox.hidden, 'facebook field shows with Meta');
         form.requestSubmit();
         ok(!err.hidden && err.textContent, 'error shown');
-        eq(d.activeElement && d.activeElement.id, 'jRole1', 'focus on the first wrong field («أنت:»)');
-        form.querySelector('input[name="role"][value="agency"]').click();
+        eq(d.activeElement && d.activeElement.id, 'jRole1', 'focus on the first wrong field («من يدير إعلانات متجرك؟»)');
+        eq(err.textContent, d.documentElement.lang === 'en' ? 'Please choose who runs your store\'s ads at the top of the form.' : 'اختر من يدير إعلانات متجرك في أعلى النموذج.', 'the role message');
+        form.querySelector('input[name="role"][value="owner_managed"]').click();
         ok(err.hidden && !form.querySelector('[aria-invalid]'), 'choosing any role clears the error');
         form.requestSubmit();
         eq(d.activeElement && d.activeElement.id, 'jName', 'then the name');
         function set(id, v) { d.getElementById(id).value = v; }
         set('jName', 'Test'); set('jBusiness', 'Shop'); set('jStore', 'shop.example'); set('jCountry', 'مصر');
         set('jFb', 'facebook.com/test.user'); set('jEmail', 'a@b.co');
-        // بريد Snapchat (٢٦ أكتوبر): بيظهر مع Snapchat زي Google، والغلط فيه بيتقال
-        var snapBox = d.querySelector('[data-for="snapchat"]');
-        ok(snapBox && snapBox.hidden, 'snapchat email hidden before choosing Snapchat');
+        // Snapchat وGoogle Ads: مفيش حقل بريد خاص بيهم يظهر (اتشالوا ٢٩ نوفمبر ٢٠٢٦)
         form.querySelector('input[value="snapchat"]').click();
-        ok(!snapBox.hidden, 'snapchat email shows with Snapchat');
-        set('jSnap', 'not-an-email');
+        form.querySelector('input[value="google"]').click();
+        ok(Array.prototype.every.call(d.querySelectorAll('[data-for]'), function (b) { return b.getAttribute('data-for') === 'meta'; }), 'no other platform field');
         var sent = null;
         w.fetch = function (url, init) { sent = JSON.parse(init.body); return Promise.resolve(new w.Response('{"ok":true}', { status: 200 })); };
-        form.requestSubmit();
-        eq([sent, d.activeElement && d.activeElement.id], [null, 'jSnap'], 'a wrong Snapchat email is caught');
-        set('jSnap', 'snap@b.co');
         form.requestSubmit();
         eq([sent, d.activeElement && d.activeElement.id], [null, 'jConsent'], 'consent is required before sending');
         d.getElementById('jConsent').click();
         form.requestSubmit();
         return new Promise(function (r) { setTimeout(r, 30); }).then(function () {
           ok(sent, 'sent');
-          eq([sent.action, sent.role, sent.platforms, sent.fb, sent.email, sent.googleEmail, sent.snapEmail, sent.consent, sent.hp],
-            ['join', 'agency', ['meta', 'snapchat'], 'facebook.com/test.user', 'a@b.co', '', 'snap@b.co', true, '']);
+          eq([sent.action, sent.role, sent.platforms, sent.fb, sent.email, 'googleEmail' in sent, 'snapEmail' in sent, sent.consent, sent.hp],
+            ['join', 'owner_managed', ['meta', 'google', 'snapchat'], 'facebook.com/test.user', 'a@b.co', false, false, true, '']);
           ok(sent.ms >= 0, 'fill time');
           ok(d.querySelector('[data-join-state="form"]').hidden && !d.querySelector('[data-join-state="done"]').hidden, 'done state');
         });
@@ -5184,7 +5183,9 @@
         var d = f.contentDocument, w = f.contentWindow;
         eq(w.getComputedStyle(d.querySelector('[data-menu-toggle]')).display, 'none', 'desktop: no menu button');
         eq(w.getComputedStyle(d.getElementById('siteNav')).display, 'flex', 'desktop: links visible');
-        eq(d.querySelectorAll('.eyebrow').length, 7, 'a small label above every section heading (incl. #owners)');
+        eq(d.querySelectorAll('.eyebrow').length, 7, 'a small label above every section heading (incl. #team)');
+        // الصفحة لصاحب المتجر (المرحلة ٥ — ٢٩ نوفمبر ٢٠٢٦): قسم الفريق مكان قسم أصحاب المتاجر، ورابطه في القائمة
+        ok(d.getElementById('team') && !d.getElementById('owners') && d.querySelector('#siteNav a[href="#team"]'), 'the team section and its menu link');
         ok(d.querySelectorAll('main > .band').length >= 3, 'alternating section backgrounds');
       }).then(function () { f.remove(); }, function (e) { if (f) f.remove(); throw e; });
     });
@@ -5244,6 +5245,33 @@
         ['/home.html', '/help.html', '/join.html', '/invited.html', '/invite.html', '/404.html', '/site.css', '/legal.css', '/js/join-form.js', '/js/invited.js', '/js/invite.js', '/js/legal.js', '/js/demo.js', '/js/site.js'].forEach(function (f) {
           ok(ignored.indexOf(f) === -1 && ignored.indexOf(f.slice(1)) === -1 && ignored.indexOf(f.split('/')[1]) === -1, f + ' is deployed');
         });
+      });
+    });
+    // المرحلة ٥ (٢٩ نوفمبر ٢٠٢٦ — نصوص اعتمدها صاحب المنتج: Live/audit/2026-11-29-owner-texts-1-entry.md): الصفحة الرئيسية ونموذج الانضمام
+    // لصاحب المتجر بس — مسؤول الإعلانات والوكالة «فريقك» اللي بتدعوه، مش جمهور. وفقرة «لا نخزّن بيانات إعلاناتك» بتقول اللي ربط المتجر
+    // بيحفظه (كانت ناقصاه من ٢٨ نوفمبر)، و«ربط المتجر» مبقاش يتقال على لوحة سلة وزد (بقى اسم حاجة في الأداة)
+    testAsync('الصفحة الرئيسية ونموذج الانضمام لصاحب المتجر: مفيش «عملائك» ولا «لمسؤولي الإعلانات والوكالات»، وفقرة البيانات فيها ربط المتجر', function () {
+      // النص الظاهر بس: من غير تعليقات HTML (الـ Worker بيشيلها برضه)
+      var visible = function (html) { return parse(html.replace(/<!--[\s\S]*?-->/g, '')).body.textContent.replace(/\s+/g, ' '); };
+      return Promise.all(['/home.html', '/join.html', '/help.html'].map(getText)).then(function (pages) {
+        var home = visible(pages[0]), join = visible(pages[1]), help = visible(pages[2]);
+        // دليل البدء: جزء الانضمام بس في الدفعة ١ (باقيه — زي «حدود التنبيهات… لمسؤول الإعلانات» — في الدفعة ٢ مع زرار الأداة نفسه)
+        ok(help.indexOf('لعدد محدود من العملاء') === -1 && help.indexOf('limited number of clients') === -1 && help.indexOf('لعدد محدود من أصحاب المتاجر') > -1, 'help: the join section is for store owners');
+        [['home', home], ['join', join]].forEach(function (p) {
+          ['عملائك', 'عميلك', 'لمسؤولي الإعلانات', 'لمسؤول الإعلانات', 'وكالة تسويق', 'your clients', 'your client', 'For media buyers', 'media buyers and agencies'].forEach(function (w) {
+            ok(p[1].indexOf(w) === -1, p[0] + ': no «' + w + '»');
+          });
+        });
+        var doc = parse(pages[0]);
+        eq([doc.title, doc.documentElement.getAttribute('data-title-en')], ['Ads Center — اعرف أين يذهب مال إعلاناتك، وكم يعود إليك',
+          'Ads Center — Know where your ad money goes, and what comes back']);
+        ok(/لأصحاب المتاجر الإلكترونية/.test(doc.querySelector('meta[name="description"]').getAttribute('content')), 'search description for store owners');
+        var data = doc.querySelectorAll('#data .trust li')[1];
+        ok(/ربطت متجرك ليقرأ فريقك أرقامه/.test(data.querySelector('.only-ar').textContent) && /connect your store so your team can read its figures/.test(data.querySelector('.only-en').textContent),
+          'the data paragraph says what the store connection keeps');
+        ok(/ومتجرك وفريقه/.test(data.querySelector('.only-ar').textContent) && /your store and its team/.test(data.querySelector('.only-en').textContent), 'and the store and its team');
+        ok(home.indexOf('لا تحتاج الأداة إلى ربط المتجر نفسه') === -1 && home.indexOf('لا تحتاج الأداة إلى الدخول إلى لوحة متجرك') > -1, '«ربط المتجر» is the tool\'s own feature now');
+        ok(help.indexOf('البريد الإلكتروني الذي تدخل به إلى Google Ads') === -1, 'the guide no longer lists the removed Google Ads email');
       });
     });
     // ---------- صفحة الدخول (login.html + js/login.js) — التدقيق الشامل ١٣ نوفمبر ٢٠٢٦ (٦٧): الصفحة نفسها مكانش ليها أي اختبار ----------
@@ -8374,7 +8402,9 @@
         eq(gone, [], 'no outdated statement left');
         eq((files[3].match(/Have I Been Pwned/g) || []).length, 2, 'the privacy policy names the password-breach check, in both languages');
         ok(/لحساباتك في Meta وSnapchat/.test(files[2]) && /your Meta and Snapchat accounts/.test(files[2]), 'the terms: the email summary is for Meta and Snapchat');
-        ok(/ولحسابات Meta وSnapchat يصلك/.test(files[0]) && /For Meta and Snapchat accounts, you also get/.test(files[0]), 'the home page too');
+        // الصفحة الرئيسية من ٢٩ نوفمبر ٢٠٢٦ (المرحلة ٥): Google كمان — بعد ربط المتجر بيه (المرحلة ٤ب)
+        ok(/لحسابات Meta وSnapchat، ولحساب Google Ads بعد ربط متجرك به/.test(files[0]) &&
+          /for Meta and Snapchat accounts, and for your Google Ads account once your store is connected to it/.test(files[0]), 'the home page too');
       });
     });
     // نفس الجمل جوه الأداة نفسها (٩٨ — قراءة كل جملة): رسالتا فشل الدخول بـ Google كانوا لسه بيقولوا «هذا البريد لم يُفعَّل في التجربة بعد» عن
