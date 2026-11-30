@@ -5421,9 +5421,12 @@ Deno.test('دعوة المتجر: الرابط هو الإثبات — حساب 
 Deno.test('رسالة الدعوة ورمزها: اسم المتجر والبريد مترمّزين، والدور باللغتين، والرمز ٤٣ حرف عشوائي وبصمته SHA-256', async () => {
   const ar = inviteMail('<b>متجر</b>', 'viewer', 'a&b@x.example', 'https://adscenter.online/invite?t=T', false);
   assert(ar.html.indexOf('<b>متجر</b>') < 0 && ar.html.indexOf('&lt;b&gt;متجر&lt;/b&gt;') > -1, 'the store name is escaped');
-  assert(ar.html.indexOf('a&amp;b@x.example') > -1 && /بصفة مشاهد/.test(ar.html) && /دون أن تغيّر شيئاً/.test(ar.text), ar.text);
+  // باللهجة البيضاء من ٣٠ نوفمبر ٢٠٢٦ (المرحلة ٥ الدفعة ٢)، والأرقام عن طريق ربط المتجر أو صلاحية العضو في المنصات اللي مش مربوطة
+  assert(ar.html.indexOf('a&amp;b@x.example') > -1 && /بدور مشاهد/.test(ar.html) && /بدون ما تغيّر شيء/.test(ar.text), ar.text);
+  assert(/وتشوف أرقام إعلاناته مباشرة في المنصات المربوط فيها المتجر/.test(ar.text) && ar.text.indexOf('اربط في الأداة حسابات المنصات التي لديك') < 0, 'figures through the store connection: ' + ar.text);
   const en = inviteMail('Rose', 'manager', 'a@x.example', 'https://adscenter.online/invite?t=T&lang=en', true);
   assert(/as a manager/.test(en.text) && /manage its team/.test(en.text) && en.text.indexOf('https://adscenter.online/invite?t=T&lang=en') > -1, en.text);
+  assert(/directly on the platforms the store is connected to/.test(en.text), en.text);
   const a = newInviteToken(), b = newInviteToken();
   assert(/^[A-Za-z0-9_-]{43}$/.test(a) && a !== b, a);
   assertMatch(await tokenHash(a), /^[0-9a-f]{64}$/);

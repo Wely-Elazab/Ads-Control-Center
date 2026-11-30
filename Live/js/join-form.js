@@ -13,18 +13,18 @@
   if (!form) return;
 
   var MESSAGES = {
-    role: { ar: 'اختر من يدير إعلانات متجرك في أعلى النموذج.', en: 'Please choose who runs your store\'s ads at the top of the form.' },
+    role: { ar: 'اختر من يدير إعلانات متجرك أعلى النموذج.', en: 'Please choose who runs your store\'s ads at the top of the form.' },
     name: { ar: 'اكتب اسمك.', en: 'Please enter your name.' },
     business: { ar: 'اكتب اسم متجرك.', en: 'Please enter your store name.' },
     store: { ar: 'اكتب رابط المتجر، مثل example.com.', en: 'Please enter the store link, like example.com.' },
     country: { ar: 'اكتب البلد.', en: 'Please enter your country.' },
     platforms: { ar: 'اختر منصة واحدة على الأقل.', en: 'Please choose at least one platform.' },
     fb: { ar: 'الصق رابط حسابك الشخصي على فيسبوك، مثل facebook.com/اسمك.', en: 'Please paste your personal Facebook profile link, like facebook.com/yourname.' },
-    email: { ar: 'اكتب بريدك الإلكتروني بشكل صحيح.', en: 'Please enter a valid email address.' },
-    whatsapp: { ar: 'اكتب رقم واتساب بالأرقام مع رمز البلد، أو اتركه فارغاً.', en: 'Please enter the WhatsApp number in digits with the country code, or leave it empty.' },
-    consent: { ar: 'يلزم الموافقة على شروط التجربة لإرسال الطلب.', en: 'Please agree to the pilot terms to send your request.' },
-    busy: { ar: 'وصلتنا طلبات كثيرة الآن. حاول مرة أخرى بعد قليل، أو راسلنا على support@adscenter.online.', en: 'We\'re receiving a lot of requests right now. Please try again shortly, or email us at support@adscenter.online.' },
-    failed: { ar: 'تعذّر إرسال الطلب الآن. حاول مرة أخرى بعد قليل، أو راسلنا على support@adscenter.online.', en: 'We couldn\'t send your request right now. Please try again shortly, or email us at support@adscenter.online.' }
+    email: { ar: 'اكتب إيميلك بشكل صحيح.', en: 'Please enter a valid email address.' },
+    whatsapp: { ar: 'اكتب رقم الواتساب بالأرقام مع رمز الدولة، أو اتركه فاضي.', en: 'Please enter the WhatsApp number in digits with the country code, or leave it empty.' },
+    consent: { ar: 'لازم توافق على شروط التجربة عشان ترسل الطلب.', en: 'Please agree to the pilot terms to send your request.' },
+    busy: { ar: 'وصلتنا طلبات كثيرة الآن. جرّب مرة ثانية بعد قليل، أو راسلنا على support@adscenter.online.', en: 'We\'re receiving a lot of requests right now. Please try again shortly, or email us at support@adscenter.online.' },
+    failed: { ar: 'ما قدرنا نرسل طلبك الآن. جرّب مرة ثانية بعد قليل، أو راسلنا على support@adscenter.online.', en: 'We couldn\'t send your request right now. Please try again shortly, or email us at support@adscenter.online.' }
   };
   var FIELD_INPUT = { role: 'jRole1', name: 'jName', business: 'jBusiness', store: 'jStore', country: 'jCountry', fb: 'jFb', email: 'jEmail',
     whatsapp: 'jWhatsapp', consent: 'jConsent' };

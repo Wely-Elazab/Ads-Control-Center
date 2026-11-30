@@ -118,7 +118,9 @@ html[dir="ltr"] .hl { background-position: 0 0; }
   }
 }
 .badge { display: inline-flex; align-items: center; gap: 6px; background: var(--pending-bg); color: var(--pending); font-size: 13px; font-weight: 700; padding: 5px 12px; border-radius: 999px; }
-.home-hero h1 { font-size: clamp(29px, 5vw, 46px); line-height: 1.3; margin: 16px 0 14px; }
+/* text-wrap: balance — العنوان من ٣٠ نوفمبر ٢٠٢٦ أطول («اعرف وين تروح ميزانية حملاتك الإعلانية، وكم ترجع لك»): على الموبايل كان آخر
+   سطر كلمة واحدة («لك»). المتصفحات القديمة بتتجاهله */
+.home-hero h1 { font-size: clamp(29px, 5vw, 46px); line-height: 1.3; margin: 16px 0 14px; text-wrap: balance; }
 html[lang="en"] .home-hero h1 { line-height: 1.2; letter-spacing: -.5px; }
 .lead { font-size: 17.5px; color: var(--ink-soft); margin: 0 0 24px; max-width: 58ch; }
 .cta-row { display: flex; gap: 10px; flex-wrap: wrap; }

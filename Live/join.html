@@ -45,9 +45,9 @@
 
   <section data-join-state="form">
     <h1><span class="only-ar">اطلب الانضمام إلى التجربة</span><span class="only-en">Request to join the pilot</span></h1>
-    <p><span class="only-ar">الأداة متاحة حالياً لعدد محدود من أصحاب المتاجر الإلكترونية ضمن تجربة مغلقة. أرسل إلينا بياناتك، وسنراجع طلبك ونفعّل حسابك خلال ٢٤ ساعة، ثم نرسل إليك خطوات الربط على بريدك.</span><span class="only-en">The tool is currently available to a limited number of online store owners in a closed pilot. Send us your details, and we'll review your request, activate your access within 24 hours, and email you the connection steps.</span></p>
+    <p><span class="only-ar">الأداة متاحة حالياً لعدد محدود من أصحاب المتاجر الإلكترونية ضمن تجربة مغلقة. أرسل لنا بياناتك، ونراجع طلبك ونفعّل حسابك خلال ٢٤ ساعة، وبعدها نرسل لك خطوات الربط على إيميلك.</span><span class="only-en">The tool is currently available to a limited number of online store owners in a closed pilot. Send us your details, and we'll review your request, activate your access within 24 hours, and email you the connection steps.</span></p>
     <!-- الوكالة ومسؤول الإعلانات بيدخلوا بدعوة من صاحب المتجر (المرحلة ٥ — ٢٩ نوفمبر ٢٠٢٦: الأداة لصاحب المتجر بس) -->
-    <p class="fine" id="jAgencyNote"><span class="only-ar">تدير إعلانات متجر لغيرك؟ لا تحتاج إلى طلب انضمام: يدعوك صاحب المتجر من الأداة بعد انضمامه («الإعدادات» ← «المتجر وفريقه»).</span><span class="only-en">Running ads for someone else's store? No need to request: the store owner invites you from the tool once they've joined ("Settings" → "Store &amp; team").</span></p>
+    <p class="fine" id="jAgencyNote"><span class="only-ar">تدير إعلانات متجر لغيرك؟ ما تحتاج تطلب انضمام: صاحب المتجر يدعوك من الأداة بعد ما ينضم («الإعدادات» ← «المتجر وفريقه»).</span><span class="only-en">Running ads for someone else's store? No need to request: the store owner invites you from the tool once they've joined ("Settings" → "Store &amp; team").</span></p>
 
     <form id="joinForm" class="join-form" novalidate>
       <!-- «من يدير إعلانات متجرك؟» (من ٢٩ نوفمبر ٢٠٢٦ — قبلها «أنت:» بأربع صفات منها مسؤول إعلانات ووكالة). القيمتين لازم يطابقوا
@@ -71,7 +71,7 @@
       <div class="field">
         <label for="jStore"><span class="only-ar">رابط المتجر</span><span class="only-en">Store link</span></label>
         <input id="jStore" name="store" type="text" inputmode="url" autocomplete="url" maxlength="300" dir="ltr" placeholder="example.com" required aria-describedby="jStoreHint">
-        <p class="hint" id="jStoreHint"><span class="only-ar">إن كان لديك أكثر من متجر، فاكتب رابط أحدها، وتضيف الباقي من الأداة بعد التفعيل.</span><span class="only-en">If you have more than one store, enter one of them; you can add the rest in the tool after activation.</span></p>
+        <p class="hint" id="jStoreHint"><span class="only-ar">إذا عندك أكثر من متجر، اكتب رابط واحد منها، وتضيف الباقي من الأداة بعد التفعيل.</span><span class="only-en">If you have more than one store, enter one of them; you can add the rest in the tool after activation.</span></p>
       </div>
       <div class="field">
         <label for="jCountry"><span class="only-ar">البلد</span><span class="only-en">Country</span></label>
@@ -79,7 +79,7 @@
       </div>
 
       <fieldset class="field">
-        <legend><span class="only-ar">المنصات التي تعلن عليها</span><span class="only-en">Platforms you advertise on</span></legend>
+        <legend><span class="only-ar">المنصات اللي تعلن عليها</span><span class="only-en">Platforms you advertise on</span></legend>
         <div class="checks">
           <label class="check"><input type="checkbox" name="platforms" value="meta"> <span>Meta <span class="only-ar">(فيسبوك وإنستغرام)</span><span class="only-en">(Facebook &amp; Instagram)</span></span></label>
           <label class="check"><input type="checkbox" name="platforms" value="google"> <span>Google Ads</span></label>
@@ -91,19 +91,19 @@
       <div class="field" data-for="meta" hidden>
         <label for="jFb"><span class="only-ar">رابط حسابك الشخصي على فيسبوك</span><span class="only-en">Your personal Facebook profile link</span></label>
         <input id="jFb" name="fb" type="text" inputmode="url" maxlength="300" dir="ltr" placeholder="facebook.com/…" aria-describedby="jFbHint">
-        <p class="hint" id="jFbHint"><span class="only-ar">حسابك على فيسبوك الذي له صلاحية على الحساب الإعلاني لمتجرك. من تطبيق فيسبوك: افتح ملفك الشخصي، ثم اضغط ⋯ وانسخ رابط الملف الشخصي.</span><span class="only-en">The Facebook account that has access to your store's ad account. In the Facebook app: open your profile, tap ⋯ and copy your profile link.</span></p>
+        <p class="hint" id="jFbHint"><span class="only-ar">حسابك على فيسبوك اللي له صلاحية على الحساب الإعلاني لمتجرك. من تطبيق فيسبوك: افتح ملفك الشخصي، واضغط ⋯ وانسخ رابط الملف الشخصي.</span><span class="only-en">The Facebook account that has access to your store's ad account. In the Facebook app: open your profile, tap ⋯ and copy your profile link.</span></p>
       </div>
 
       <div class="field">
-        <label for="jEmail"><span class="only-ar">بريدك الإلكتروني</span><span class="only-en">Your email</span></label>
+        <label for="jEmail"><span class="only-ar">إيميلك</span><span class="only-en">Your email</span></label>
         <input id="jEmail" name="email" type="email" autocomplete="email" maxlength="254" dir="ltr" required aria-describedby="jEmailHint">
-        <p class="hint" id="jEmailHint"><span class="only-ar">سنرسل إليه خطوات التفعيل بعد مراجعة طلبك، فتأكد من صحته.</span><span class="only-en">We'll send the activation steps here once we've reviewed your request, so please double-check it.</span></p>
+        <p class="hint" id="jEmailHint"><span class="only-ar">نرسل عليه خطوات التفعيل بعد ما نراجع طلبك، فتأكد إنه صحيح.</span><span class="only-en">We'll send the activation steps here once we've reviewed your request, so please double-check it.</span></p>
       </div>
 
       <!-- بريد Google Ads وبريد Snapchat اتشالوا ٢٩ نوفمبر ٢٠٢٦ (قرار صاحب المنتج — تقليل البيانات): مبيستخدموش في التفعيل
            (مستخدمي الاختبار في Google اتشالوا ١٥ نوفمبر بعد ما التطبيق اتنقل للإنتاج، وSnapchat مش محتاجة تسجيل مختبِر) -->
       <div class="field">
-        <label for="jWhatsapp"><span class="only-ar">رقم واتساب (اختياري)</span><span class="only-en">WhatsApp number (optional)</span></label>
+        <label for="jWhatsapp"><span class="only-ar">رقم الواتساب (اختياري)</span><span class="only-en">WhatsApp number (optional)</span></label>
         <input id="jWhatsapp" name="whatsapp" type="tel" inputmode="tel" autocomplete="tel" maxlength="30" dir="ltr">
       </div>
 
@@ -123,7 +123,7 @@
       <div class="cta-row">
         <button type="submit" class="btn btn-primary" id="joinSubmit">
           <span class="when-idle"><span class="only-ar">أرسل الطلب</span><span class="only-en">Send request</span></span>
-          <span class="when-busy"><span class="only-ar">جارٍ الإرسال…</span><span class="only-en">Sending…</span></span>
+          <span class="when-busy"><span class="only-ar">جاري الإرسال…</span><span class="only-en">Sending…</span></span>
         </button>
       </div>
     </form>
@@ -131,11 +131,11 @@
 
   <section data-join-state="done" hidden tabindex="-1" id="joinDone">
     <h1><span class="only-ar">تم استلام طلبك</span><span class="only-en">We've received your request</span></h1>
-    <p><span class="only-ar">شكراً لاهتمامك. هذه هي الخطوات التالية:</span><span class="only-en">Thank you for your interest. Here's what happens next:</span></p>
+    <p><span class="only-ar">شكراً لاهتمامك. الخطوات الجاية:</span><span class="only-en">Thank you for your interest. Here's what happens next:</span></p>
     <ol class="next-steps">
       <li><span class="only-ar">نراجع طلبك ونفعّل حسابك خلال ٢٤ ساعة.</span><span class="only-en">We review your request and activate your access within 24 hours.</span></li>
-      <li><span class="only-ar">تصلك رسالة من <strong dir="ltr">support@adscenter.online</strong> فيها خطوات التفعيل لكل منصة اخترتها. وإن لم تجدها، فراجع مجلد الرسائل غير المرغوب فيها.</span><span class="only-en">You'll get an email from <strong>support@adscenter.online</strong> with the activation steps for each platform you chose. If you can't find it, check your spam folder.</span></li>
-      <li><span class="only-ar">لربط Meta: ستقبل دعوة «مختبِر» من إعدادات فيسبوك، ولن يصلك إشعار بها من فيسبوك. الخطوات في الرسالة وفي <a href="/help#meta">دليل البدء</a>.</span><span class="only-en">To connect Meta, you'll accept a "Tester" invitation in your Facebook settings — Facebook doesn't send a notification for it. The steps are in the email and in the <a href="/help#meta">getting-started guide</a>.</span></li>
+      <li><span class="only-ar">توصلك رسالة من <strong dir="ltr">support@adscenter.online</strong> فيها خطوات التفعيل لكل منصة اخترتها. وإذا ما لقيتها، تأكد من مجلد الرسائل غير المرغوب فيها (Spam).</span><span class="only-en">You'll get an email from <strong>support@adscenter.online</strong> with the activation steps for each platform you chose. If you can't find it, check your spam folder.</span></li>
+      <li><span class="only-ar">لربط Meta: تقبل دعوة «مختبِر» من إعدادات فيسبوك، وفيسبوك ما يرسل لك إشعار فيها. الخطوات في الرسالة وفي <a href="/help#meta">دليل البدء</a>.</span><span class="only-en">To connect Meta, you'll accept a "Tester" invitation in your Facebook settings — Facebook doesn't send a notification for it. The steps are in the email and in the <a href="/help#meta">getting-started guide</a>.</span></li>
     </ol>
     <div class="cta-row">
       <a class="btn btn-ghost" href="/help"><span class="only-ar">دليل البدء</span><span class="only-en">Getting-started guide</span></a>
@@ -144,7 +144,7 @@
   </section>
 
 </article>
-<p class="join-alt-contact"><span class="only-ar">تواجه مشكلة في النموذج؟ راسلنا على <a href="mailto:support@adscenter.online">support@adscenter.online</a>.</span><span class="only-en">Trouble with the form? Email us at <a href="mailto:support@adscenter.online">support@adscenter.online</a>.</span></p>
+<p class="join-alt-contact"><span class="only-ar">عندك مشكلة في النموذج؟ راسلنا على <a href="mailto:support@adscenter.online">support@adscenter.online</a>.</span><span class="only-en">Trouble with the form? Email us at <a href="mailto:support@adscenter.online">support@adscenter.online</a>.</span></p>
 </main>
 
 <!-- نفس الروابط بنفس الترتيب في كل الصفحات (WCAG 3.2.6) — مراجعة المرحلة ١، ١١ أكتوبر ٢٠٢٦ -->

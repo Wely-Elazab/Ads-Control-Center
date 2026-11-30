@@ -153,24 +153,24 @@ export async function tokenHash(t: string): Promise<string> {
 const BTN = 'display:inline-block;background:#0E7A63;color:#ffffff;font-weight:700;padding:11px 20px;border-radius:8px;text-decoration:none';
 export function inviteMail(store: string, role: string, inviter: string, url: string, en: boolean) {
   const roleName = en ? (role === 'manager' ? 'manager' : 'viewer') : (role === 'manager' ? 'مدير' : 'مشاهد');
-  const subject = en ? 'Join the ' + store + ' team on Ads Center' : 'دعوة للانضمام إلى فريق ' + store + ' في Ads Center';
+  const subject = en ? 'Join the ' + store + ' team on Ads Center' : 'دعوة للانضمام لفريق ' + store + ' في Ads Center';
   const btn = '<div style="margin:0 0 16px"><a href="' + esc(url) + '" style="' + BTN + '">' + (en ? 'Accept the invitation' : 'قبول الدعوة') + '</a></div>';
   const lines = en ? [
     'Hello,',
     esc(inviter) + ' invited you to join the <strong>' + esc(store) + '</strong> team on Ads Center as a ' + roleName + '.',
     role === 'manager' ? 'As a manager you change the store\'s alert settings and manage its team.' : 'As a viewer you see the store\'s alert settings and team without changing anything.',
-    'To see its ad figures, connect in the tool the platform accounts you have access to.',
+    'You\'ll see its ad figures directly on the platforms the store is connected to; for any other platform, connect in the tool the platform accounts you have access to.',
     btn,
     'The link works for 7 days.',
     'If you weren\'t expecting this invitation, ignore this email — your address is not added to any store.'
   ] : [
     'مرحباً،',
-    'دعاك ' + esc(inviter) + ' للانضمام إلى فريق متجر <strong>' + esc(store) + '</strong> في Ads Center بصفة ' + roleName + '.',
-    role === 'manager' ? 'بصفتك مديراً تغيّر إعدادات تنبيهات المتجر وتدير فريقه.' : 'بصفتك مشاهداً تطّلع على إعدادات تنبيهات المتجر وفريقه دون أن تغيّر شيئاً.',
-    'ولترى أرقام إعلاناته، اربط في الأداة حسابات المنصات التي لديك صلاحية عليها.',
+    esc(inviter) + ' دعاك تنضم لفريق متجر <strong>' + esc(store) + '</strong> في Ads Center بدور ' + roleName + '.',
+    role === 'manager' ? 'بدور المدير تقدر تغيّر إعدادات تنبيهات المتجر وتدير فريقه.' : 'بدور المشاهد تشوف إعدادات تنبيهات المتجر وفريقه بدون ما تغيّر شيء.',
+    'وتشوف أرقام إعلاناته مباشرة في المنصات المربوط فيها المتجر، وفي غيرها تربط في الأداة حسابات المنصات اللي عندك صلاحية عليها.',
     btn,
     'الرابط صالح ٧ أيام.',
-    'إن لم تكن تتوقع هذه الدعوة، فتجاهل الرسالة؛ لن يُضاف بريدك إلى أي متجر.'
+    'إذا ما كنت تتوقع هذه الدعوة، تجاهل الرسالة، وما نضيف إيميلك لأي متجر.'
   ];
   return { subject, html: mailHtml(esc(subject), lines, en ? 'en' : 'ar'), text: subject + '\n\n' + lines.map((l) => l.replace(/<[^>]+>/g, '')).join('\n') + '\n\n' + url };
 }

@@ -4647,13 +4647,19 @@
         }));
       }).then(function () { eq(problems, []); });
     });
-    // كل النص العربي اللي بيشوفه العميل فصحى (قرار ١٩ سبتمبر ٢٠٢٦) — الكلمات دي عامية مصرية صريحة،
-    // وأي واحدة منها في قاموس الأداة أو الصفحات أو رسايل السيرفر معناها إن نص عامي رجع
-    var COLLOQUIAL = ['مش', 'مفيش', 'عشان', 'علشان', 'دلوقتي', 'إزاي', 'ازاي', 'اللي', 'بتاع', 'بتاعة', 'بتاعك', 'كده', 'النهارده',
-      'عايز', 'عاوز', 'ده', 'دي', 'لسه', 'بس', 'كمان', 'إيه', 'فين', 'ليه', 'زي', 'خالص', 'شوية', 'تاني', 'دوس', 'اتنسخت', 'ابعتلنا', 'هنضيفك'];
+    // النص العربي اللي بيشوفه العميل: من ٣٠ نوفمبر ٢٠٢٦ «لهجة بيضاء محايدة» بلغة تسويق لصاحب المتجر (قرار صاحب المنتج: «ليست مصرية وليست
+    // فصحى» — اختار «بيضاء محايدة» من ٣ عيّنات). قبلها فصحى (١٩ سبتمبر). روابط البيضاء مسموحة (اللي، عشان، بس، بدون، تقدر)؛ الممنوع: العامية
+    // المصرية الصريحة، والخليجية التقيلة — أي كلمة منهم في قاموس الأداة أو الصفحات أو رسايل السيرفر معناها إن النص خرج عن البيضاء
+    var COLLOQUIAL = ['مش', 'مفيش', 'علشان', 'دلوقتي', 'إزاي', 'ازاي', 'بتاع', 'بتاعة', 'بتاعك', 'كده', 'النهارده',
+      'عايز', 'عاوز', 'ده', 'دي', 'لسه', 'كمان', 'إيه', 'فين', 'ليه', 'زي', 'خالص', 'شوية', 'تاني', 'دوس', 'اتنسخت', 'ابعتلنا', 'هنضيفك',
+      'وش', 'الحين', 'زين', 'مب', 'قاعد', 'شي', 'يبي', 'تبي'];
     function colloquialIn(text) {
-      var words = text.replace(/[ً-ْـ]/g, '').split(/[^ء-ي]+/);
-      return words.filter(function (w, i) { return COLLOQUIAL.indexOf(w) > -1 && words.indexOf(w) === i; });
+      var words = text.replace(/[ً-ْـ]/g, '').split(/[^ء-ي]+/), found = [];
+      words.forEach(function (w) {
+        // الواو والفاء بيتلزقوا في الكلمة («ودلوقتي»، «فكمان»): بنشوف الكلمة من غيرهم برضه (طفرة ٣٠ نوفمبر ٢٠٢٦ — «ودلوقتي» كانت بتعدّي)
+        [w, /^[وف]./.test(w) ? w.slice(1) : ''].forEach(function (x) { if (x && COLLOQUIAL.indexOf(x) > -1 && found.indexOf(x) < 0) found.push(x); });
+      });
+      return found;
     }
     function pageArabicText(html) {
       var doc = parse(html);
@@ -4664,7 +4670,7 @@
           return [el.getAttribute('aria-label'), el.getAttribute('placeholder'), el.getAttribute('title')].join(' ');
         }).join(' ');
     }
-    testAsync('النص العربي فصحى: قاموس الأداة، والصفحات، ورسالة الانضمام، ورسايل السيرفر', function () {
+    testAsync('النص العربي باللهجة البيضاء (مفيش عامية مصرية ولا خليجية تقيلة): قاموس الأداة، والصفحات، ورسالة الانضمام، ورسايل السيرفر', function () {
       var problems = [];
       function check(src, text) { var w = colloquialIn(text); if (w.length) problems.push(src + ': ' + w.join('، ')); }
       return getText('/js/i18n.js').then(function (js) {
@@ -5137,7 +5143,7 @@
         form.requestSubmit();
         ok(!err.hidden && err.textContent, 'error shown');
         eq(d.activeElement && d.activeElement.id, 'jRole1', 'focus on the first wrong field («من يدير إعلانات متجرك؟»)');
-        eq(err.textContent, d.documentElement.lang === 'en' ? 'Please choose who runs your store\'s ads at the top of the form.' : 'اختر من يدير إعلانات متجرك في أعلى النموذج.', 'the role message');
+        eq(err.textContent, d.documentElement.lang === 'en' ? 'Please choose who runs your store\'s ads at the top of the form.' : 'اختر من يدير إعلانات متجرك أعلى النموذج.', 'the role message');
         form.querySelector('input[name="role"][value="owner_managed"]').click();
         ok(err.hidden && !form.querySelector('[aria-invalid]'), 'choosing any role clears the error');
         form.requestSubmit();
@@ -5263,15 +5269,39 @@
           });
         });
         var doc = parse(pages[0]);
-        eq([doc.title, doc.documentElement.getAttribute('data-title-en')], ['Ads Center — اعرف أين يذهب مال إعلاناتك، وكم يعود إليك',
-          'Ads Center — Know where your ad money goes, and what comes back']);
+        // لغة تسويق لصاحب المتجر باللهجة البيضاء (قرار صاحب المنتج ٣٠ نوفمبر ٢٠٢٦: «ميزانية حملاتك الإعلانية» مش «مال إعلاناتك»)
+        eq([doc.title, doc.documentElement.getAttribute('data-title-en')], ['Ads Center — اعرف وين تروح ميزانية حملاتك الإعلانية، وكم ترجع لك',
+          'Ads Center — See where your ad budget goes, and what it brings back']);
+        ok(home.indexOf('مال إعلاناتك') === -1, 'no «مال إعلاناتك» — the campaigns\' budget');
         ok(/لأصحاب المتاجر الإلكترونية/.test(doc.querySelector('meta[name="description"]').getAttribute('content')), 'search description for store owners');
         var data = doc.querySelectorAll('#data .trust li')[1];
-        ok(/ربطت متجرك ليقرأ فريقك أرقامه/.test(data.querySelector('.only-ar').textContent) && /connect your store so your team can read its figures/.test(data.querySelector('.only-en').textContent),
+        ok(/ربطت متجرك عشان فريقك يشوف أرقامه/.test(data.querySelector('.only-ar').textContent) && /connect your store so your team can read its figures/.test(data.querySelector('.only-en').textContent),
           'the data paragraph says what the store connection keeps');
         ok(/ومتجرك وفريقه/.test(data.querySelector('.only-ar').textContent) && /your store and its team/.test(data.querySelector('.only-en').textContent), 'and the store and its team');
-        ok(home.indexOf('لا تحتاج الأداة إلى ربط المتجر نفسه') === -1 && home.indexOf('لا تحتاج الأداة إلى الدخول إلى لوحة متجرك') > -1, '«ربط المتجر» is the tool\'s own feature now');
+        ok(home.indexOf('لا تحتاج الأداة إلى ربط المتجر نفسه') === -1 && home.indexOf('والأداة ما تحتاج تدخل على لوحة متجرك') > -1, '«ربط المتجر» is the tool\'s own feature now');
         ok(help.indexOf('البريد الإلكتروني الذي تدخل به إلى Google Ads') === -1, 'the guide no longer lists the removed Google Ads email');
+      });
+    });
+    // الدفعة ٢ (٣٠ نوفمبر ٢٠٢٦ — Live/audit/2026-11-30-owner-texts-2-team.md): نصوص بقت غلط بعد المتجر وربطه — الإعدادات بتتحفظ للمتجر
+    // (settings.ts: المالك والمدير بيغيّروا، والمشاهد بيشوف)، والعضو بيشوف الأرقام بربط المتجر، والملخص بالبريد لـ Google كمان (٤ب)
+    testAsync('الفريق والإعدادات: الإعدادات للمتجر مش «لحسابك»، والعضو بيشوف الأرقام بربط المتجر، وGoogle في البريد — في الأداة والدعوة والدليل والشروط', function () {
+      withLang('ar', function () {
+        ok(t('settings.scope.acctNote', { account: 'A', platform: 'Meta' }).indexOf('ونحفظها للمتجر') > -1 && t('settings.scope.acctNote', { account: 'A', platform: 'Meta' }).indexOf('لحسابك في الأداة') < 0, 'saved to the store');
+        ok(/المالك والمدير يغيّرونها/.test(t('settings.scope.acctNote', { account: 'A', platform: 'Meta' })), 'who changes them');
+        ok(t('settings.advanced').indexOf('مسؤول الإعلانات') < 0, 'the advanced button is for everyone');
+        ok(/مباشرة في المنصات المربوط فيها المتجر/.test(t('team.invite.help')), 'figures through the store connection (tool)');
+        ok(t('hero.pilot').indexOf('لعملاء') < 0 && /لأصحاب المتاجر/.test(t('hero.pilot')), 'pilot note for store owners');
+      });
+      withLang('en', function () {
+        ok(/saved to the store/.test(t('settings.scope.acctNote', { account: 'A', platform: 'Meta' })) && !/ad manager/.test(t('settings.advanced')), 'English too');
+      });
+      return Promise.all(['/invite.html', '/help.html', '/terms.html'].map(getText)).then(function (pages) {
+        var strip = function (html) { return parse(html.replace(/<!--[\s\S]*?-->/g, '')).body.textContent.replace(/\s+/g, ' '); };
+        var invite = strip(pages[0]), help = strip(pages[1]), terms = strip(pages[2]);
+        ok(invite.indexOf('اربط في الأداة حسابات المنصات التي لديك') < 0 && (invite.match(/وتشوف أرقام إعلاناته مباشرة في المنصات المربوط فيها المتجر/g) || []).length === 2, 'invite page: both roles');
+        ok(help.indexOf('لمسؤول الإعلانات') < 0 && help.indexOf('ولا يراها غيرك') < 0 && help.indexOf('وتُحفظ الإعدادات للمتجر') > -1, 'help: settings belong to the store');
+        ok(help.indexOf('وتُضاف Google قريباً') < 0 && help.indexOf('ولحساب Google Ads بعد ربط المتجر به') > -1, 'help: Google in the email summary');
+        ok(terms.indexOf('ولحساب Google Ads عن طريق ربط المتجر') > -1 && terms.indexOf('for your Google Ads account through the store\'s connection') > -1, 'terms: Google in the email summary');
       });
     });
     // ---------- صفحة الدخول (login.html + js/login.js) — التدقيق الشامل ١٣ نوفمبر ٢٠٢٦ (٦٧): الصفحة نفسها مكانش ليها أي اختبار ----------
@@ -8403,7 +8433,7 @@
         eq((files[3].match(/Have I Been Pwned/g) || []).length, 2, 'the privacy policy names the password-breach check, in both languages');
         ok(/لحساباتك في Meta وSnapchat/.test(files[2]) && /your Meta and Snapchat accounts/.test(files[2]), 'the terms: the email summary is for Meta and Snapchat');
         // الصفحة الرئيسية من ٢٩ نوفمبر ٢٠٢٦ (المرحلة ٥): Google كمان — بعد ربط المتجر بيه (المرحلة ٤ب)
-        ok(/لحسابات Meta وSnapchat، ولحساب Google Ads بعد ربط متجرك به/.test(files[0]) &&
+        ok(/لحسابات Meta وSnapchat، ولحساب Google Ads بعد ما تربط متجرك فيه/.test(files[0]) &&
           /for Meta and Snapchat accounts, and for your Google Ads account once your store is connected to it/.test(files[0]), 'the home page too');
       });
     });
