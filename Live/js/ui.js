@@ -4991,7 +4991,15 @@
     if (!userSet || !scope) return null;
     if (settingsPending[scope]) return settingsPending[scope];
     var own = ownAcct(scope);
-    if (own) return JSON.parse(JSON.stringify(own));
+    if (own) {
+      var copy = JSON.parse(JSON.stringify(own));
+      // حساب Google كروته بالطلبات (الملاحظة ١٣٣): حد «التحويل» المحفوظ قبلها ظاهر في خانة الطلب زي ما المحرك بيطبّقه (alerts.js orderCostOf).
+      // الحساب اللي لسه كروته «تحويلات» (أو لسه بتتحمّل) بيفضل زي ما هو — من غير خانة طلب مالهاش لازمة
+      if (copy.maxCost && candidates.some(function (c) { return c.source === scope && c.resultKey === 'purchase'; })) {
+        copy.maxCost = PauseProofAlerts.orderCostOf(platformOfSource(scope), copy.maxCost);
+      }
+      return copy;
+    }
     var p = platformOfSource(scope), cur = sourceCurrency(scope);
     var plat = userSet.plat ? userSet.plat[p] : null;
     var out = JSON.parse(JSON.stringify(cur

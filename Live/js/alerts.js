@@ -360,6 +360,17 @@
         out.maxCost = conv;
       } else delete out.maxCost;
     }
+    if (out.maxCost) out.maxCost = orderCostOf(platform, out.maxCost);
+    return out;
+  }
+  // الطلب في Google بقى الشراء من ٣٠ نوفمبر ٢٠٢٦ (الملاحظة ١٣٣ — كان «التحويل» بكل فئاته): أقصى تكلفة اتكتبت لـ«التحويل» قبل كده بتسري على
+  // الطلب لحد ما يتكتب حد للطلب نفسه — من غير تعديل في قاعدة البيانات (حساب متجر عنده حد «التحويل» بس كان هيفقد حده وتنبيهاته العاجلة).
+  // للمحرك والبريد (settingsForAccount فوق) ولصفحة الإعدادات (ui.js scopeSet) — اللي معروض هو اللي بيتطبّق
+  function orderCostOf(platform, maxCost) {
+    if (platform !== 'google' || !maxCost || typeof maxCost !== 'object' || Array.isArray(maxCost) || maxCost.purchase != null || maxCost.conversion == null) return maxCost;
+    var out = {};
+    Object.keys(maxCost).forEach(function (k) { out[k] = maxCost[k]; });
+    out.purchase = maxCost.conversion;
     return out;
   }
 
@@ -1719,6 +1730,7 @@
     settingsForAccount: settingsForAccount,
     ownSettingsOf: ownSettingsOf,
     acctKey: acctKey,
+    orderCostOf: orderCostOf,
     MAX_COST_KEYS: MAX_COST_KEYS,
     analyze: analyze,
     // اختبار العائد مقابل حد (بواسون مركّب مع جاما) — الملخص بيستخدمه لسطر المستهدف (diagnosis.js targetLine)، معيار واحد للأداة

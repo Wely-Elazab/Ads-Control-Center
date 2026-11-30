@@ -272,6 +272,7 @@
         return;
       }
       var days = daysFromRange(payload.range), extra = googleExtra(payload);
+      googleOrders[customerId] = extra.orders;
       // حملات Performance Max بتتعرض ككارت لكل حملة جنب الإعلانات (Google مبترجّعش إعلاناتها منفصلة)
       var pmaxCandidates = transformGooglePmax(payload.pmax, payload.pmaxPeriod, days, info.currency, payload.storePmax, payload.storePmaxPeriod,
         payload.pmaxPeriodDaily, payload.storePmaxPeriodDaily, payload.period, extra);
@@ -307,18 +308,20 @@
   // أرقام فترة المقارنة لكل إعلان (core.js cmpOf — «٣ أرقام في كل الأداة»، ٧ نوفمبر ٢٠٢٦): نفس طلب الإعلانات بالظبط على مدى المقارنة
   // ونفس التحويل، فرقم المقارنة هو اللي الكارت كان هيقوله لو المدى ده هو الفترة. السيرفر بيقص أي فترة لـ ٩٣ يوم: مدى رجع غير اللي
   // طلبناه = مفيش مقارنة، مش أرقام مدى تاني
-  // حملات Performance Max من غير أرقام فترة (pmaxPeriod فشل) = مفيش مقارنة ليها بس
+  // حملات Performance Max من غير أرقام فترة (pmaxPeriod فشل) = مفيش مقارنة ليها بس.
+  // نوع الطلب نفسه بتاع الكروت (googleOrders — الملاحظة ١٣٣): رد بنوع تاني = مفيش مقارنة (طلبات قصاد تحويلات مش مقارنة)
   function loadGoogleCompare(customerId, info, token) {
     var source = 'google:' + customerId, w = cmpBegin(source, info.timeZone || BROWSER_TZ);
     if (!w) return;
     var gone = function () { if (isCurrentLoad('google', token) && cmpFail(source, w)) render(); };
+    var orders = googleOrders[customerId] || 'conversion';
     platformPost('google', '/api/google-ads-fetch', {
       accessToken: googleAccessToken, customerId: customerId, loginCustomerId: info.loginCustomerId, timeZone: info.timeZone, clientTz: BROWSER_TZ,
-      period: { preset: 'custom', since: w.since, until: w.until }
+      period: { preset: 'custom', since: w.since, until: w.until }, orders: orders
     }).then(function (res) {
       if (!isCurrentLoad('google', token)) return;
       var d = res.data;
-      if (!res.ok || !d || d.error || !Array.isArray(d.periodMetrics) || !d.period || d.period.since !== w.since || d.period.until !== w.until) { gone(); return; }
+      if (!res.ok || !d || d.error || !Array.isArray(d.periodMetrics) || !d.period || d.period.since !== w.since || d.period.until !== w.until || googleExtra(d).orders !== orders) { gone(); return; }
       var days = daysFromRange(d.range), extra = googleExtra(d);
       var pmax = transformGooglePmax(d.pmax, d.pmaxPeriod, days, info.currency, d.storePmax, d.storePmaxPeriod, d.pmaxPeriodDaily, d.storePmaxPeriodDaily, d.period, extra);
       var list = googleWholeOrders(transformGoogleRows(d.ads || [], d.metrics || [], days, info.currency, d.periodMetrics,
@@ -345,11 +348,12 @@
     }, function () { /* التحميل الجاي */ });
   }
   // أرقام إعلانات Google وحملات PMax محددة يوم بيوم (action=daily — أيام مشكلة برّه أرقام الكارت):
-  // { المفتاح («المجموعة-الإعلان» أو رقم الحملة): { 'YYYY-MM-DD': { spend, results, sales } } } أو null
+  // { المفتاح («المجموعة-الإعلان» أو رقم الحملة): { 'YYYY-MM-DD': { spend, results, sales } } } أو null — بنوع الطلب بتاع الكروت (googleOrders)
   function googleDailyMoney(customerId, adKeys, campaignIds, since, until) {
     var info = accountInfo['google:' + customerId] || {};
     return platformPost('google', '/api/google-ads-fetch', { accessToken: googleAccessToken, customerId: customerId, loginCustomerId: info.loginCustomerId,
-      timeZone: info.timeZone, clientTz: BROWSER_TZ, action: 'daily', adKeys: adKeys, campaignIds: campaignIds, since: since, until: until })
+      timeZone: info.timeZone, clientTz: BROWSER_TZ, action: 'daily', adKeys: adKeys, campaignIds: campaignIds, since: since, until: until,
+      orders: googleOrders[customerId] || 'conversion' })
       .then(function (res) { return res && res.ok && res.data && res.data.daily && typeof res.data.daily === 'object' ? res.data.daily : null; }, function () { return null; });
   }
 
@@ -464,14 +468,20 @@
   }
   // ---------- «الأقرب للمتجر» (api/_google.js) ----------
   // إضافات الرد (التدقيق الشامل ٢٦ نوفمبر ٢٠٢٦): gaps = مفاتيح Google مصنّفش تحويلاتها (رقم المنصة من غير مقارنة بدل «صفر» غلط —
-  // حملات Performance Max في حساب حقيقي)، وtexts = نص الإعلانات اللي مش بحث (بدل «Google #رقم»)
+  // حملات Performance Max في حساب حقيقي)، وtexts = نص الإعلانات اللي مش بحث (بدل «Google #رقم»).
+  // orders = نوع «الطلب» في الحساب (api/_google.js purchaseKind — الملاحظة ١٣٣، ٣٠ نوفمبر ٢٠٢٦): الشراء زي ملخص المتجر وMeta وSnapchat، و«التحويل»
+  // بكل فئاته للحساب اللي مفيهوش شراء أصلاً (أو رد قديم من غير النوع) — resultKey بتاع الكروت منه
+  var GOOGLE_ORDER_KINDS = { 'purchase-primary': 1, 'purchase-all': 1, conversion: 1 };
   function googleExtra(payload) {
     var gaps = {}, texts = {};
     (payload && Array.isArray(payload.storeUncovered) ? payload.storeUncovered : []).forEach(function (g) { if (g && g.k != null) gaps[String(g.k)] = true; });
     var raw = payload && payload.adTexts;
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) Object.keys(raw).forEach(function (k) { if (typeof raw[k] === 'string' && raw[k]) texts[k] = raw[k]; });
-    return { gaps: gaps, texts: texts };
+    var orders = payload && typeof payload.orders === 'string' && Object.prototype.hasOwnProperty.call(GOOGLE_ORDER_KINDS, payload.orders) ? payload.orders : 'conversion';
+    return { gaps: gaps, texts: texts, orders: orders, resultKey: orders === 'conversion' ? 'conversion' : 'purchase' };
   }
+  // نوع الطلب لكل حساب من آخر تحميل لإعلاناته: بيتبعت مع مقارنة الفترة وأرقام الأيام، فالتعريف واحد في الكارت ومقارنته ولوحة «ما حققته»
+  var googleOrders = {};
   // صفوف تحويلات بس (النقرة خلال ٧ أيام) — بنجمعها لكل مفتاح، ولكل يوم لو daily. null = مفيش مقارنة
   function googleStoreSums(rows, keyOf, daily) {
     if (!Array.isArray(rows)) return null;
@@ -685,7 +695,7 @@
         pd: pd,
         spend: spend,
         results: totalResults > 0 ? totalResults : 0,
-        resultKey: 'conversion',
+        resultKey: (extra && extra.resultKey) || 'conversion',
         cpr: (totalResults && spend > 0) ? (spend / totalResults) : null,
         roas: (totalSales > 0 && spend > 0) ? (totalSales / spend) : null, sales: totalSales,
         themeClass: 'pv-t' + (hashCode(id) % 4),
@@ -797,7 +807,7 @@
         pd: pd,
         spend: spend,
         results: totalResults > 0 ? totalResults : 0,
-        resultKey: 'conversion',
+        resultKey: (extra && extra.resultKey) || 'conversion',
         cpr: (totalResults && spend > 0) ? (spend / totalResults) : null,
         roas: (totalSales > 0 && spend > 0) ? (totalSales / spend) : null, sales: totalSales,
         themeClass: 'pv-t' + (hashCode(id) % 4),

@@ -45,6 +45,83 @@ export function storeGaps(platRows, segRows, keyOf) {
   }).map(function (k) { return { k: k, p: round2(plat[k]), c: round2(known[k] || 0), a: round2(all[k] || 0) }; });
 }
 
+// ---------- «الطلب» = الشراء (الملاحظة ١٣٣ — ٣٠ نوفمبر ٢٠٢٦) ----------
+// «التحويلات» في Google (metrics.conversions) = كل الإجراءات الأساسية بأي فئة: تسجيل، اتصال، إضافة للسلة لو اتعملت أساسية (وثائق metrics v24:
+// «This only includes conversion actions which include_in_conversions_metric attribute is set to true»). ملخص المتجر بيعدّ فئة الشراء بس
+// (google-diagnosis.js)، فالكروت كانت بتقول رقم والملخص رقم تاني في نفس الصفحة، وسطر «نتائج غير المبيعات» كان بيعدّ نفس التحويلات مرة تانية.
+// دلوقتي نفس تعريف الملخص: الشراء من «التحويلات» لو الحساب بيعدّه أساسي، وإلا من «كل التحويلات» (all_conversions: «regardless of the value of
+// include_in_conversions_metric» — الشراء إجراء ثانوي). الحساب اللي مفيهوش شراء خالص (مش متجر) بيفضل على «التحويل» بكل فئاته زي الأول.
+// التكلفة مبتتطلبش مع فئة التحويل، فلكل استعلام تكلفة استعلام شراء أخ بنفس المفاتيح يوم بيوم (withPurchases)
+export const ORDER_KINDS = ['purchase-primary', 'purchase-all', 'conversion'];
+export function orderKindOf(v) { return ORDER_KINDS.indexOf(v) > -1 ? v : null; }
+export const BUY_METRICS = 'segments.conversion_action_category, metrics.conversions, metrics.all_conversions, metrics.conversions_value, metrics.all_conversions_value';
+export const PURCHASE_ONLY = " AND segments.conversion_action_category = 'PURCHASE'";
+// فيه إجراء شراء مفعّل في الحساب؟ (وثائق conversion_action v24: الحالة ENABLED أو HIDDEN أو REMOVED). من غيره حساب عنده إجراء شراء ومباعش في
+// الأيام دي كان هيرجع لـ«التحويل» (إضافة للسلة مثلاً) بدل «صفر طلبات» — والصرف من غير طلبات هو أهم تنبيه في الأداة
+export const PURCHASE_ACTION_QUERY = "SELECT conversion_action.id FROM conversion_action WHERE conversion_action.category = 'PURCHASE' AND conversion_action.status = 'ENABLED' LIMIT 1";
+// استعلام شراء يوم بيوم لنفس مفاتيح استعلام التكلفة (select) — المجاميع بتتحسب من أيامه
+export function buyQuery(from, select, since, until, where) {
+  return 'SELECT ' + select + ', segments.date, ' + BUY_METRICS + ' FROM ' + from + " WHERE segments.date BETWEEN '" + since + "' AND '" + until + "'" + PURCHASE_ONLY + (where || '');
+}
+function num(v) { const n = Number(v); return isFinite(n) ? n : 0; }
+function isPurchase(row) { return !!(row && row.segments && row.segments.conversionActionCategory === 'PURCHASE'); }
+// عدد الطلبات وقيمتها من صف شراء حسب نوع الحساب
+export function buyNumbers(row, kind) {
+  const m = (row && row.metrics) || {}, all = kind === 'purchase-all';
+  return { conversions: num(all ? m.allConversions : m.conversions), conversionsValue: num(all ? m.allConversionsValue : m.conversionsValue) };
+}
+// نوع الطلب في الحساب: فيه إجراء شراء مفعّل (action = true) أو مشتريات في صفوف الشراء = شراء — من الأساسي لو فيه أي شراء أساسي (زي الملخص:
+// google-diagnosis.js usePrimary)، ومن «كل التحويلات» لو الشراء كله ثانوي، والأساسي لو مفيش ولا عملية (الإعداد العادي). مفيش ده ولا ده = «التحويل»
+export function purchaseKind(action, lists) {
+  let primary = 0, all = 0;
+  (lists || []).forEach(function (rows) {
+    if (!Array.isArray(rows)) return;
+    rows.forEach(function (r) {
+      if (!isPurchase(r)) return;
+      primary += num(r.metrics && r.metrics.conversions);
+      all += num(r.metrics && r.metrics.allConversions);
+    });
+  });
+  if (action !== true && !(primary > 0) && !(all > 0)) return 'conversion';
+  return primary > 0 || !(all > 0) ? 'purchase-primary' : 'purchase-all';
+}
+// مفاتيح الدمج: الإعلان («المجموعة-الإعلان» — adKey تحت) أو الحملة، باليوم أو من غيره
+export function adDayKey(row) { const k = adKey(row), d = row && row.segments && row.segments.date; return k && d ? k + '|' + d : null; }
+export function campKey(row) { return row && row.campaign && row.campaign.id ? String(row.campaign.id) : null; }
+export function campDayKey(row) { const k = campKey(row), d = row && row.segments && row.segments.date; return k && d ? k + '|' + d : null; }
+// صفوف التكلفة بأرقام الشراء بدل «التحويلات» لنفس المفتاح (keyOf: باليوم، أو من غيره للمجاميع). أول صف للمفتاح بياخد الرقم والمكرر صفر (المجموع
+// ميتضاعفش)، وشراء من غير صف تكلفة لنفس المفتاح بيرجع صف بصرف صفر عشان الطلب ميضيعش. daily = الصفوف يوم بيوم (تاريخ الصف الجديد بيتنقل)
+export function withPurchases(costRows, buys, keyOf, kind, daily) {
+  if (!Array.isArray(costRows)) return costRows;
+  const sums = {}, order = [], used = {};
+  (Array.isArray(buys) ? buys : []).forEach(function (r) {
+    const k = isPurchase(r) ? keyOf(r) : null;
+    if (!k) return;
+    const n = buyNumbers(r, kind);
+    if (!sums[k]) { sums[k] = { conversions: 0, conversionsValue: 0, row: r }; order.push(k); }
+    sums[k].conversions += n.conversions;
+    sums[k].conversionsValue += n.conversionsValue;
+  });
+  const out = costRows.map(function (row) {
+    const k = keyOf(row), s = k && !used[k] ? sums[k] : null;
+    if (k) used[k] = true;
+    return Object.assign({}, row, { metrics: Object.assign({}, row && row.metrics, { conversions: s ? s.conversions : 0, conversionsValue: s ? s.conversionsValue : 0 }) });
+  });
+  order.forEach(function (k) {
+    if (used[k]) return;
+    const r = sums[k].row, extra = {};
+    ['adGroup', 'adGroupAd', 'campaign'].forEach(function (f) { if (r[f]) extra[f] = r[f]; });
+    if (daily && r.segments && r.segments.date) extra.segments = { date: r.segments.date };
+    out.push(Object.assign(extra, { metrics: { costMicros: '0', conversions: sums[k].conversions, conversionsValue: sums[k].conversionsValue } }));
+  });
+  return out;
+}
+// صفوف «الأقرب للمتجر» بالشراء بس، بأرقام الطلب حسب نوع الحساب — storeRow وstoreGaps بيقروا conversions زي الأول
+export function buyRows(rows, kind) {
+  if (!Array.isArray(rows)) return rows;
+  return rows.filter(isPurchase).map(function (r) { return Object.assign({}, r, { metrics: buyNumbers(r, kind) }); });
+}
+
 // نص إعلان مش بحث (عرض، تطبيقات، فيديو، Demand Gen) — أول عنوان فيه. الحقول من وثائق ad_group_ad v24 (التدقيق الشامل ٢٦ نوفمبر ٢٠٢٦):
 // من غيره كارت الإعلان كان بيتسمّى «Google #رقم». إعلانات الاتصال (CALL_AD) نصها مش متاح في v24 أصلاً
 export const AD_TEXT_FIELDS = [

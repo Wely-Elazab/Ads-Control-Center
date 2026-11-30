@@ -2,7 +2,8 @@
 // GOOGLE_ADS_DEVELOPER_TOKEN اختياري: من ٩ سبتمبر ٢٠٢٦ Google بتحدد الصلاحية من مشروع Google Cloud
 // اللي طلع منه مفتاح الدخول، والـ developer token لو اتبعت بيتجاهل (بنسيبه لو موجود للتوافق)
 
-import { gaql, adKey, missingSpendKeys, STORE_SEGMENTS, storeRow, storeGaps, AD_TEXT_FIELDS, adText, changeActions, CHANGE_LIMIT } from './_google.js';
+import { gaql, adKey, missingSpendKeys, STORE_SEGMENTS, storeRow, storeGaps, AD_TEXT_FIELDS, adText, changeActions, CHANGE_LIMIT,
+  BUY_METRICS, PURCHASE_ONLY, PURCHASE_ACTION_QUERY, orderKindOf, buyQuery, purchaseKind, withPurchases, buyRows, adDayKey, campKey, campDayKey } from './_google.js';
 import { last7DaysRange, resolvePeriod, isDateKey, daysBetweenKeys, todayKeyInTz, shiftDateKey, tzOffsetString } from './_dates.js';
 import { guardRequest } from './_cors.js';
 import { verifyGoogleToken, sendVerifyFailure } from './_verify.js';
@@ -115,11 +116,12 @@ export default async function handler(req, res) {
   // «الأقرب للمتجر» جنب أرقام المنصة (_google.js): استعلامات تحويلات بس، للإعلانات ولحملات PMax، لآخر ٧ أيام
   // وللفترة المختارة. فشلها = null، والأداة بتعرض رقم المنصة زي الأول من غير مقارنة.
   // من غير فلتر النوع والمدة في WHERE (التدقيق الشامل ٢٦ نوفمبر ٢٠٢٦): الصفوف كلها بتيجي، وstoreRow بيفلترها هنا (onlyStore)،
-  // وstoreGaps بيقارنها برقم المنصة لنفس المفتاح — المفتاح اللي Google مصنّفش تحويلاته بيرجع في storeUncovered
-  const storeQuery = (from, select, since, until, daily, where) => `
-    SELECT ${select},${daily ? ' segments.date,' : ''} ${STORE_SEGMENTS}, metrics.conversions, metrics.conversions_value
+  // وstoreGaps بيقارنها برقم المنصة لنفس المفتاح — المفتاح اللي Google مصنّفش تحويلاته بيرجع في storeUncovered.
+  // buy = الطلب شراء (الملاحظة ١٣٣): فئة الشراء بس، بمقاييس الأساسي و«كل التحويلات» (buyRows بيختار منهم حسب نوع الحساب)
+  const storeQuery = (from, select, since, until, daily, where, buy) => `
+    SELECT ${select},${daily ? ' segments.date,' : ''} ${STORE_SEGMENTS}, ${buy ? BUY_METRICS : 'metrics.conversions, metrics.conversions_value'}
     FROM ${from}
-    WHERE segments.date BETWEEN '${since}' AND '${until}'${where || ''}
+    WHERE segments.date BETWEEN '${since}' AND '${until}'${buy ? PURCHASE_ONLY : ''}${where || ''}
   `;
   const segRows = (query) => gaql(opts, query).catch(function () { return null; });
   const onlyStore = (rows) => Array.isArray(rows) ? rows.filter(storeRow) : null;
@@ -127,15 +129,21 @@ export default async function handler(req, res) {
   const campOf = (row) => row && row.campaign && row.campaign.id;
   // نص الإعلانات اللي مش بحث (_google.js adText): استعلام لوحده عشان أي حقل يترفض ميوقفش الإعلانات — فشله = الاسم الاحتياطي زي الأول
   const textsQuery = 'SELECT ad_group.id, ad_group_ad.ad.id, ' + AD_TEXT_FIELDS.join(', ') + ' FROM ad_group_ad WHERE ' + ACTIVE_ONLY;
+  const ADS_KEY = 'ad_group.id, ad_group_ad.ad.id';
+  // الطلب = الشراء زي ملخص المتجر (الملاحظة ١٣٣ — _google.js purchaseKind). orders من الأداة (مقارنة الفترة) = نفس تعريف كروتها، ومن غيره
+  // السيرفر بيحدد. استعلام شراء فشل بيرجع خطأه بدل ما يوقف الباقي — اللي لازم منهم بيوقف الطلب تحت
+  const asked = orderKindOf(body.orders), wantBuy = asked !== 'conversion';
+  const buyRowsOf = (query) => gaql(opts, query).catch(function (err) { return { failed: err }; });
 
   try {
+    const custom = !periodRange.isDefault;
     // مجاميع الفترة المختارة: صف واحد لكل إعلان (من غير تقسيم بالأيام). آخر ٧ أيام مش محتاجة طلب إضافي
     const periodQuery = `
       SELECT ad_group.id, ad_group_ad.ad.id, metrics.cost_micros, metrics.conversions, metrics.conversions_value
       FROM ad_group_ad
       WHERE segments.date BETWEEN '${periodRange.since}' AND '${periodRange.until}'
     `;
-    const periodRows = periodRange.isDefault ? Promise.resolve(null) : gaql(opts, periodQuery).catch(function () { return null; });
+    const periodRows = custom ? gaql(opts, periodQuery).catch(function () { return null; }) : Promise.resolve(null);
     // الفترة يوم بيوم لكل إعلان (٣ نوفمبر ٢٠٢٦ — تقييم الإعلان على الفترة نفسها، js/google.js pd)، و«الأقرب للمتجر» بنفس الأيام.
     // المجموع فوق بيفضل زي ما هو للكروت (Google بيرجّع كسور طلبات، وتقسيمها على الأيام والإعلانات بيتعمل في الأداة)
     const periodDailyQuery = `
@@ -143,31 +151,62 @@ export default async function handler(req, res) {
       FROM ad_group_ad
       WHERE segments.date BETWEEN '${periodRange.since}' AND '${periodRange.until}'
     `;
-    const periodDaily = periodRange.isDefault ? Promise.resolve(null) : gaql(opts, periodDailyQuery).catch(function () { return null; });
-    const periodStoreDaily = periodRange.isDefault ? Promise.resolve(null)
-      : segRows(storeQuery('ad_group_ad', 'ad_group.id, ad_group_ad.ad.id', periodRange.since, periodRange.until, true));
+    const periodDaily = custom ? gaql(opts, periodDailyQuery).catch(function () { return null; }) : Promise.resolve(null);
     // فشل استعلامات PMax مش بيوقف تحميل الإعلانات — بيرجع كملاحظة في الواجهة
     const pmaxDaily = pmaxRows(range.since, range.until, true).catch(function (err) { return { error: String(err && err.message ? err.message : err) }; });
-    const pmaxPeriod = periodRange.isDefault ? Promise.resolve(null) : pmaxRows(periodRange.since, periodRange.until, false).catch(function () { return null; });
+    const pmaxPeriod = custom ? pmaxRows(periodRange.since, periodRange.until, false).catch(function () { return null; }) : Promise.resolve(null);
     // PMax يوم بيوم للفترة كمان (٣ نوفمبر ٢٠٢٦ — نفس سبب الإعلانات فوق: حكم الحملة على أيام الفترة نفسها)
-    const pmaxPeriodDaily = periodRange.isDefault ? Promise.resolve(null) : pmaxRows(periodRange.since, periodRange.until, true).catch(function () { return null; });
+    const pmaxPeriodDaily = custom ? pmaxRows(periodRange.since, periodRange.until, true).catch(function () { return null; }) : Promise.resolve(null);
 
-    const custom = !periodRange.isDefault;
-    const store = Promise.all([
-      segRows(storeQuery('ad_group_ad', 'ad_group.id, ad_group_ad.ad.id', range.since, range.until, true)),
-      custom ? segRows(storeQuery('ad_group_ad', 'ad_group.id, ad_group_ad.ad.id', periodRange.since, periodRange.until, false)) : null,
-      segRows(storeQuery('campaign', 'campaign.id', range.since, range.until, true, PMAX_ONLY)),
-      custom ? segRows(storeQuery('campaign', 'campaign.id', periodRange.since, periodRange.until, false, PMAX_ONLY)) : null,
-      custom ? segRows(storeQuery('campaign', 'campaign.id', periodRange.since, periodRange.until, true, PMAX_ONLY)) : null
+    // «الأقرب للمتجر» (st): الإعلانات وPMax للأسبوع، والفترة مجموع ويوم بيوم. لو الطلب شراء أو لسه مش معروف بتتطلب بالشراء (أغلب حسابات
+    // المتاجر) جنب الباقي، والحساب اللي يطلع مفيهوش شراء بتتطلبله تاني زي الأول تحت
+    const storeAll = (buy) => Promise.all([
+      segRows(storeQuery('ad_group_ad', ADS_KEY, range.since, range.until, true, '', buy)),
+      custom ? segRows(storeQuery('ad_group_ad', ADS_KEY, periodRange.since, periodRange.until, false, '', buy)) : null,
+      segRows(storeQuery('campaign', 'campaign.id', range.since, range.until, true, PMAX_ONLY, buy)),
+      custom ? segRows(storeQuery('campaign', 'campaign.id', periodRange.since, periodRange.until, false, PMAX_ONLY, buy)) : null,
+      custom ? segRows(storeQuery('campaign', 'campaign.id', periodRange.since, periodRange.until, true, PMAX_ONLY, buy)) : null,
+      custom ? segRows(storeQuery('ad_group_ad', ADS_KEY, periodRange.since, periodRange.until, true, '', buy)) : null
     ]);
+    // الشراء يوم بيوم لنفس مفاتيح التكلفة: الإعلانات وPMax للأسبوع وللفترة (مجاميع الفترة من أيامها)
+    const buys = wantBuy ? Promise.all([
+      buyRowsOf(buyQuery('ad_group_ad', ADS_KEY, range.since, range.until)),
+      custom ? buyRowsOf(buyQuery('ad_group_ad', ADS_KEY, periodRange.since, periodRange.until)) : null,
+      buyRowsOf(buyQuery('campaign', 'campaign.id', range.since, range.until, PMAX_ONLY)),
+      custom ? buyRowsOf(buyQuery('campaign', 'campaign.id', periodRange.since, periodRange.until, PMAX_ONLY)) : null
+    ]) : Promise.resolve(null);
+    // فيه إجراء شراء مفعّل؟ فشله = null (النوع من صفوف الشراء)
+    const action = asked ? Promise.resolve(null) : gaql(opts, PURCHASE_ACTION_QUERY).then(function (rows) { return rows.length > 0; }, function () { return null; });
     const texts = gaql(opts, textsQuery).catch(function () { return null; });
 
-    const results = await Promise.all([adsWhere(ACTIVE_ONLY), gaql(opts, metricsQuery), periodRows, pmaxDaily, pmaxPeriod, store, periodDaily, periodStoreDaily, pmaxPeriodDaily, texts]);
-    let ads = results[0];
+    const results = await Promise.all([adsWhere(ACTIVE_ONLY), gaql(opts, metricsQuery), periodRows, pmaxDaily, pmaxPeriod, storeAll(wantBuy), periodDaily, action, pmaxPeriodDaily, texts, buys]);
+    let ads = results[0], metrics = results[1], periodTotals = results[2], pmax = results[3], pmaxTotals = results[4], st = results[5];
+    let pDaily = results[6], pmaxPDaily = results[8];
+    const b = results[10];
+
+    // نوع الطلب: من الأداة، وإلا من إجراء الشراء وصفوفه. شراء الأسبوع للإعلانات فشل = منقدرش نعدّ الطلبات، فالطلب كله بيفشل زي التكلفة (أوضح
+    // من «تحويلات» في مكان «طلبات» من غير ما حد يعرف) — إلا لو ثابت إن مفيش إجراء شراء أصلاً: الحساب على «التحويل» زي الأول
+    let kind = asked;
+    if (wantBuy && !Array.isArray(b[0])) {
+      if (asked || results[7] !== false) throw b[0].failed;
+      kind = 'conversion';
+    }
+    if (!kind) kind = purchaseKind(results[7], b);
+    if (kind !== 'conversion') {
+      metrics = withPurchases(metrics, b[0], adDayKey, kind, true);
+      // شراء الفترة فشل: الفترة كلها كأنها فشلت (ملاحظة «تعذّر تحميل الفترة» زي الأول) — مش «تحويلات» جوه كروت بالطلبات
+      if (custom && Array.isArray(b[1])) { pDaily = withPurchases(pDaily, b[1], adDayKey, kind, true); periodTotals = withPurchases(periodTotals, b[1], adKey, kind, false); }
+      else if (custom) { pDaily = null; periodTotals = null; }
+      if (Array.isArray(b[2])) pmax = withPurchases(pmax, b[2], campDayKey, kind, true);
+      else if (Array.isArray(pmax)) pmax = { error: String(b[2].failed && b[2].failed.message ? b[2].failed.message : b[2].failed) };
+      if (custom && Array.isArray(b[3])) { pmaxPDaily = withPurchases(pmaxPDaily, b[3], campDayKey, kind, true); pmaxTotals = withPurchases(pmaxTotals, b[3], campKey, kind, false); }
+      else if (custom) { pmaxPDaily = null; pmaxTotals = null; }
+      st = st.map(function (rows) { return buyRows(rows, kind); });
+    } else if (wantBuy) st = await storeAll(false);
 
     // إعلانات اتحذفت بعد ما صرفت في الفترة: بنجيبها برقمها (حتى لو محذوفة) عشان صرفها يتحسب.
     // دفعات ٥٠٠ رقم في الاستعلام. فشلها مش بيوقف التحميل
-    const missing = missingSpendKeys(ads, [results[1], results[2]]);
+    const missing = missingSpendKeys(ads, [metrics, periodTotals]);
     if (missing.adIds.length) {
       const wanted = new Set(missing.keys);
       for (let i = 0; i < missing.adIds.length; i += 500) {
@@ -177,14 +216,13 @@ export default async function handler(req, res) {
       }
     }
 
-    const pmax = results[3], st = results[5];
     // المفاتيح اللي Google مصنّفش أغلب تحويلاتها في الأسبوع أو في الفترة (_google.js storeGaps): الإعلانات بمفتاح المجموعة-الإعلان،
-    // وحملات PMax برقم الحملة (مفيش تداخل: مفتاح الإعلان فيه شرطة). الأسبوع الأول لو المفتاح اتكرر
+    // وحملات PMax برقم الحملة (مفيش تداخل: مفتاح الإعلان فيه شرطة). الأسبوع الأول لو المفتاح اتكرر. بالطلبات لو الطلب شراء (الجهتين)
     const gaps = [].concat(
-      st[0] ? storeGaps(results[1], st[0], adKey) : [],
-      st[1] && Array.isArray(results[2]) ? storeGaps(results[2], st[1], adKey) : [],
+      st[0] ? storeGaps(metrics, st[0], adKey) : [],
+      st[1] && Array.isArray(periodTotals) ? storeGaps(periodTotals, st[1], adKey) : [],
       st[2] && Array.isArray(pmax) ? storeGaps(pmax, st[2], campOf) : [],
-      st[3] && Array.isArray(results[4]) ? storeGaps(results[4], st[3], campOf) : []
+      st[3] && Array.isArray(pmaxTotals) ? storeGaps(pmaxTotals, st[3], campOf) : []
     );
     const gapSeen = {};
     const storeUncovered = gaps.filter(function (g) { if (gapSeen[g.k]) return false; gapSeen[g.k] = true; return true; });
@@ -194,16 +232,18 @@ export default async function handler(req, res) {
       if (k && txt) adTexts[k] = txt.slice(0, 300);
     });
     res.status(200).json({
-      ads: ads, metrics: results[1], periodMetrics: results[2],
+      ads: ads, metrics: metrics, periodMetrics: periodTotals,
       pmax: Array.isArray(pmax) ? pmax : null,
-      pmaxPeriod: Array.isArray(results[4]) ? results[4] : null,
+      pmaxPeriod: Array.isArray(pmaxTotals) ? pmaxTotals : null,
       pmaxError: pmax && !Array.isArray(pmax) ? pmax.error : null,
       // «الأقرب للمتجر»: الفترة بتيجي بس لو أرقام المنصة للفترة نفسها رجعت (عشان المقارنة تبقى على نفس الأيام)
-      storeMetrics: onlyStore(st[0]), storePeriodMetrics: results[2] ? onlyStore(st[1]) : null,
-      storePmax: Array.isArray(pmax) ? onlyStore(st[2]) : null, storePmaxPeriod: Array.isArray(results[4]) ? onlyStore(st[3]) : null,
-      periodDaily: Array.isArray(results[6]) ? results[6] : null, storePeriodDaily: Array.isArray(results[6]) ? onlyStore(results[7]) : null,
-      pmaxPeriodDaily: Array.isArray(results[8]) ? results[8] : null, storePmaxPeriodDaily: Array.isArray(results[8]) ? onlyStore(st[4]) : null,
+      storeMetrics: onlyStore(st[0]), storePeriodMetrics: periodTotals ? onlyStore(st[1]) : null,
+      storePmax: Array.isArray(pmax) ? onlyStore(st[2]) : null, storePmaxPeriod: Array.isArray(pmaxTotals) ? onlyStore(st[3]) : null,
+      periodDaily: Array.isArray(pDaily) ? pDaily : null, storePeriodDaily: Array.isArray(pDaily) ? onlyStore(st[5]) : null,
+      pmaxPeriodDaily: Array.isArray(pmaxPDaily) ? pmaxPDaily : null, storePmaxPeriodDaily: Array.isArray(pmaxPDaily) ? onlyStore(st[4]) : null,
       storeUncovered: storeUncovered, adTexts: adTexts,
+      // نوع «الطلب» (الملاحظة ١٣٣): الأداة بتسمّي الكروت بيه، وبتبعته تاني مع مقارنة الفترة وأرقام الأيام عشان التعريف ميتغيّرش بينهم
+      orders: kind,
       range: range, period: periodRange
     });
   } catch (err) {
@@ -239,7 +279,7 @@ async function sendChanges(res, opts, tz, sinceWanted) {
 }
 
 // أرقام إعلانات وحملات PMax محددة يوم بيوم (لمشكلات أيامها برّه أرقام الكارت): adKeys = «المجموعة-الإعلان»، وcampaignIds = حملات PMax.
-// ← { daily: { المفتاح: { 'YYYY-MM-DD': { spend, results, sales } } } } — المدى ٩٣ يوم بالكتير، و٥٠٠ مفتاح من كل نوع
+// ← { daily: { المفتاح: { 'YYYY-MM-DD': { spend, results, sales } } } } — المدى ٩٣ يوم بالكتير، و٥٠٠ مفتاح من كل نوع. orders = نوع الطلب من الكروت
 const AD_KEY = /^\d{1,20}-\d{1,20}$/, CAMP_ID = /^\d{1,20}$/;
 async function sendDaily(res, opts, body) {
   const since = body.since, until = body.until;
@@ -251,13 +291,19 @@ async function sendDaily(res, opts, body) {
   }
   const between = "segments.date BETWEEN '" + since + "' AND '" + until + "'";
   const adIds = adKeys.map(function (k) { return k.split('-')[1]; }).filter(function (id, i, a) { return a.indexOf(id) === i; });
+  const adsIn = ' AND ad_group_ad.ad.id IN (' + adIds.join(', ') + ')', campsIn = ' AND campaign.id IN (' + campIds.join(', ') + ')';
+  // الطلب = الشراء لو كروت الحساب كده (orders من الأداة — الملاحظة ١٣٣): الأيام بنفس تعريف الكروت
+  const kind = orderKindOf(body.orders), buy = !!kind && kind !== 'conversion';
   try {
     const parts = await Promise.all([
       adIds.length ? gaql(opts, 'SELECT ad_group.id, ad_group_ad.ad.id, segments.date, metrics.cost_micros, metrics.conversions, metrics.conversions_value ' +
-        'FROM ad_group_ad WHERE ' + between + ' AND ad_group_ad.ad.id IN (' + adIds.join(', ') + ')') : [],
+        'FROM ad_group_ad WHERE ' + between + adsIn) : [],
       campIds.length ? gaql(opts, 'SELECT campaign.id, segments.date, metrics.cost_micros, metrics.conversions, metrics.conversions_value ' +
-        'FROM campaign WHERE ' + between + ' AND campaign.id IN (' + campIds.join(', ') + ')') : []
+        'FROM campaign WHERE ' + between + campsIn) : [],
+      buy && adIds.length ? gaql(opts, buyQuery('ad_group_ad', 'ad_group.id, ad_group_ad.ad.id', since, until, adsIn)) : [],
+      buy && campIds.length ? gaql(opts, buyQuery('campaign', 'campaign.id', since, until, campsIn)) : []
     ]);
+    if (buy) { parts[0] = withPurchases(parts[0], parts[2], adDayKey, kind, true); parts[1] = withPurchases(parts[1], parts[3], campDayKey, kind, true); }
     const daily = {}, wantAds = {};
     adKeys.forEach(function (k) { wantAds[k] = true; });
     const add = function (key, row) {

@@ -927,7 +927,56 @@
       eq([pd.period.results, pd.period.plat, pd.pd.results], [8, undefined, [0, 8, 0]]);
       var adC = transformGoogleRows(adRows, plat, DAYS_X, 'SAR', null, [], null, null, null, null, googleExtra({ storeUncovered: [{ k: '7-9' }] }))[0];
       eq([adC.results, adC.plat], [14, null], 'ads follow the same rule');
-      eq(googleExtra({ storeUncovered: 'x', adTexts: [1] }), { gaps: {}, texts: {} }, 'a strange reply is ignored');
+      eq(googleExtra({ storeUncovered: 'x', adTexts: [1] }), { gaps: {}, texts: {}, orders: 'conversion', resultKey: 'conversion' }, 'a strange reply is ignored');
+    });
+    // الملاحظة ١٣٣ (٣٠ نوفمبر ٢٠٢٦): نوع «الطلب» من السيرفر (api/_google.js purchaseKind) — الأرقام نفسها بالشراء من السيرفر، والكارت بيتسمّى بيه
+    test('نوع «الطلب» من السيرفر: الشراء (أساسي أو «كل التحويلات») = كروت «مشتريات» زي Meta وSnapchat، ومفيش شراء أو رد قديم = «تحويلات» زي الأول', function () {
+      var kinds = ['purchase-primary', 'purchase-all', 'conversion', undefined, 'purchase', '__proto__', 'hasOwnProperty', 5].map(function (o) {
+        var x = googleExtra({ orders: o });
+        return x.orders + '/' + x.resultKey;
+      });
+      eq(kinds, ['purchase-primary/purchase', 'purchase-all/purchase', 'conversion/conversion', 'conversion/conversion', 'conversion/conversion',
+        'conversion/conversion', 'conversion/conversion', 'conversion/conversion']);
+      var buy = googleExtra({ orders: 'purchase-primary' });
+      var adC = transformGoogleRows(adRows, plat, DAYS_X, 'SAR', null, null, null, null, null, null, buy)[0];
+      var camp = { id: '21', name: 'PMax', status: 'ENABLED', primaryStatus: 'ELIGIBLE' };
+      var pm = transformGooglePmax([{ campaign: camp, segments: { date: KEYS[5] }, metrics: { costMicros: String(80 * M), conversions: 2, conversionsValue: 200 } }],
+        null, DAYS_X, 'SAR', null, null, null, null, null, buy)[0];
+      eq([adC.resultKey, adC.results, pm.resultKey, pm.results], ['purchase', 14, 'purchase', 2], 'the numbers come already as purchases from the server');
+      eq(transformGoogleRows(adRows, plat, DAYS_X, 'SAR')[0].resultKey, 'conversion', 'an old caller with no extra: conversions as before');
+      eq(withLang('ar', function () { return t('res.' + adC.resultKey); }), 'مشتريات', 'the same word as Meta and Snapchat');
+    });
+    // وفي الملخص: كروت Google بالطلبات مبتتعدّش تاني في «نتائج غير المبيعات» — كان «الطلبات ٨» فوق و«٨ تحويلات» تحتها (الملاحظة ١٣٣)
+    test('كروت Google بالطلبات مبتتعدّش في «نتائج غير المبيعات»، والحساب اللي على «التحويل» بيتعدّ فيه زي الأول', function () {
+      var keep = { c: candidates, p: period };
+      var mk = function (kind) {
+        return Object.assign(transformGoogleRows(adRows, plat, DAYS_X, 'SAR', null, null, null, null, null, null, googleExtra({ orders: kind }))[0], { source: 'google:1234567890' });
+      };
+      try {
+        period = { preset: 'last7' };
+        var head = t('dx.otherResults', { p: periodLabel(), list: '§' }).split('§')[0];
+        var other = function () { return storeLines(['google']).filter(function (l) { return l.text && l.text.indexOf(head) === 0; }).map(function (l) { return l.text; }); };
+        candidates = [mk('purchase-primary')];
+        eq(other(), [], 'orders are not «other results»');
+        candidates = [mk('conversion')];
+        eq(other(), [t('dx.otherResults', { p: periodLabel(), list: DX.listText(resultTexts({ conversion: 14 })) })], 'a non-store account: its conversions, as before');
+      } finally { candidates = keep.c; period = keep.p; }
+    });
+    // صفحة الإعدادات زي المحرك: اللي معروض هو اللي بيتطبّق (ui.js scopeSet)
+    test('صفحة الإعدادات: حساب Google كروته بالطلبات بيعرض حد «التحويل» المحفوظ في خانة الطلب — والسجل نفسه مبيتغيّرش', function () {
+      var keep = { c: candidates, us: userSet, st: userSetState, pend: settingsPending };
+      var card = function (kind) { return { id: 'g-7-9', source: 'google:123', resultKey: kind, results: 1, spend: 10, currency: 'SAR' }; };
+      try {
+        useSettings({}, {}, true, { 'google:123': { maxCost: { conversion: 20 }, maxCostCur: 'SAR' } });
+        settingsPending = {};
+        candidates = [card('purchase')];
+        eq(scopeSet('google:123').maxCost, { conversion: 20, purchase: 20 });
+        eq(ownAcct('google:123').maxCost, { conversion: 20 }, 'the saved record is untouched (no database change)');
+        candidates = [card('conversion')];
+        eq(scopeSet('google:123').maxCost, { conversion: 20 }, 'conversion cards: no order box');
+        candidates = [];
+        eq(scopeSet('google:123').maxCost, { conversion: 20 }, 'cards still loading: the saved record as is');
+      } finally { candidates = keep.c; userSet = keep.us; userSetState = keep.st; settingsPending = keep.pend; }
     });
     // نص الإعلانات اللي مش بحث (api/_google.js adText): كروت التطبيقات والاتصال كانت كلها «Google #رقم» في حساب حقيقي
     test('عنوان الإعلان: نص الإعلانات اللي مش بحث، ثم الاسم، ثم اسم المجموعة — والرقم آخر حاجة', function () {
@@ -1127,14 +1176,18 @@
         }).then(function () { return out; });
       };
       return run().then(function (out) {
-        var storeQ = queries.filter(function (x) { return x.indexOf('conversion_attribution_event_type') > -1; });
+        // الحساب هنا مفيهوش شراء (لا إجراء شراء ولا صفوف شراء — الملاحظة ١٣٣): الكروت على «التحويل» زي الأول، و«الأقرب للمتجر» بيتطلب
+        // تاني من غير فئة الشراء بعد ما ده بان (الستة بالشراء اتطلبوا جنب الباقي — أغلب حسابات المتاجر فيها شراء)
+        eq(out.orders, 'conversion');
+        eq(queries.filter(function (x) { return x.indexOf('conversion_attribution_event_type') > -1 && x.indexOf("conversion_action_category = 'PURCHASE'") > -1; }).length, 6, 'the purchase variant went out first');
+        var storeQ = queries.filter(function (x) { return x.indexOf('conversion_attribution_event_type') > -1 && x.indexOf('conversion_action_category') < 0; });
         // ستة: الإعلانات وPMax للنافذة اليومية، ونفسهم لمجموع الفترة (آخر ٧ أيام بتتجاب لوحدها من ١٠ أكتوبر ٢٠٢٦)، ونفسهم
         // للفترة يوم بيوم (٣ نوفمبر ٢٠٢٦ — تقييم الإعلان والحملة على أيام الفترة)
         eq(storeQ.length, 6, 'ads + PMax for the daily window, for the period total and for the period day by day');
         eq(storeQ.filter(function (x) { return /FROM ad_group_ad/.test(x) && /segments.date, segments.conversion_attribution_event_type/.test(x); }).length, 2, 'ads: the week and the period by day');
         eq(storeQ.filter(function (x) { return /FROM campaign/.test(x) && /segments.date, segments.conversion_attribution_event_type/.test(x); }).length, 2, 'PMax: the week and the period by day');
         // وأرقام المنصة لحملات PMax يوم بيوم للنافذة وللفترة
-        eq(queries.filter(function (x) { return /FROM campaign/.test(x) && x.indexOf('conversion_attribution_event_type') < 0 && /segments\.date,/.test(x); }).length, 2, 'PMax platform rows by day: week and period');
+        eq(queries.filter(function (x) { return /FROM campaign/.test(x) && x.indexOf('conversion_attribution_event_type') < 0 && x.indexOf('conversion_action_category') < 0 && /segments\.date,/.test(x); }).length, 2, 'PMax platform rows by day: week and period');
         // التدقيق الشامل ٢٦ نوفمبر ٢٠٢٦: النوع والمدة بيتطلبوا ومبيتفلتروش في WHERE — الفلترة في الكود (storeRow) والفجوات (storeGaps)
         ok(storeQ.every(function (x) {
           return /segments\.conversion_attribution_event_type, segments\.conversion_lag_bucket/.test(x) && x.indexOf("= 'INTERACTION'") < 0 &&
@@ -1152,6 +1205,150 @@
         restore();
         eq([out.ads.length, out.storeMetrics, out.storePmax, out.storeUncovered, out.adTexts], [1, null, null, [], {}], 'ads still load, no comparison, no texts');
       }, function (e) { restore(); throw e; });
+    });
+    // الملاحظة ١٣٣ (٣٠ نوفمبر ٢٠٢٦): «الطلب» في كروت Google = الشراء زي ملخص المتجر (google-diagnosis.js) وMeta وSnapchat — كان «التحويلات»
+    // الأساسية بأي فئة (إضافة للسلة أو تسجيل لو اتعملت أساسية)
+    testAsync('السيرفر — Google (١٣٣): الطلب = الشراء — استعلام شراء أخ لكل تكلفة، الأساسي أو «كل التحويلات»، الحساب من غير شراء زي الأول، وفشل الشراء خطأ واضح', function () {
+      var realFetch = window.fetch, hadProcess = 'process' in window, prevProcess = window.process, queries = [], ctl = {};
+      window.process = { env: { GOOGLE_CLIENT_ID: 'cid' } };
+      var rows = function (results) { return json([{ results: results }]); };
+      var bad = function () { return Promise.resolve({ ok: false, status: 400, json: function () { return Promise.resolve({ error: { message: 'bad purchase query' } }); } }); };
+      var pmCamp = { id: '55', name: 'PMax', status: 'ENABLED', primaryStatus: 'ELIGIBLE' };
+      var segOf = function (i, cat, type, lag) { return { date: KEYS[i], conversionActionCategory: cat, conversionAttributionEventType: type, conversionLagBucket: lag }; };
+      var m4 = function (c, a, v, av) { return { conversions: c, allConversions: a, conversionsValue: v, allConversionsValue: av }; };
+      window.fetch = function (url, opts) {
+        if (String(url).indexOf('tokeninfo') > -1) return json({ aud: 'cid', scope: 'https://www.googleapis.com/auth/adwords' });
+        var q = JSON.parse(opts.body).query, sec = !!ctl.secondary;
+        queries.push(q);
+        if (/FROM conversion_action /.test(q)) return ctl.actionFail ? bad() : rows(ctl.action ? [{ conversionAction: { id: '1' } }] : []);
+        var cat = q.indexOf('conversion_action_category') > -1, seg = q.indexOf('conversion_attribution_event_type') > -1;
+        if (cat && seg) {
+          if (/FROM campaign/.test(q)) return rows([]);
+          // نقرة خلال يوم (في «الأقرب للمتجر») + ظهور (مصنّف ومش في «الأقرب للمتجر») + إضافة للسلة رجعت رغم الفلتر (مبتتحسبش)
+          return rows([
+            Object.assign({ segments: segOf(5, 'PURCHASE', 'INTERACTION', 'LESS_THAN_ONE_DAY'), metrics: m4(sec ? 0 : 3, 4, sec ? 0 : 300, 400) }, who),
+            Object.assign({ segments: segOf(5, 'PURCHASE', 'IMPRESSION', 'ONE_TO_TWO_DAYS'), metrics: m4(sec ? 0 : 1, 1, sec ? 0 : 100, 100) }, who),
+            Object.assign({ segments: segOf(5, 'ADD_TO_CART', 'INTERACTION', 'LESS_THAN_ONE_DAY'), metrics: m4(7, 7, 0, 0) }, who)
+          ]);
+        }
+        if (cat) {
+          if (ctl.periodBuyFail && q.indexOf("BETWEEN '" + KEYS[1] + "'") > -1) return bad();
+          if (/FROM campaign/.test(q)) {
+            if (ctl.pmaxBuyFail) return bad();
+            return rows(ctl.noBuys ? [] : [{ campaign: { id: '55' }, segments: { date: KEYS[5], conversionActionCategory: 'PURCHASE' }, metrics: m4(sec ? 0 : 5, 6, sec ? 0 : 500, 600) }]);
+          }
+          if (ctl.buyFail) return bad();
+          return rows(ctl.noBuys ? [] : [
+            Object.assign({ segments: { date: KEYS[5], conversionActionCategory: 'PURCHASE' }, metrics: m4(sec ? 0 : 3, 4, sec ? 0 : 300, 400) }, who),
+            // شراء في يوم مفيهوش صف تكلفة للإعلان (يوم ٤): بيرجع صف بصرف صفر عشان الطلب ميضيعش
+            Object.assign({ segments: { date: KEYS[4], conversionActionCategory: 'PURCHASE' }, metrics: m4(sec ? 0 : 1, 1, sec ? 0 : 100, 100) }, who),
+            Object.assign({ segments: { date: KEYS[5], conversionActionCategory: 'ADD_TO_CART' }, metrics: m4(9, 9, 0, 0) }, who)
+          ]);
+        }
+        if (seg) return rows(/FROM campaign/.test(q) ? [] : [Object.assign({ segments: { date: KEYS[5], conversionAttributionEventType: 'INTERACTION', conversionLagBucket: 'LESS_THAN_ONE_DAY' }, metrics: { conversions: 6, conversionsValue: 600 } }, who)]);
+        if (q.indexOf('ad_group_ad.ad.name') > -1) return rows(adRows);
+        if (q.indexOf('app_ad.headlines') > -1) return rows([]);
+        if (q.indexOf('FROM ad_group_ad') > -1) return rows(plat);
+        if (q.indexOf("advertising_channel_type = 'PERFORMANCE_MAX'") > -1) {
+          return rows([{ campaign: pmCamp, segments: { date: KEYS[5] }, metrics: { costMicros: String(80 * M), conversions: 8, conversionsValue: 800 } }]);
+        }
+        return rows([]);
+      };
+      var restore = function () { window.fetch = realFetch; if (hadProcess) window.process = prevProcess; else delete window.process; };
+      var run = function (body, set) {
+        var out = null, code = 200;
+        ctl = set || {};
+        queries = [];
+        var res = { setHeader: function () {}, status: function (c) { code = c; return this; }, json: function (b) { out = b; return this; }, end: function () {} };
+        return import('/api/google-ads-fetch.js').then(function (m) {
+          return m.default({ method: 'POST', headers: {}, body: Object.assign({ accessToken: 'tok-orders', customerId: '1234567890' }, body || {}) }, res);
+        }).then(function () { return { code: code, out: out }; });
+      };
+      // صفوف الإعلان بالأيام: [التاريخ، الصرف بالمايكرو، الطلبات، القيمة]
+      var days = function (list) { return (list || []).map(function (r) { return [r.segments && r.segments.date, String(r.metrics.costMicros), r.metrics.conversions, r.metrics.conversionsValue]; }); };
+      var buyQ = function () { return queries.filter(function (x) { return x.indexOf('conversion_action_category') > -1 && x.indexOf('conversion_attribution_event_type') < 0; }); };
+      var classicStore = function () { return queries.filter(function (x) { return x.indexOf('conversion_attribution_event_type') > -1 && x.indexOf('conversion_action_category') < 0; }); };
+      // ١) إجراء شراء مفعّل وشراء أساسي: الكروت بالشراء الأساسي بس (الإضافة للسلة برّه)، ونفس التكلفة
+      return run({}, { action: true }).then(function (r) {
+        var out = r.out;
+        eq([r.code, out.orders], [200, 'purchase-primary']);
+        eq(days(out.metrics), [[KEYS[5], String(100 * M), 3, 300], [KEYS[6], String(50 * M), 0, 0], [KEYS[4], '0', 1, 100]],
+          'purchases replace conversions on the same ad and day; a purchase on a day with no cost row comes back with zero spend');
+        eq([out.pmax.length, out.pmax[0].metrics.costMicros, out.pmax[0].metrics.conversions, out.pmax[0].metrics.conversionsValue, out.pmax[0].campaign.name], [1, String(80 * M), 5, 500, 'PMax']);
+        // مجاميع الفترة من أيام الشراء: صفين للإعلان نفسه (التكرار) = الأول بالمجموع والتاني صفر
+        eq(out.periodMetrics.map(function (x) { return [x.metrics.costMicros, x.metrics.conversions, x.metrics.conversionsValue]; }),
+          [[String(100 * M), 4, 400], [String(50 * M), 0, 0]], 'period totals from the purchase days, never doubled');
+        eq(days(out.periodDaily), [[KEYS[5], String(100 * M), 3, 300], [KEYS[6], String(50 * M), 0, 0], [KEYS[4], '0', 1, 100]]);
+        // «الأقرب للمتجر» بالشراء: النقرة خلال يوم بس (٣)، والإضافة للسلة اتشالت
+        eq(out.storeMetrics.map(function (x) { return [x.segments.conversionActionCategory, x.metrics.conversions, x.metrics.conversionsValue]; }), [['PURCHASE', 3, 300]]);
+        // الفجوة على الطلبات: الإعلان ٤ بالمنصة و٤ مصنّفة (نقرة وظهور) = مفيش؛ PMax ٥ طلبات ومفيش صفوف مقسّمة = فجوة بالطلبات (مش ٨ تحويلات)
+        eq(out.storeUncovered, [{ k: '55', p: 5, c: 0, a: 0 }]);
+        var bq = buyQ();
+        eq(bq.length, 4, 'ads and PMax, the week and the period: ' + bq.join(' || '));
+        ok(bq.every(function (x) { return x.indexOf("segments.conversion_action_category = 'PURCHASE'") > -1 && /metrics\.all_conversions, metrics\.conversions_value, metrics\.all_conversions_value/.test(x) && x.indexOf('cost_micros') < 0 && /segments\.date,/.test(x); }), bq[0]);
+        eq(bq.filter(function (x) { return /FROM campaign/.test(x) && x.indexOf("advertising_channel_type = 'PERFORMANCE_MAX'") > -1; }).length, 2, 'PMax purchases: PMax campaigns only');
+        var action = queries.filter(function (x) { return /FROM conversion_action /.test(x); });
+        eq(action, ["SELECT conversion_action.id FROM conversion_action WHERE conversion_action.category = 'PURCHASE' AND conversion_action.status = 'ENABLED' LIMIT 1"]);
+        eq(classicStore().length, 0, 'no second round for a purchase account');
+        // ٢) الشراء إجراء ثانوي (الأساسي صفر): من «كل التحويلات» زي الملخص
+        return run({}, { action: true, secondary: true });
+      }).then(function (r) {
+        var out = r.out;
+        eq(out.orders, 'purchase-all');
+        eq(days(out.metrics), [[KEYS[5], String(100 * M), 4, 400], [KEYS[6], String(50 * M), 0, 0], [KEYS[4], '0', 1, 100]]);
+        eq([out.pmax[0].metrics.conversions, out.pmax[0].metrics.conversionsValue], [6, 600]);
+        eq(out.storeMetrics.map(function (x) { return x.metrics.conversions; }), [4]);
+        // ٣) إجراء شراء مفعّل ومفيش ولا عملية شراء: صفر طلبات (مش الإضافة للسلة)، من الأساسي
+        return run({}, { action: true, noBuys: true });
+      }).then(function (r) {
+        eq([r.out.orders, days(r.out.metrics)], ['purchase-primary', [[KEYS[5], String(100 * M), 0, 0], [KEYS[6], String(50 * M), 0, 0]]], 'zero orders, not the other conversions');
+        // ٤) مفيش إجراء شراء ولا صفوف شراء (حساب مش متجر): «التحويل» زي الأول، و«الأقرب للمتجر» بيتطلب تاني من غير الفئة
+        return run({}, { action: false, noBuys: true });
+      }).then(function (r) {
+        var out = r.out;
+        eq([out.orders, days(out.metrics)], ['conversion', [[KEYS[5], String(100 * M), 10, 1000], [KEYS[6], String(50 * M), 4, 400]]]);
+        eq([classicStore().length, out.storeMetrics.map(function (x) { return x.metrics.conversions; })], [6, [6]], 'the classic store rows, asked after');
+        eq(out.pmax[0].metrics.conversions, 8);
+        // ٥) إجراء الشراء مش معروف (استعلامه فشل) وفيه شراء في الصفوف: شراء
+        return run({}, { actionFail: true });
+      }).then(function (r) {
+        eq(r.out.orders, 'purchase-primary');
+        // ٦) شراء الأسبوع للإعلانات فشل والحساب فيه إجراء شراء (أو مش معروف): خطأ Google واضح بدل «تحويلات» في مكان الطلبات
+        return run({}, { action: true, buyFail: true });
+      }).then(function (r) {
+        eq([r.code, r.out.error], [400, 'bad purchase query']);
+        return run({}, { actionFail: true, buyFail: true });
+      }).then(function (r) {
+        eq(r.code, 400, 'unknown action and no purchase rows: an error too');
+        // …ومفيش إجراء شراء أصلاً: «التحويل» زي الأول من غير خطأ
+        return run({}, { action: false, buyFail: true });
+      }).then(function (r) {
+        eq([r.code, r.out.orders], [200, 'conversion']);
+        // ٧) شراء PMax فشل: حملات PMax بملاحظة الفشل (زي فشل صرفها)، والإعلانات بالطلبات
+        return run({}, { action: true, pmaxBuyFail: true });
+      }).then(function (r) {
+        eq([r.code, r.out.orders, r.out.pmax, r.out.pmaxError, r.out.storePmax], [200, 'purchase-primary', null, 'bad purchase query', null]);
+        eq(r.out.metrics[0].metrics.conversions, 3);
+        // ٨) مقارنة الفترة: نفس نوع الكروت من الأداة — من غير استعلام إجراء الشراء، والنوع زي ما اتبعت حتى لو الصفوف بتقول غيره
+        return run({ orders: 'purchase-all' }, { action: false });
+      }).then(function (r) {
+        eq([r.out.orders, r.out.metrics[0].metrics.conversions], ['purchase-all', 4]);
+        eq(queries.filter(function (x) { return /FROM conversion_action /.test(x); }).length, 0, 'no action query when the tool says the kind');
+        return run({ orders: 'conversion' }, { action: true });
+      }).then(function (r) {
+        eq([r.out.orders, r.out.metrics[0].metrics.conversions, buyQ().length, classicStore().length], ['conversion', 10, 0, 6], 'conversion: no purchase queries at all');
+        // نوع مش من الأنواع = السيرفر بيحدد
+        return run({ orders: 'purchase-everything' }, { action: true });
+      }).then(function (r) {
+        eq(r.out.orders, 'purchase-primary');
+        // ٩) شراء الفترة فشل لوحده (الإعلانات وPMax): الفترة كلها كأنها فشلت — ملاحظة «تعذّر تحميل الفترة» زي الأول، مش «تحويلات» جوه كروت الطلبات
+        return run({ period: { preset: 'custom', since: KEYS[1], until: KEYS[3] } }, { action: true, periodBuyFail: true });
+      }).then(function (r) {
+        var out = r.out;
+        eq([r.code, out.orders, out.periodMetrics, out.periodDaily, out.storePeriodMetrics, out.storePeriodDaily, out.pmaxPeriod, out.pmaxPeriodDaily],
+          [200, 'purchase-primary', null, null, null, null, null, null]);
+        eq([out.metrics[0].metrics.conversions, out.pmax[0].metrics.conversions], [3, 5], 'the week still in orders');
+      }).then(restore, function (e) { restore(); throw e; });
     });
     // (١٣٤) رد ناجح فيه خطأ في نص البث أو مش مقروء: خطأ واضح بدل صفوف ناقصة من غير ما حد يعرف
     testAsync('السيرفر: searchStream بخطأ في نص البث أو برد مش مقروء = خطأ ٥٠٢ مش صفوف ناقصة', function () {
@@ -1222,6 +1419,14 @@
           return rows([{ changeEvent: { changeDateTime: '2026-11-20 10:00:00', changeResourceType: 'AD_GROUP_AD', resourceChangeOperation: 'UPDATE',
             changeResourceName: 'customers/1/adGroupAds/22~33', changedFields: 'status', newResource: { adGroupAd: { status: 'PAUSED' } } } }]);
         }
+        // الشراء يوم بيوم (الملاحظة ١٣٣): الإعلان شراء ثانوي بس (٢ من «كل التحويلات»)، والحملة شراء أساسي واحد
+        if (q.indexOf('conversion_action_category') > -1) {
+          if (/FROM ad_group_ad/.test(q)) {
+            return rows([{ adGroup: { id: '22' }, adGroupAd: { ad: { id: '33' } }, segments: { date: '2026-11-18', conversionActionCategory: 'PURCHASE' },
+              metrics: { conversions: 0, allConversions: 2, conversionsValue: 0, allConversionsValue: 90 } }]);
+          }
+          return rows([{ campaign: { id: '55' }, segments: { date: '2026-11-19', conversionActionCategory: 'PURCHASE' }, metrics: { conversions: 1, allConversions: 1, conversionsValue: 70, allConversionsValue: 70 } }]);
+        }
         if (/FROM ad_group_ad/.test(q)) {
           return rows([{ adGroup: { id: '22' }, adGroupAd: { ad: { id: '33' } }, segments: { date: '2026-11-18' }, metrics: { costMicros: '12500000', conversions: 1, conversionsValue: 40 } },
             { adGroup: { id: '99' }, adGroupAd: { ad: { id: '33' } }, segments: { date: '2026-11-18' }, metrics: { costMicros: '99000000' } }]);
@@ -1249,6 +1454,17 @@
       }).then(function (r) {
         eq(r.out.daily, { '22-33': { '2026-11-18': { spend: 12.5, results: 1, sales: 40 } }, '55': { '2026-11-19': { spend: 7, results: 0, sales: 0 } } }, 'only the keys asked, in currency units');
         ok(queries.some(function (x) { return /ad_group_ad\.ad\.id IN \(33\)/.test(x); }) && queries.some(function (x) { return /campaign\.id IN \(55\)/.test(x); }), queries.join(' || '));
+        eq(queries.filter(function (x) { return x.indexOf('conversion_action_category') > -1; }).length, 0, 'no kind from the tool (or conversion): no purchase queries');
+        // نوع كروت الحساب (الملاحظة ١٣٣): الأيام بالشراء بنفس التعريف — «كل التحويلات» للثانوي، والأساسي للأساسي
+        queries.length = 0;
+        return call({ action: 'daily', since: '2026-11-18', until: '2026-11-19', adKeys: ['22-33'], campaignIds: ['55'], orders: 'purchase-all' });
+      }).then(function (r) {
+        eq(r.out.daily, { '22-33': { '2026-11-18': { spend: 12.5, results: 2, sales: 90 } }, '55': { '2026-11-19': { spend: 7, results: 1, sales: 70 } } }, 'purchases, all conversions');
+        ok(queries.some(function (x) { return /FROM ad_group_ad/.test(x) && x.indexOf("conversion_action_category = 'PURCHASE'") > -1 && /ad_group_ad\.ad\.id IN \(33\)$/.test(x); }) &&
+          queries.some(function (x) { return /FROM campaign/.test(x) && x.indexOf("conversion_action_category = 'PURCHASE'") > -1 && /campaign\.id IN \(55\)$/.test(x); }), queries.join(' || '));
+        return call({ action: 'daily', since: '2026-11-18', until: '2026-11-19', adKeys: ['22-33'], campaignIds: ['55'], orders: 'purchase-primary' });
+      }).then(function (r) {
+        eq(r.out.daily, { '22-33': { '2026-11-18': { spend: 12.5, results: 0, sales: 0 } }, '55': { '2026-11-19': { spend: 7, results: 1, sales: 70 } } }, 'purchases, primary only');
         return call({ action: 'daily', since: '2026-08-01', until: '2026-11-19', adKeys: ['22-33'] });
       }).then(function (r) {
         eq(r.code, 400, 'more than 93 days');
@@ -1299,8 +1515,18 @@
         return Promise.all([googleDailyMoney('1234567890', ['22-33'], ['55'], '2026-11-18', '2026-11-19'), googleDailyMoney('1234567890', ['bad'], [], '2026-11-18', '2026-11-19')]);
       }).then(function (r) {
         var b = posts[0].body;
-        eq([b.action, b.adKeys, b.campaignIds, b.since, b.until, b.loginCustomerId], ['daily', ['22-33'], ['55'], '2026-11-18', '2026-11-19', '9999999999'], 'the daily request');
+        eq([b.action, b.adKeys, b.campaignIds, b.since, b.until, b.loginCustomerId, b.orders], ['daily', ['22-33'], ['55'], '2026-11-18', '2026-11-19', '9999999999', 'conversion'],
+          'the daily request — no cards loaded yet: conversions');
         eq(r, [{ '22-33': { '2026-11-18': { spend: 1, results: 0, sales: 0 } } }, null], 'days by key, or null on a failure');
+        // نوع كروت الحساب بيتبعت (الملاحظة ١٣٣): أرقام الأيام بنفس تعريف الكارت
+        googleOrders['1234567890'] = 'purchase-all';
+        posts.length = 0;
+        return googleDailyMoney('1234567890', ['22-33'], [], '2026-11-18', '2026-11-19').then(function () {
+          delete googleOrders['1234567890'];
+          eq(posts[0].body.orders, 'purchase-all', 'the cards\' own kind');
+          return r;
+        }, function (e) { delete googleOrders['1234567890']; throw e; });
+      }).then(function (r) {
         window.apiPost = function () { return Promise.reject(new Error('down')); };
         return googleDailyMoney('1234567890', ['22-33'], [], '2026-11-18', '2026-11-19');
       }).then(function (r) {
@@ -3474,6 +3700,28 @@
         eq(asked, [], 'the old account\'s reloaders ask nothing');
         dxReloaders.google(); cmpLoaders.google();
         eq(asked, ['dx:992', 'cmp:992'], 'the new account\'s do');
+        restore();
+      }, function (e) { restore(); throw e; });
+    });
+    // الملاحظة ١٣٣: نوع الطلب من رد الإعلانات بيتحفظ للحساب — المقارنة وأرقام الأيام بيتطلبوا بيه (loadGoogleCompare وgoogleDailyMoney)
+    testAsync('Google: نوع «الطلب» من رد الإعلانات بيتحفظ للحساب والكروت بيه، ورد من غيره = «التحويل»', function () {
+      var realFetch = window.fetch, prevDx = window.loadGoogleDiagnosis, prevCmp = window.loadGoogleCompare;
+      var restore = function () { window.fetch = realFetch; window.loadGoogleDiagnosis = prevDx; window.loadGoogleCompare = prevCmp; delete googleOrders['993']; delete googleOrders['994']; };
+      var payload = function (orders) { return { ads: [], metrics: [], periodMetrics: null, pmax: rows, pmaxPeriod: null, pmaxError: null, orders: orders, range: { since: KEYS[0], until: KEYS[6] } }; };
+      window.loadGoogleDiagnosis = function () {}; window.loadGoogleCompare = function () {};
+      accountInfo['google:993'] = { currency: 'SAR' }; accountInfo['google:994'] = { currency: 'SAR' };
+      sessionTokens.google = { token: 'tok', expiresAt: Date.now() + 3600000 };
+      googleAccessToken = 'tok';
+      window.fetch = fakeFetch(payload('purchase-all'));
+      loadGoogleAdsForAccount('993');
+      return tick().then(tick).then(function () {
+        eq(googleOrders['993'], 'purchase-all');
+        eq(candidates.filter(function (c) { return c.source === 'google:993'; }).map(function (c) { return c.resultKey; }), ['purchase', 'purchase'], 'the PMax cards say orders');
+        window.fetch = fakeFetch(payload(undefined));
+        loadGoogleAdsForAccount('994');
+        return tick().then(tick);
+      }).then(function () {
+        eq([googleOrders['994'], candidates.filter(function (c) { return c.source === 'google:994'; }).map(function (c) { return c.resultKey; })], ['conversion', ['conversion', 'conversion']], 'an old reply');
         restore();
       }, function (e) { restore(); throw e; });
     });
@@ -6142,6 +6390,21 @@
       eq(PauseProofAlerts.acctKey('meta', 'act_9'), 'meta:act_9', 'the key is the tool\'s own source');
       eq(PauseProofAlerts.settingsForAccount(null, 'meta', 'SAR', DX.pegRate), {}, 'no record: start values');
       eq(PauseProofAlerts.settingsForAccount({ all: { maxCost: { lead: 30 } } }, 'meta', 'USD', DX.pegRate).maxCost, { lead: 30 }, 'an old record without a currency: as is');
+    });
+    // الملاحظة ١٣٣ (٣٠ نوفمبر ٢٠٢٦): الطلب في Google بقى الشراء — حساب متجر حدّه محفوظ لـ«التحويل» بس كان هيفقد حده وتنبيهاته العاجلة
+    test('المحرك: حد «التحويل» في حساب Google بيسري على الطلب لحد ما يتكتب حد للطلب نفسه — Google بس، وبعد التحويل لعملة الحساب', function () {
+      var f = function (us, p, cur) { return PauseProofAlerts.settingsForAccount(us, p, cur, DX.pegRate, '123').maxCost; };
+      var conv = { acct: { 'google:123': { maxCost: { conversion: 20 }, maxCostCur: 'SAR' }, 'meta:123': { maxCost: { conversion: 20 }, maxCostCur: 'SAR' } } };
+      eq(f(conv, 'google', 'SAR'), { conversion: 20, purchase: 20 }, 'the conversion limit covers orders');
+      eq(f(conv, 'google', 'USD'), { conversion: 5.3333, purchase: 5.3333 }, 'converted to the account currency first');
+      eq(f(conv, 'meta', 'SAR'), { conversion: 20 }, 'Google only');
+      eq(f({ acct: { 'google:123': { maxCost: { conversion: 20, purchase: 35 } } } }, 'google', 'SAR'), { conversion: 20, purchase: 35 }, 'an order limit of its own wins');
+      eq(f({ acct: { 'google:123': { maxCost: { lead: 9 } } } }, 'google', 'SAR'), { lead: 9 }, 'nothing to carry');
+      eq(f({ plat: { google: { maxCost: { conversion: 12 } } } }, 'google', 'SAR'), { conversion: 12, purchase: 12 }, 'old platform start values too');
+      eq([PauseProofAlerts.orderCostOf('google', null), PauseProofAlerts.orderCostOf('google', [1]), PauseProofAlerts.orderCostOf('snapchat', { conversion: 3 })],
+        [null, [1], { conversion: 3 }]);
+      // والمحرك بيقراه: الحد بيوصل لإعدادات الحكم (mergeSettings) تحت نوع الطلب
+      eq(PauseProofAlerts.mergeSettings(PauseProofAlerts.settingsForAccount(conv, 'google', 'SAR', DX.pegRate, '123')).maxCost.purchase, 20);
     });
     // مراجعة ٣١ أكتوبر: «كل الحسابات» فيها حدود حملات كل الحسابات مع بعض — الحد كان ٥٠٠ والزيادة بتضيع في صمت
     test('حد قوائم الحدود ٢٬٠٠٠ في المحرك زي السيرفر، ورفض السيرفر بسببه بيتقال بوضوح', function () {
@@ -15146,6 +15409,22 @@
         reply = function (b) { return { ok: true, data: { ads: [], metrics: [], periodMetrics: [], period: { since: shiftKey(b.period.since, 1), until: b.period.until }, range: { since: KEYS[0], until: KEYS[6] } } }; };
         loadGoogleCompare('123', { timeZone: 'UTC', currency: 'SAR' }, 't');
         eq(cmpOf(gg).state, 'failed', 'the server cut the range: another range is not a comparison');
+        // نوع الطلب (الملاحظة ١٣٣): المقارنة بتتطلب بنوع كروت الحساب، ورد بنوع تاني = مفيش مقارنة (طلبات قصاد تحويلات مش مقارنة)
+        var cmpReply = function (kindOf) {
+          return function (b) { return { ok: true, data: { ads: [row('7', '9')], metrics: [], periodMetrics: [tot('7', '9', { costMicros: String(70 * M), conversions: 2, conversionsValue: 200 })],
+            storeMetrics: [], storePeriodMetrics: [tot('7', '9', { conversions: 2, conversionsValue: 180 })], pmax: [], pmaxPeriod: [], orders: kindOf(b.orders),
+            period: { since: b.period.since, until: b.period.until }, range: { since: KEYS[0], until: KEYS[6] } } }; };
+        };
+        googleOrders['123'] = 'purchase-primary';
+        try {
+          sent.length = 0;
+          reply = cmpReply(function () { return 'purchase-all'; });
+          loadGoogleCompare('123', { timeZone: 'UTC', currency: 'SAR' }, 't');
+          eq([sent[0].orders, cmpOf(gg).state], ['purchase-primary', 'failed'], 'asked with the cards\' own kind; another kind in the reply = no comparison');
+          reply = cmpReply(function (asked) { return asked; });
+          loadGoogleCompare('123', { timeZone: 'UTC', currency: 'SAR' }, 't');
+          eq(cmpOf(gg).state, 'ok', 'the same kind: compared');
+        } finally { delete googleOrders['123']; }
       } finally {
         Object.keys(keep).forEach(function (k) { window[k] = keep[k]; });
         if (saved.g) cmpStore['google:123'] = saved.g; else delete cmpStore['google:123'];

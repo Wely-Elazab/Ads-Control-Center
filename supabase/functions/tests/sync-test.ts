@@ -3670,8 +3670,8 @@ async function googleWorld() {
   st.store_connections = [await linkRow('google', 'g-sealed-1', RUN_U, { login_customer_id: G_MCC })];
   // hidden = الربط مبقاش شايف حساب المتجر في القائمة؛ diagFail = التقرير وقع؛ list = حساب المتجر مش في القائمة لأن جزء منها فشل عند Google
   // (errors) أو لأنه مقفول على Google Ads (inactive)؛ adsErr = رمز خطأ ٤٠٣ من Google للإعلانات؛ workerAuth = Google رفضت الربط وقت التجديد؛
-  // broken = صفحة هبوط الإعلان g1 بترجّع ٤٠٤؛ periodOff = أرقام فترة الملخص رجعت بمدى غير اللي اتطلب
-  const ctl: { hidden?: boolean; diagFail?: boolean; list?: 'errors' | 'inactive'; adsErr?: string; workerAuth?: boolean; broken?: boolean; periodOff?: boolean } = {};
+  // broken = صفحة هبوط الإعلان g1 بترجّع ٤٠٤؛ periodOff = أرقام فترة الملخص رجعت بمدى غير اللي اتطلب؛ orders = نوع الطلب في رد الإعلانات (الملاحظة ١٣٣)
+  const ctl: { hidden?: boolean; diagFail?: boolean; list?: 'errors' | 'inactive'; adsErr?: string; workerAuth?: boolean; broken?: boolean; periodOff?: boolean; orders?: string } = {};
   const eng = await engineFiles();
   const rest = fakeRest(st, {
     digest_claim: () => { const a = claims.shift(); return a ? [a] : []; },
@@ -3706,9 +3706,9 @@ async function googleWorld() {
         // فترة الملخص: أرقامها لكل إعلان (٧٠٠ و٣٥ تحويل للكويسين، و٣٢٠ من غير تحويلات للمهدر) والمدى نفسه
         const M = 1000000, sum = (id: string, spend: number, buys: number) => ({ adGroup: { id: 'ag1' }, adGroupAd: { ad: { id } }, metrics: { costMicros: String(spend * M), conversions: buys, conversionsValue: buys * 60 } });
         return wrap(googleRunPayload({ periodMetrics: [sum('g1', 700, 35), sum('g2', 700, 35), sum('gw', 320, 0)],
-          period: { since: ctl.periodOff ? RUN_KEYS[0] : p.period.since, until: p.period.until } }));
+          period: { since: ctl.periodOff ? RUN_KEYS[0] : p.period.since, until: p.period.until }, ...(ctl.orders ? { orders: ctl.orders } : {}) }));
       }
-      if (body.endpoint === 'google-ads-fetch') return wrap(googleRunPayload());
+      if (body.endpoint === 'google-ads-fetch') return wrap(googleRunPayload(ctl.orders ? { orders: ctl.orders } : {}));
       return json({ error: 'unexpected', code: 'SERVER' }, 500);
     }
     return eng(url) || json({ message: 'unexpected ' + url }, 500);
@@ -3812,6 +3812,31 @@ Deno.test('المُشغّل لحساب Google بربط المتجر (٤ب): بن
     const r6 = await runAll('runner-key');
     (w.st as any).store_accounts = realRest;
     assertEquals([r6.outcomes, w.mails.length - b6], [{ 'google:google-retry': 1 }, 0], 'a database hiccup is a retry');
+  });
+});
+// الملاحظة ١٣٣ (٣٠ نوفمبر ٢٠٢٦): الطلب في Google = الشراء (نوع السيرفر في رد الإعلانات — Live/api/_google.js purchaseKind). البريد بنفس دوال
+// الأداة (google.js googleExtra)، وحد «التحويل» المحفوظ قبلها بيسري على الطلب (alerts.js orderCostOf) — الحساب ده كان هيفقد حده
+Deno.test('المُشغّل لحساب Google (١٣٣): الكروت بالطلبات من نوع السيرفر — المهدر عاجل «من غير مشتريات»، وسطر التكلفة «لكل عملية شراء» بحد «التحويل» المحفوظ قبلها', async () => {
+  await withGoogleWorld(async (w) => {
+    w.ctl.orders = 'purchase-primary';
+    w.st.user_settings = [{ user_id: RUN_U, settings: { acct: { ['google:' + G_ACC]: { maxCost: { conversion: 20 } } } } }];
+    w.claim();
+    const r1 = await runAll('runner-key');
+    assertEquals(r1.outcomes, { 'google:ok': 1 }, 'log: ' + w.errs.join(' | '));
+    const q1 = w.st.digest_outbox.filter((r) => r.kind === 'urgent' && r.period === '');
+    assertEquals(q1.length ? q1[0].payload.fresh.map((a: any) => a.code) : [], ['waste'], 'the wasting ad is urgent with the carried limit');
+    const said = JSON.stringify(q1[0].payload.fresh);
+    assert(/مشتريات|عملية شراء/.test(said) && !/تحويل/.test(said), 'purchases, not conversions: ' + said.slice(0, 400));
+    w.st.digest_outbox = [];
+    fixedClock('2026-11-22T07:05:00.000Z');
+    w.st.user_digest_accounts[0].checked_at = '2026-11-22T06:50:00.000Z';
+    w.claim(false, '2026-11-15..2026-11-21');
+    const r2 = await runAll('runner-key');
+    assertEquals(r2.outcomes, { 'google:ok': 1 }, 'log: ' + w.errs.join(' | '));
+    const sec = w.st.digest_outbox.filter((r) => r.kind === 'summary')[0];
+    assert(sec && sec.payload.sum && sec.payload.sum.composed, 'the summary section: ' + JSON.stringify(w.st.digest_outbox).slice(0, 300));
+    assertEquals(sec.payload.sum.composed.costCmp, 'التكلفة مقابل الحد الذي حددته (١٥–٢١ نوفمبر): ٢٥ ر.س لكل عملية شراء (حدك ٢٠ ر.س).',
+      'per order, with the limit written for conversions before');
   });
 });
 Deno.test('المُشغّل لحساب Google (٤ب): مقفول على Google Ads = من غير «انقطع» وسطر «لم نستطع قراءة» في الملخص؛ جزء من القائمة فشل = نعيد بعدين؛ Google رفضت الوصول للحساب أو الربط = «انقطع ربط متجرك»', async () => {
