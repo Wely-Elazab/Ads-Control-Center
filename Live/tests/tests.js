@@ -1690,7 +1690,7 @@
         var view = mk(6, { maxCost: { purchase: 50 } });
         var v = view.alerts.filter(function (a) { return a.adId === 'W' && /^waste/.test(a.code); })[0];
         eq([v.code, v.level, v.atRisk, v.money.kind], ['waste-week', 'critical', true, 'waste']);
-        ok(/وتنسب له المنصة ٦ مشتريات، ولا يدخل ذلك في الحكم لأنه لا يوجد دليل كافٍ على أن الإعلان مصدره/.test(v.detail), v.detail);
+        ok(/والمنصة تنسب له ٦ مشتريات، وهذا ما يدخل في الحكم لأنه ما فيه دليل كافي إن الإعلان هو مصدره/.test(v.detail), v.detail);
         ok(view.summary.atRisk.SAR > 0, 'counted as waste');
         // من غير أقصى تكلفة: «مهم» وسببه بيقول إن تحديدها بيخلّيه عاجل
         var nm = mk(6).alerts.filter(function (a) { return a.adId === 'W' && /^waste/.test(a.code); })[0];
@@ -1706,8 +1706,8 @@
         var dry = function (r) { return r.alerts.filter(function (a) { return a.adId === 'W' && /^waste/.test(a.code); })[0]; };
         var v = dry(engine([w, ad('X', { daily: steady(20) }), ad('Y', { daily: steady(20) })]));
         ok(v && v.level === 'warning', v ? v.level : 'none');
-        ok(/مبلغ ٣٦٠ ر\.س خلال آخر ٦ أيام دون أي مشتريات/.test(v.detail), v.detail);   // نافذة الاختبارات القديمة: ٦ أيام مكتملة + النهارده
-        ok(/وتنسب له المنصة ٧ مشتريات، ولا يدخل ذلك في الحكم/.test(v.detail), v.detail);
+        ok(/صرف ٣٦٠ ر\.س خلال آخر ٦ أيام بدون ولا مشتريات/.test(v.detail), v.detail);   // نافذة الاختبارات القديمة: ٦ أيام مكتملة + النهارده
+        ok(/والمنصة تنسب له ٧ مشتريات، وهذا ما يدخل في الحكم/.test(v.detail), v.detail);
         ok(/لم تحدد أقصى تكلفة لكل عملية شراء/.test(v.levelWhy), v.levelWhy);
         // وإعلان تاني جاب طلب واحد بس (مش كفاية لمتوسط ولا ليه قيمة): التنبيه كان بيختفي خالص
         var v2 = dry(engine([w, ad('Z', { daily: steady(20), res: [0, 0, 0, 1, 0, 0, 0] }), ad('Y', { daily: steady(20) })]));
@@ -1731,10 +1731,10 @@
       };
       withLang('ar', function () {
         var late = acctAlert(stopped, tzAt(18)), morning = acctAlert(stopped, tzAt(8)), live = acctAlert(spending, tzAt(18)), noTz = acctAlert(stopped, null);
-        ok(/توقفت بالفعل/.test(late.detail) && /مساءً/.test(late.detail) && /١٠٠ ر\.س يومياً/.test(late.detail), late.detail);
-        ok(!/توقفت بالفعل/.test(morning.detail), 'morning: ' + morning.detail);
-        ok(!/توقفت بالفعل/.test(live.detail), 'still spending: ' + live.detail);
-        ok(!/توقفت بالفعل/.test(noTz.detail), 'no time zone');
+        ok(/وقفت فعلاً/.test(late.detail) && /مساءً/.test(late.detail) && /١٠٠ ر\.س يومياً/.test(late.detail), late.detail);
+        ok(!/وقفت فعلاً/.test(morning.detail), 'morning: ' + morning.detail);
+        ok(!/وقفت فعلاً/.test(live.detail), 'still spending: ' + live.detail);
+        ok(!/وقفت فعلاً/.test(noTz.detail), 'no time zone');
       });
     });
     test('المرات والأيام: «٧ مرات» و«٤٫٥ مرة» و«منذ ١٠٠ يوم»', function () {
@@ -1757,18 +1757,18 @@
     test('نصوص التنبيهات: «لم يحقق أي…» بدل «٠ … فقط»، و«دون أي عملاء محتملين»، و«٧ مرات»', function () {
       var base = [ad('g1', { daily: steady(100), res: steady(5), key: 'lead' }), ad('g2', { daily: steady(100), res: steady(5), key: 'lead' })];
       var drop = details(engine(base.concat([ad('d1', { daily: steady(100), res: [5, 5, 5, 5, 5, 0, 4], key: 'lead' })])), 'd1');
-      ok(drop.indexOf('لم يحقق') > -1 && drop.indexOf('أي عملاء محتملين') > -1 && drop.indexOf('٠') === -1, drop);
+      ok(drop.indexOf('ما جاب ولا عملاء محتملين') > -1 && drop.indexOf('٠') === -1, drop);
       // ولا نتيجة طول الأسبوع = الحكم على الأسبوع كله — «كان يكفي لنحو» بمتوسط باقي الإعلانات (المراجعة الثانية للمرحلة ٥): باقيها
       // ١٥٠٠ ÷ ٧٠ ≈ ٢١٫٤ (مساعد الاختبار بيحسب إنفاق النهارده في الإجمالي)، فـ٦٠٠ ÷ ٢١٫٤ ≈ ٢٨ — كان ٢٠ والإعلان نفسه جوّه المتوسط
       // (٢١٠٠ ÷ ٧٠ = ٣٠). المنصوب مع ١١–٩٩
       // الكل في حملة واحدة: مفيش حملة تانية تختلف عنها، فالمرجع الحساب كله (التدقيق العميق — تجميع جزئي)
       var waste = details(engine(base.concat([ad('w1', { daily: steady(100), res: steady(0), key: 'lead' })])), 'w1');
-      ok(waste.indexOf('دون أي عملاء محتملين') > -1 && waste.indexOf('لنحو ٢٨ عميلاً محتملاً') > -1 && waste.indexOf('باقي إعلاناتك') > -1, waste);
+      ok(waste.indexOf('بدون ولا عملاء محتملين') > -1 && waste.indexOf('لحوالي ٢٨ عميلاً محتملاً') > -1 && waste.indexOf('باقي إعلاناتك') > -1, waste);
       // نتائج قبل كده في الأسبوع ويومين من غير = قاعدة آخر يومين (٢٠٠ ÷ ~٢٣ ≈ ٩ — المجرور بعد ٣–١٠)
       var dry2 = details(engine(base.concat([ad('w2', { daily: steady(100), res: [5, 5, 5, 5, 0, 0, 0], key: 'lead' })])), 'w2');
-      ok(dry2.indexOf('خلال آخر يومين') > -1 && dry2.indexOf('نحو ٩ عملاء محتملين') > -1, dry2);
+      ok(dry2.indexOf('آخر يومين') > -1 && dry2.indexOf('حوالي ٩ عملاء محتملين') > -1, dry2);
       var fat = details(engine(base.concat([ad('f1', { daily: steady(100), res: steady(5), key: 'lead', freq: 7, age: 120 })])), 'f1');
-      ok(fat.indexOf('نحو ٧ مرات') > -1 && fat.indexOf('منذ ١٢٠ يوماً') > -1, fat);
+      ok(fat.indexOf('حوالي ٧ مرات') > -1 && fat.indexOf('من ١٢٠ يوماً') > -1, fat);
     });
   });
 
@@ -1840,7 +1840,7 @@
       withLang('ar', function () {
         ok(fl && fl.level === 'warning' && fl.levelWhy === t('lv.why.cap.fatigue'), fl ? fl.level + ' | ' + fl.levelWhy : 'le: ' + codesOf(r, 'le'));
         var host = q.byAd.hu.issues.filter(function (i) { return i.code === 'cpr'; })[0];
-        ok(host && host.level === 'warning' && !q.byAd.hu.issues.some(function (i) { return i.code === 'fatigue'; }) && /وشاهد الشخص نفسه هذا الإعلان نحو/.test(host.detail),
+        ok(host && host.level === 'warning' && !q.byAd.hu.issues.some(function (i) { return i.code === 'fatigue'; }) && /ونفس الشخص شاف هذا الإعلان حوالي/.test(host.detail),
           'hu: ' + codesOf(q, 'hu') + ' | ' + (host ? host.detail : ''));
       });
     });
@@ -1854,7 +1854,7 @@
       // (٩٧) عدد مش صفر: «حقق … أمس عمليتي شراء فقط مقابل متوسط ١٠ يومياً» — جملته (al.drop.d) مكانتش بتتطلب في أي اختبار
       var lowTwo = ad('lt', { daily: steady(100), res: [10, 10, 10, 10, 10, 2, 4] });
       var d2 = withLang('ar', function () { return issuesOf(engine(baseAccount().concat([lowTwo])), 'lt').filter(function (i) { return i.code === 'drop'; })[0]; });
-      ok(d2 && d2.level === 'warning' && /أمس عمليتي شراء فقط مقابل متوسط ١٠ يومياً/.test(d2.detail), d2 ? d2.detail : 'no drop alert');
+      ok(d2 && d2.level === 'warning' && /أمس عمليتي شراء بس مقابل متوسط ١٠ يومياً/.test(d2.detail), d2 ? d2.detail : 'no drop alert');
     });
     test('يومين من غير نتائج في إعلان أرخص من متوسط الحساب ونتائجه قليلة = مش هدر', function () {
       var lumpy = ad('lw', { daily: steady(10), res: [2, 1, 2, 1, 0, 0, 1] });
@@ -1931,7 +1931,7 @@
       ok(us && us.level === 'info' && us.quiet, 'quiet FYI note');
       eq([r.byAd.low.health, r.byAd.low.pending], ['pending', 'underspend']);
       eq(withLang('ar', function () { return t('pend.underspend.t'); }), 'يأخذ إنفاقاً قليلاً');
-      ok(/لا يأخذ إنفاقاً كافياً/.test(us.title) && /وحقق عملية شراء واحدة/.test(us.detail), us.detail);
+      ok(/ما ياخذ صرف كافي/.test(us.title) && /وجاب عملية شراء واحدة/.test(us.detail), us.detail);
       var fresh = ad('fresh', { daily: [0, 0, 0, 0, 2, 2, 0], res: [0, 0, 0, 0, 1, 0, 0], age: 2 });
       eq(engine(baseAccount().concat([fresh])).byAd.fresh.health, 'pending', 'still learning');
     });
@@ -1989,8 +1989,8 @@
     test('«{n} إعلاناً غيره» مع ١١ فأكثر في دمج المجموعة (مش «إعلاناً أخرى»)، و«٣ إعلانات غيره»', function () {
       withLang('ar', function () {
         var eleven = t('al.setMerge', { n: '١١', ads: I18N.noun(11, 'n.ad'), names: 'x' }), three = t('al.setMerge', { n: '٣', ads: I18N.noun(3, 'n.ad'), names: 'x' });
-        ok(/١١ إعلاناً غيره عليها الملاحظة نفسها/.test(eleven) && !/أخرى/.test(eleven), eleven);
-        ok(/٣ إعلانات غيره عليها الملاحظة نفسها/.test(three), three);
+        ok(/١١ إعلاناً غيره عليها نفس الملاحظة/.test(eleven) && !/أخرى/.test(eleven), eleven);
+        ok(/٣ إعلانات غيره عليها نفس الملاحظة/.test(three), three);
       });
     });
     test('إعلان مبيعات بيكسب على إنفاق قليل (طلبين وعائد فوق المستهدف) = «فرصة» وقراءة مبدئية، مش «يحتاج إلى تحسين»', function () {
@@ -1999,7 +1999,7 @@
       var base = [ad('sa', { daily: steady(100), res: [2, 2, 2, 2, 2, 2, 1], sales: steady(400), cid: 'ka' }), ad('sb', { daily: steady(100), res: [2, 2, 2, 2, 2, 2, 1], sales: steady(400), cid: 'kb' })];
       var r = withLang('ar', function () { return engine(base.concat([win])); });
       var w = issuesOf(r, 'win').filter(function (i) { return i.code === 'underspend-win'; })[0];
-      ok(w && w.level === 'opportunity' && w.quiet && /نتائج جيدة بإنفاق قليل/.test(w.title), w ? w.title : list(r, 'win'));
+      ok(w && w.level === 'opportunity' && w.quiet && /نتائج جيدة بصرف قليل/.test(w.title), w ? w.title : list(r, 'win'));
       eq([r.byAd.win.health, r.byAd.win.pending], ['pending', 'prelimAbove']);
       ok(!issuesOf(r, 'win').some(function (i) { return i.code === 'underspend'; }), 'not «needs improvement»');
     });
@@ -2229,9 +2229,9 @@
       var stopped = function (id) { return ad(id, { daily: [100, 100, 100, 100, 100, 100, 0], active: false, pausedLevel: 'account' }); };
       withLang('ar', function () {
         var two = detail([stopped('a1'), stopped('a2')]), one = detail([stopped('a1')]), three = detail([stopped('a1'), stopped('a2'), stopped('a3')]);
-        ok(two.indexOf('إعلانان في ') === 0 && two.indexOf('كانا يُنفقان') > 0 && two.indexOf('ثم توقفا') > 0, 'two: ' + two);
-        ok(one.indexOf('إعلان واحد في ') === 0 && one.indexOf('كان يُنفق') > 0 && one.indexOf('ثم توقف ') > 0, 'one: ' + one);
-        ok(three.indexOf('٣ إعلانات في ') === 0 && three.indexOf('كانت تُنفق') > 0 && three.indexOf('ثم توقفت') > 0, 'three, as before: ' + three);
+        ok(two.indexOf('إعلانين في ') === 0 && two.indexOf('كانوا يصرفون') > 0 && two.indexOf('وبعدها وقفوا') > 0, 'two: ' + two);
+        ok(one.indexOf('إعلان واحد في ') === 0 && one.indexOf('كان يصرف') > 0 && one.indexOf('وبعدها وقف ') > 0, 'one: ' + one);
+        ok(three.indexOf('٣ إعلانات في ') === 0 && three.indexOf('كانت تصرف') > 0 && three.indexOf('وبعدها وقفت') > 0, 'three, as before: ' + three);
       });
       withLang('en', function () { ok(detail([stopped('a1')]).indexOf('1 ad in ') === 0 && detail([stopped('a1')]).indexOf(' was spending') > 0, 'English singular'); });
     });
@@ -2326,8 +2326,8 @@
       var mk = function (store) { return withLang('ar', function () { return engine(baseAccount().concat([ad('sv', { daily: steady(40), plat: { results: 3, sales: 0 }, baseStore: store })]), {}, { maxCost: { purchase: 20 } }); }); };
       var pick = function (r) { return r.byAd.sv.issues.filter(function (i) { return i.code === 'waste-week'; })[0]; };
       var st = pick(mk(true)), clk = pick(mk(false));
-      ok(st && st.level === 'critical' && /لأننا لا نحتسب إلا ما يسجّله متجرك/.test(st.detail) && !/دليل كافٍ على أن الإعلان مصدره/.test(st.detail), st ? st.title + ' — ' + st.detail : list(mk(true), 'sv'));
-      ok(clk && clk.level === 'critical' && /لا يوجد دليل كافٍ على أن الإعلان مصدره/.test(clk.detail), clk ? clk.detail : list(mk(false), 'sv'));
+      ok(st && st.level === 'critical' && /لأننا ما نحسب إلا اللي يسجّله متجرك/.test(st.detail) && !/دليل كافي إن الإعلان هو مصدره/.test(st.detail), st ? st.title + ' — ' + st.detail : list(mk(true), 'sv'));
+      ok(clk && clk.level === 'critical' && /ما فيه دليل كافي إن الإعلان هو مصدره/.test(clk.detail), clk ? clk.detail : list(mk(false), 'sv'));
     });
     // قاعدة ٦ أكتوبر (وقرار صاحب المنتج ١٥ نوفمبر ٢٠٢٦ — التدقيق الشامل ٩٣): نص العميل اللي بيقارن رقمنا برقم المنصة ميذكرش النقر ولا
     // المشاهدة ولا السحب ولا نوافذ النسب، وبيقول «يثبت أنها جاءت من الإعلان». المرور التالي (٩٤): ٩ من الـ ١١ نص اللي اتعادت صياغتها في ٩٣
@@ -2341,7 +2341,7 @@
       withLang('en', function () { keys.forEach(function (k) { var s = t(k); if (s === k || /\bclick|\bview|\bswipe|attribution window/i.test(s)) bad.push('en ' + k + ': ' + s); }); });
       eq(bad, []);
       withLang('ar', function () {
-        ok(/يثبت أنها جاءت من هذا الإعلان/.test(t('cmp.note')) && /لا يثبت/.test(t('dx.head.noProven')) && /لا يوجد دليل كافٍ على أن الإعلان مصدره/.test(t('al.platView')),
+        ok(/يثبت أنها جاءت من هذا الإعلان/.test(t('cmp.note')) && /لا يثبت/.test(t('dx.head.noProven')) && /ما فيه دليل كافي إن الإعلان هو مصدره/.test(t('al.platView')),
           'the approved framing («يثبت أنها جاءت من هذا الإعلان»)');
       });
     });
@@ -2362,7 +2362,9 @@
       var r = withLang('ar', function () { return engine(baseAccount().concat([ad('x', { daily: steady(60), res: [3, 0, 0, 0, 0, 0, 0], freq: 7 })]), {}, { maxCost: { purchase: 20 } }); });
       var p = perfOf(r, 'x');
       eq(p.length, 1, list(r, 'x'));
-      ok(p[0].level === 'critical' && /شاهد الشخص نفسه هذا الإعلان/.test(p[0].detail) && p[0].metrics.indexOf('frequency') > -1, p[0].code + ': ' + p[0].detail);
+      ok(p[0].level === 'critical' && /نفس الشخص شاف هذا الإعلان/.test(p[0].detail) && p[0].metrics.indexOf('frequency') > -1, p[0].code + ': ' + p[0].detail);
+      // «صرف بدون نتائج آخر ٣ أيام» فيه جملة المبلغ بلغة المالك («كان يكفي… لحوالي ٩ عمليات شراء») — طفرة ٣٠ نوفمبر ٢٠٢٦: حذفها كان بيعدّي
+      ok(/^«[^»]+» صرف .+ آخر ٣ أيام بدون ولا مشتريات\. والحد اللي حددته لكل عملية شراء .+، يعني هذا الصرف كان يكفي، بهذه التكلفة، لحوالي /.test(p[0].detail), 'the 3-day money reference: ' + p[0].detail);
       eq(health(r, 'x'), 'review');
       eq(r.alerts.filter(function (a) { return a.adId === 'x'; }).length, 1, 'once in the alert list');
     });
@@ -2454,7 +2456,7 @@
         ad('z2', { daily: steady(300), res: [2, 2, 2, 1, 1, 1, 0], sales: [900, 900, 900, 0, 0, 0, 0] })];
       var mix = withLang('ar', function () { return engine(ads); });
       var l2 = mix.byAd.z2.issues.filter(function (i) { return i.code === 'loss'; })[0];
-      ok(l2 && /ولم يحقق أي مبيعات في آخر ٣ أيام رغم إنفاق ٩٠٠ ر\.س/.test(l2.detail), l2 ? l2.detail : list(mix, 'z2'));
+      ok(l2 && /وما جاب أي مبيعات آخر ٣ أيام مع إنه صرف ٩٠٠ ر\.س/.test(l2.detail), l2 ? l2.detail : list(mix, 'z2'));
       // إعلان مالوش ولا بيعة في أي يوم مكتمل مش «إعلان مبيعات» أصلاً (anyDone) — بيتحكم عليه بتكلفة النتيجة
       var none = withLang('ar', function () { return engine([ads[0], ads[1], ad('z', { daily: steady(300), res: steady(2), sales: steady(0) })]); });
       ok(!none.byAd.z.issues.some(function (i) { return i.code === 'loss'; }), list(none, 'z'));
@@ -2475,7 +2477,7 @@
       var inList = r.alerts.filter(function (a) { return a.adsetId === 's2' && a.code === 'cpr'; });
       eq(inList.length, 1);
       eq((inList[0].setMerged || []).length, 2);
-      ok(/إعلانان آخران/.test(inList[0].detail) && /المجموعة الإعلانية/.test(inList[0].advice), inList[0].detail);
+      ok(/إعلانين ثانيين/.test(inList[0].detail) && /المجموعة الإعلانية/.test(inList[0].advice), inList[0].detail);
       // مجموعة فيها إعلان واحد عليه تنبيه: من غير دمج
       ok(!r.alerts.some(function (a) { return a.adsetId === 's1' && a.setMerged; }));
     });
@@ -2488,9 +2490,9 @@
         var a = withLang(lang || 'ar', function () { return engine(ads, {}, { maxCost: { lead: 30 } }); }).alerts.filter(function (x) { return x.adsetId === 's9' && x.setMerged; })[0];
         return a ? a.detail.slice(a.detail.indexOf(lang === 'en' ? ' One more' : ' ومعه')) : 'none';
       };
-      ok(/^ ومعه في المجموعة الإعلانية نفسها إعلان آخر عليه الملاحظة نفسها \(«⁨Ad m1⁩»\)/.test(mk(2)), mk(2));
-      ok(/«⁨Ad m3⁩» وإعلان آخر\)/.test(mk(5)) && /^ ومعه في المجموعة الإعلانية نفسها ٤ إعلانات غيره/.test(mk(5)), mk(5));
-      ok(/«⁨Ad m3⁩» وإعلانان آخران\)/.test(mk(6)), mk(6));
+      ok(/^ ومعه في نفس المجموعة الإعلانية إعلان ثاني عليه نفس الملاحظة \(«⁨Ad m1⁩»\)/.test(mk(2)), mk(2));
+      ok(/«⁨Ad m3⁩» وإعلان ثاني\)/.test(mk(5)) && /^ ومعه في نفس المجموعة الإعلانية ٤ إعلانات غيره/.test(mk(5)), mk(5));
+      ok(/«⁨Ad m3⁩» وإعلانين ثانيين\)/.test(mk(6)), mk(6));
       ok(/«⁨Ad m3⁩» و٣ إعلانات غيرها\)/.test(mk(7)), mk(7));
       ok(/«⁨Ad m3⁩» و١١ إعلاناً غيرها\)/.test(mk(15)), mk(15));
       ok(!/و١ غيرها/.test(mk(5)), 'not «و١ غيرها»');
@@ -2590,9 +2592,9 @@
       eq([top('emg').code, top('emg').level], ['waste-week', 'critical'], list(r, 'emg'));
       eq(top('mon').level, 'critical', list(r, 'mon'));
       // عائده ×٢٠ فوق المستهدف بس الطلب بـ٣٠ والحد ٢٠ بـ٤ طلبات: أقصى التكلفة لوحدها عاجل
-      ok(top('cost').code === 'cost-max' && top('cost').level === 'critical' && !/أقل من المستهدف/.test(top('cost').detail), top('cost').code + ' ' + top('cost').level + ' ' + top('cost').detail);
+      ok(top('cost').code === 'cost-max' && top('cost').level === 'critical' && !/أقل من الهدف|أقل من المستهدف/.test(top('cost').detail), top('cost').code + ' ' + top('cost').level + ' ' + top('cost').detail);
       // والخطين مع بعض على إعلان واحد (pc: ×٣ تحت المستهدف وطلبه بـ٣٨): الخسارة هي المضيف وجملة التكلفة جوّاها
-      ok(top('pc').detail.indexOf('أعلى من أقصى تكلفة حددتها') > -1, top('pc').detail);
+      ok(top('pc').detail.indexOf('أعلى من الحد اللي حددته') > -1, top('pc').detail);
       // نفس التكلفة بطلبين بعد ٦٠ (ضعف الحد أو أكتر): عاجل — من غير استثناء «طلب تالت كان هينزّلها» (قرار صاحب المنتج، الجولة الرابعة)
       ok(top('near').code === 'cost-max' && top('near').level === 'critical', top('near').code + ' ' + top('near').level + ' ' + top('near').levelWhy);
       // ٣٠ بس (بين أقصى التكلفة وضعفها): «مهم» وسببه بيقول إمتى يبقى عاجل
@@ -2743,7 +2745,7 @@
       ok(has(r, 'n2', 'waste-new', 'warning') && health(r, 'n2') === 'improve', list(r, 'n2'));
       // المبلغ أيام مكتملة (لحد أمس) — والجملة بتقول كده (مراجعة المرحلة ٤ ر٦٨)
       var n2 = withLang('ar', function () { return engine(baseAccount().concat([ad('n2', { daily: [0, 0, 0, 0, 0, 200, 100], age: 1 })])); }).byAd.n2.issues.filter(function (i) { return i.code === 'waste-new'; })[0];
-      ok(n2 && n2.detail.indexOf('منذ بدايته حتى أمس') > -1, n2 ? n2.detail : 'no issue');
+      ok(n2 && n2.detail.indexOf('من بدايته حتى أمس') > -1, n2 ? n2.detail : 'no issue');
     });
     test('نشط ومصرفش = «لم يُحكم بعد» مش «جيد»', function () {
       var r = engine(baseAccount().concat([ad('idle', { daily: steady(0) })]));
@@ -2833,7 +2835,7 @@
       // ١٨ طلباً بعائد ×٠٫٢٥ في الأسبوع (خسارة بدليل)، وآخر ٣ أيام من غير ولا بيعة بإنفاق ٩٠٠
       var z = ad('z3', { daily: steady(300), res: [6, 6, 6, 0, 0, 0, 0], sales: [150, 150, 150, 0, 0, 0, 0], cid: 'kz' });
       var i = withLang('ar', function () { return engine(salesBase().concat([z])); }).byAd.z3.issues.filter(function (k) { return k.code === 'loss'; })[0];
-      ok(i && /ولم يحقق أي مبيعات في آخر ٣ أيام رغم إنفاق ٩٠٠ ر\.س/.test(i.detail), i ? i.detail : 'no loss');
+      ok(i && /وما جاب أي مبيعات آخر ٣ أيام مع إنه صرف ٩٠٠ ر\.س/.test(i.detail), i ? i.detail : 'no loss');
     });
     test('الحساب كله نزل أمس: نزول الإعلان «للعلم» بسبب الحساب، مش «وصول ضعيف» على كل إعلان لوحده', function () {
       var mk = function (id, cid) { return ad(id, { daily: [100, 100, 100, 100, 100, 10, 10], res: [5, 5, 5, 5, 5, 1, 1], cid: cid }); };
@@ -2847,7 +2849,7 @@
     test('إنفاق الحساب نازل من يومين: «في آخر يومين» والمتوسط من الأيام اللي قبلهم، مش «أمس فقط»', function () {
       var mk = function (id, cid) { return ad(id, { daily: [100, 100, 100, 100, 20, 20, 5], res: steady(1), cid: cid }); };
       var a = withLang('ar', function () { return engine([mk('d1', 'c1'), mk('d2', 'c2')]); }).alerts.filter(function (x) { return x.code === 'acct-drop'; })[0];
-      ok(a && /في آخر يومين إلى نحو ٤٠ ر\.س يومياً، مقابل متوسط ٢٠٠ ر\.س/.test(a.detail) && /−٨٠٪/.test(a.detail), a ? a.detail : 'no acct-drop');
+      ok(a && /نزل آخر يومين لحوالي ٤٠ ر\.س يومياً، مقابل متوسط ٢٠٠ ر\.س/.test(a.detail) && /−٨٠٪/.test(a.detail), a ? a.detail : 'no acct-drop');
     });
     test('إعلان كان بيصرف أقل من ١٪ من إنفاق الحساب يومياً: مفيش «كان ينفق نحو ٠ ر.س» ولا «وصول ضعيف»', function () {
       var tiny = ad('tn', { daily: [0.4, 0.4, 0.4, 0.4, 0.4, 0, 0], cid: 'c9' });
@@ -2934,7 +2936,7 @@
       // إنفاق الحساب ٢٠٠ ر.س يومياً (baseAccount)، والمتبقي ١٠٠ ر.س = نص يوم
       var near = codes(engine(baseAccount(), META({ spendCap: 150000, amountSpent: 140000 })).alerts, 'spend-cap-near')[0];
       // (١٠٢) «لا يكفي يوماً كاملاً» — كانت «يكفي نحو أقل من يوم»
-      ok(near && near.level === 'critical' && /لا يكفي يوماً كاملاً/.test(near.detail) && !/نحو أقل من يوم/.test(near.detail) && /٩٣٪/.test(near.detail), near && near.detail);
+      ok(near && near.level === 'critical' && /ما يكفي يوم كامل/.test(near.detail) && !/(نحو|حوالي) أقل من يوم/.test(near.detail) && /٩٣٪/.test(near.detail), near && near.detail);
       var far = codes(engine(baseAccount(), META({ spendCap: 10000000, amountSpent: 9100000 })).alerts, 'spend-cap-near')[0];
       eq(far && far.level, 'warning', 'the rest lasts ~45 days');
       eq(codes(engine(baseAccount(), META({ spendCap: 10000000, amountSpent: 5000000 })).alerts, 'spend-cap-near').length, 0);
@@ -2966,7 +2968,7 @@
       ok(buy.length === 1 && buy[0].code === 'checkout-off', JSON.stringify(buy));
       eq(run(day('28', 100, 70, 10, 5, 3), day('29', 40, 0, 0, 0, 0)).length, 0, 'today with too few clicks is not judged');
       var today = run(day('28', 100, 70, 10, 5, 3), day('29', 80, 0, 0, 0, 0));
-      ok(today.length === 1 && /منذ بداية اليوم/.test(today[0].detail), JSON.stringify(today));
+      ok(today.length === 1 && /من بداية اليوم/.test(today[0].detail), JSON.stringify(today));
     });
     // التدقيق الشامل ١٥ نوفمبر ٢٠٢٦ (١٠٦): fmt.int في نصوص التنبيهات (الأداة والبريد) كان من غير فاصل الآلاف — «(٣٥٠٠)» والكارت «٣٬٥٠٠»
     test('الأعداد الكبيرة في نص التنبيه بفاصل الآلاف زي الكروت: «(٣٬٥٠٠)» و«(3,500)»', function () {
@@ -3000,7 +3002,7 @@
       ];
       var out = PauseProofAlerts.editAlerts(edits, ALERT_FMT, 'USD', 200);
       eq(out.length, 2);
-      ok(/رُفعت ميزانية المجموعة الإعلانية «Set A» اليومية/.test(out[0].detail) && out[0].detail.indexOf(money(10, 'USD')) > -1 && out[0].detail.indexOf(money(50, 'USD')) > -1 && /بواسطة Eslam/.test(out[0].detail), out[0].detail);
+      ok(/ميزانية المجموعة الإعلانية «Set A» اليومية ارتفعت/.test(out[0].detail) && out[0].detail.indexOf(money(10, 'USD')) > -1 && out[0].detail.indexOf(money(50, 'USD')) > -1 && /من Eslam/.test(out[0].detail), out[0].detail);
       ok(/تم إيقاف الحملة «Main»/.test(out[1].detail) && out[1].objectId === '4@2026-09-24T17:00:00', JSON.stringify(out[1]));
     });
     // التدقيق الشامل ١٥ نوفمبر ٢٠٢٦ (٩٧): مسارات نصوصها مكانتش بتتطلب في أي اختبار — خفض الميزانية الكبير، والميزانية الإجمالية،
@@ -3016,10 +3018,10 @@
       eq(out.map(function (a) { return a.code + ':' + a.level; }), ['big-edit:critical', 'big-edit:critical'], 'the small lifetime budget (5% of spend) raises nothing');
       withLang('ar', function () {
         eq(out[0].title, t('al.editDown.t'));
-        ok(out[0].detail.indexOf('خُفّضت ميزانية الحملة «') === 0 && / اليومية من /.test(out[0].detail) && out[0].detail.indexOf(money(60, 'USD')) > -1 &&
-          out[0].detail.indexOf(money(20, 'USD')) > -1 && /بواسطة Sara/.test(out[0].detail) && /٤٠٪/.test(out[0].detail), out[0].detail);
+        ok(out[0].detail.indexOf('ميزانية الحملة «') === 0 && / اليومية انخفضت من /.test(out[0].detail) && out[0].detail.indexOf(money(60, 'USD')) > -1 &&
+          out[0].detail.indexOf(money(20, 'USD')) > -1 && /من Sara/.test(out[0].detail) && /٤٠٪/.test(out[0].detail), out[0].detail);
         eq(out[0].advice, t('al.editDown.a'));
-        ok(out[1].title === t('al.editUp.t') && / الإجمالية من /.test(out[1].detail) && out[1].detail.indexOf(money(3000, 'USD')) > -1, out[1].detail);
+        ok(out[1].title === t('al.editUp.t') && / الإجمالية ارتفعت من /.test(out[1].detail) && out[1].detail.indexOf(money(3000, 'USD')) > -1, out[1].detail);
       });
       eq(out[0].objectId, '7@2026-09-25T10:00:00', 'one key per item and time (the e-mail sends it once)');
     });
@@ -3055,8 +3057,8 @@
     test('رابط معطّل: ٤٠٤ = صفحة غير موجودة، ومن غير رد = لا يستجيب، وأكتر من إعلان على نفس الرابط', function () {
       var out = PauseProofAlerts.linkAlerts([{ key: 'k1', url: 'https://shop.example/p/1', status: 404, ads: ['Ad 1', 'Ad 2', 'Ad 3'] }, { key: 'k2', url: 'https://gone.example/', status: 0, ads: ['Ad 9'] }], ALERT_FMT);
       // (١٠١) العدد بأرقام اللغة زي كل الأعداد — كان «(2)» جوه البريد العربي؛ و(١٠٧) رمز الخطأ كمان، زي «رمز ٥٠٣» في رسالة الواجهة
-      ok(out[0].code === 'link-broken' && out[0].objectId === 'k1' && /صفحة غير موجودة/.test(out[0].detail) && /وإعلانات أخرى \(٢\)/.test(out[0].detail) && /خطأ ٤٠٤/.test(out[0].detail), out[0].detail);
-      ok(/لا يستجيب/.test(out[1].detail), out[1].detail);
+      ok(out[0].code === 'link-broken' && out[0].objectId === 'k1' && /صفحة غير موجودة/.test(out[0].detail) && /وإعلانات ثانية \(٢\)/.test(out[0].detail) && /خطأ ٤٠٤/.test(out[0].detail), out[0].detail);
+      ok(/ما يستجيب/.test(out[1].detail), out[1].detail);
       // (٩٧) خطأ الخادم (5xx) اتكرر مرتين: بالرمز نفسه
       var srv = PauseProofAlerts.linkAlerts([{ key: 'k3', url: 'https://shop.example/x', status: 503, ads: ['Ad 5'] }], ALERT_FMT);
       ok(/موقعك يرد بخطأ \(رمز ٥٠٣\)/.test(srv[0].detail) && /في محاولتين/.test(srv[0].detail), srv[0].detail);
@@ -10069,7 +10071,7 @@
         var ads = baseAccount().concat([ad('w1', { daily: [0, 0, 0, 0, 12, 13, 0], res: steady(0), key: 'purchase' })]);
         var b = engine(ads).byAd.w1;
         var wi = b.issues.filter(function (i) { return /waste/.test(i.code || '') && i.level === 'warning'; })[0];
-        ok(wi && wi.detail.indexOf('لنحو عملية شراء واحدة') > -1 && wi.detail.indexOf('١ عملية') === -1, 'reads «عملية شراء واحدة»: ' + (wi ? wi.detail : b.basis));
+        ok(wi && wi.detail.indexOf('لحوالي عملية شراء واحدة') > -1 && wi.detail.indexOf('١ عملية') === -1, 'reads «عملية شراء واحدة»: ' + (wi ? wi.detail : b.basis));
       });
       withLang('en', function () { eq(I18N.countPhrase(2, 'purchase', String), '2 purchases'); eq(I18N.timesPhrase(2.6, String), '2.6×'); });
     });
@@ -11856,7 +11858,7 @@
       stop.active = false; stop.pausedLevel = 'rejected';
       var r = withLang('ar', function () { return engine([a8('p1', { daily: [50, 50, 50, 50, 50, 50, 50, 20], res: [2, 2, 2, 2, 2, 2, 2, 1] }), stop]); });
       var i = r.byAd.st.issues.filter(function (x) { return x.code === 'stopped'; })[0];
-      ok(i && i.detail.indexOf('٣٥ ر.س خلال آخر ٣ أيام واليوم') > -1, i ? i.detail : 'no alert');
+      ok(i && i.detail.indexOf('٣٥ ر.س آخر ٣ أيام واليوم') > -1, i ? i.detail : 'no alert');
     });
     // حساب برسائل رخيصة كتير وعملاء محتملين غاليين: الإنفاق زاد على العملاء المحتملين ونتائجهم زادت معاه بنفس النسبة
     test('زيادة إنفاق الحساب: النتائج بأنواعها بوحدة واحدة (كل نوع بمتوسط تكلفته) — مش عدد المحادثات + العملاء المحتملين', function () {
@@ -11892,7 +11894,7 @@
       var ads = [a8('x', { daily: [100, 100, 100, 100, 100, 100, 100, 40], res: [2, 2, 2, 2, 2, 2, 2, 1] }), a8('y', { daily: z8() })];
       var meta = { 'meta:act_1': { label: 'Meta — T', currency: 'SAR', timeZone: 'UTC', metaAccountStatus: 1, spendCapReached: false, spendCap: 1000000, amountSpent: 935000 } };
       var a = withLang('ar', function () { return engine(ads, meta); }).alerts.filter(function (x) { return x.code === 'spend-cap-near'; })[0];
-      ok(a && a.level === 'critical' && /نحو ٦ أيام/.test(a.detail), a ? a.level + ' | ' + a.detail : 'no alert');
+      ok(a && a.level === 'critical' && /حوالي ٦ أيام/.test(a.detail), a ? a.level + ' | ' + a.detail : 'no alert');
     });
     // (٩٧) حد الإنفاق قرب يخلص والحساب مصرفش ولا مليم في الأيام المكتملة: مفيش «يكفي نحو»، و«مهم» مش «عاجل» (al.capNear.dNoRate)
     test('حد الإنفاق ٩٥٪ والإنفاق صفر: «مهم» والمتبقي من غير «يكفي نحو …»', function () {
@@ -11907,9 +11909,9 @@
       var meta = { 'meta:act_1': { label: 'Meta — T', currency: 'SAR', timeZone: 'UTC', metaAccountStatus: 1, spendCapReached: false, spendCap: 1000000, amountSpent: 995000 } };
       var run = function (lang) { return withLang(lang, function () { return engine([ad('q', { daily: steady(100), res: steady(2) })], meta); }).alerts.filter(function (x) { return x.code === 'spend-cap-near'; })[0]; };
       var a = run('ar'), e = run('en');
-      ok(a && a.level === 'critical' && /والمتبقي ٥٠ ر\.س لا يكفي يوماً كاملاً بمتوسط إنفاقك الحالي/.test(a.detail) && !/نحو أقل من يوم/.test(a.detail), a ? a.detail : 'no alert');
+      ok(a && a.level === 'critical' && /والباقي ٥٠ ر\.س ما يكفي يوم كامل بمتوسط صرفك الحالي/.test(a.detail) && !/(نحو|حوالي) أقل من يوم/.test(a.detail), a ? a.detail : 'no alert');
       // ٩٩٫٥٪ = «٩٩٪» مش «١٠٠٪» والمتبقي ٥٠ ر.س في نفس الجملة
-      ok(a && /أنفق Meta — T ٩٩٪ من حد الإنفاق/.test(a.detail), a ? a.detail : 'no alert');
+      ok(a && /Meta — T صرف ٩٩٪ من حد الإنفاق/.test(a.detail), a ? a.detail : 'no alert');
       ok(e && /won't last a full day at your current spend/.test(e.detail) && !/about less than a day/.test(e.detail), e ? e.detail : 'no alert (en)');
     });
     // (٩٧) الحساب بلغ حد الإنفاق والإنفاق وقف النهارده بعد الضهر: «حتى الساعة ١٢ ظهراً» (al.cap.d وal.clock.noon مكانوش بيتطلبوا).
@@ -12177,7 +12179,7 @@
       var r = withLang('ar', function () { return engine(worstBest(), {}, { roasTarget: 6, maxCost: { purchase: 100 } }); });
       // تنبيه أداء واحد للإعلان (ISA-18.2): «٣ أيام دون مشتريات» والخسارة على الأسبوع جملة جوّاه — صاحب المنتج عايز يشوف كل سبب
       var w = r.byAd.Wst.issues.filter(function (i) { return i.level === 'critical'; })[0];
-      ok(w && /آخر ٣ أيام/.test(w.detail) && /أقل من المستهدف \(×٦\)/.test(w.detail), w ? w.title + ' | ' + w.detail : issuesOf(r, 'Wst'));
+      ok(w && /آخر ٣ أيام/.test(w.detail) && /أقل من الهدف \(×٦\)/.test(w.detail), w ? w.title + ' | ' + w.detail : issuesOf(r, 'Wst'));
       ok(r.byAd.Wst.health === 'review' && !/مبدئي/.test(r.byAd.Wst.basis || ''), r.byAd.Wst.health + ' | ' + r.byAd.Wst.basis);
       // الأحسن (٣ طلبات بعائد ×٢٫١ والمستهدف ×٦): تحت المستهدف بعد أكتر من ضعف التكلفة المسموحة = عاجل هو كمان (الحكم بحدودك —
       // ٢٥ أكتوبر؛ كان «مش عاجل» باحتمال الصدفة)
@@ -12269,14 +12271,14 @@
       ok(after && after.level === 'opportunity', after ? after.level + ' | ' + after.detail : issuesOf(r, 'sc'));
       eq([r.byAd.sc.health, !!r.byAd.sc.editTag], ['good', true]);
       // والاقتراح: استنى أثر التعديل قبل أي زيادة تانية — مش «زوّد ميزانيته» والميزانية اتضاعفت أمس
-      ok(after.advice.indexOf('انتظر حتى تكتمل ٣ أيام') === 0 && after.advice.indexOf('من ١٠ ر.س إلى ٢٠ ر.س') > -1, after.advice);
+      ok(after.advice.indexOf('انتظر حتى تكمل ٣ أيام') === 0 && after.advice.indexOf('من ١٠ ر.س إلى ٢٠ ر.س') > -1, after.advice);
     });
     test('انخفاض إنفاق الحساب: النص بيقول المتوسط اتحسب على كام يوم (٦ أيام قبل أمس — مش إنفاق الـ٧ أيام ÷ ٧)', function () {
       var ads = [a8('d1', { daily: [200, 200, 200, 200, 200, 200, 60, 10], res: [2, 2, 2, 2, 2, 2, 1, 0] }),
         a8('d2', { daily: [100, 100, 100, 100, 100, 100, 30, 5], res: [1, 1, 1, 1, 1, 1, 0, 0] })];
       var meta = { 'meta:act_1': { label: 'Meta — T', currency: 'SAR', timeZone: 'UTC', metaAccountStatus: 1, spendCapReached: false, spendCap: 0, amountSpent: 0 } };
       var a = withLang('ar', function () { return engine(ads, meta); }).alerts.filter(function (x) { return x.code === 'acct-drop'; })[0];
-      ok(a && /أمس ٩٠ ر\.س فقط مقابل متوسط ٣٠٠ ر\.س يومياً خلال ٦ أيام قبله \(−٧٠٪\)/.test(a.detail), a ? a.detail : 'no alert');
+      ok(a && /أمس كان ٩٠ ر\.س بس مقابل متوسط ٣٠٠ ر\.س يومياً خلال ٦ أيام قبله \(−٧٠٪\)/.test(a.detail), a ? a.detail : 'no alert');
       var en = withLang('en', function () { return engine(ads, meta); }).alerts.filter(function (x) { return x.code === 'acct-drop'; })[0];
       ok(en && /over the 6 days before/.test(en.detail), en ? en.detail : 'no en alert');
     });
