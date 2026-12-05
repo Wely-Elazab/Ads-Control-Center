@@ -12,9 +12,7 @@
   var SNAPCHAT_CLIENT_ID = "00315198-57f5-4c42-98f0-c0396d0053f5"
   var snapchatAccessToken = null;
 
-  // forStore = «ربط المتجر» (connectStoreSnapchat تحت). الربط الشخصي بيمسح أي علامة «ربط متجر» قديمة (محاولة مكمّلتش)
-  function loginWithSnapchat(forStore) {
-    if (forStore !== true) takeStoreLink('snapchat');
+  function loginWithSnapchat() {
     platformOverlay.classList.add('hidden');
     var redirectUri = oauthReturnUrl();
     var authUrl = 'https://accounts.snapchat.com/login/oauth2/authorize' +
@@ -577,23 +575,13 @@
     var state = params.get('state') || '';
     if (state.indexOf('snapchat') !== 0) return false;
     window.history.replaceState({}, document.title, window.location.pathname);
-    // «ربط المتجر» (المرحلة ٢): الكود لخادمنا يحفظه للمتجر (ui.js finishStoreLink)، مش ربط شخصي على الجهاز. العلامة بتتمسح في كل الأحوال،
-    // ولو الرجوع لمحاولة ربط متجر فالرفض بيظهر في بطاقة «المتجر وفريقه» كمان (ui.js storeLinkSay — سطر الحالة لوحده بيتكتب فوقه)
-    var linkStore = takeStoreLink('snapchat');
-    var say = function (m) { if (linkStore) storeLinkSay('snapchat', m, true); else setStatus(m); };
     var oauthError = oauthErrorFromUrl(params);
-    if (oauthError) { say(msg('s.oauthRejected', { platform: 'Snapchat', msg: oauthError })); return false; }
+    if (oauthError) { setStatus(msg('s.oauthRejected', { platform: 'Snapchat', msg: oauthError })); return false; }
     if (!code) return false;
     if (!consumeOauthState('snapchat', state)) {
-      say(msg('s.oauthMismatch', { platform: 'Snapchat' }));
+      setStatus(msg('s.oauthMismatch', { platform: 'Snapchat' }));
       return false;
     }
-    if (linkStore) { finishStoreLink(linkStore, 'snapchat', code, null); return true; }
     exchangeSnapchatCode(code);
     return true;
-  }
-  // ربط المتجر بـ Snapchat (المالك — ui.js): نفس شاشة الموافقة بإعادة التوجيه
-  function connectStoreSnapchat(store) {
-    markStoreLink(store, 'snapchat');
-    loginWithSnapchat(true);
   }

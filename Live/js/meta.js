@@ -75,45 +75,6 @@
     }, { scope: 'ads_read' });
   }
 
-  // ربط المتجر بـ Meta (المالك — ui.js، المرحلة ٣): Facebook Login for Business بإعداد «Ads Center store connection» في لوحة التطبيق
-  // (اتعمل ٢٩ نوفمبر ٢٠٢٦ بموافقة صاحب المنتج): مفتاح «مستخدم نظام» للحسابات الإعلانية اللي المالك بيختارها في شاشة Meta بس، قراءة بس
-  // (ads_read ومهمة ANALYZE)، ٦٠ يوم بتتجدد. الكود بيروح لخادمنا يبدّله ويحفظه (ui.js finishStoreLink)
-  // بإعادة توجيه الصفحة لشاشة Meta (وثيقة Meta «Manually Build a Login Flow» + config_id بدل scope)، زي Google وSnapchat — مش نافذة FB.login:
-  // النافذة المنبثقة لو المتصفح منعها مكتبة فيسبوك مبتردّش خالص، فالزرار كان «مبيعملش حاجة» من غير ولا رسالة (بلاغ صاحب المنتج ٢٩ نوفمبر).
-  // رابط الرجوع /app مسجّل في إعدادات Login for Business (Strict Mode)، والخادم بيبدّل الكود بنفس الرابط (لازم يطابق — نفس الوثيقة)
-  var META_STORE_CONFIG = '1497929718860056';
-  function connectStoreMeta(store) {
-    markStoreLink(store, 'meta');
-    var authUrl = 'https://www.facebook.com/' + GRAPH_VERSION + '/dialog/oauth' +
-      '?client_id=' + encodeURIComponent(META_APP_ID) +
-      '&redirect_uri=' + encodeURIComponent(oauthReturnUrl()) +
-      '&config_id=' + encodeURIComponent(META_STORE_CONFIG) +
-      '&response_type=code' +
-      '&state=' + encodeURIComponent(newOauthState('meta'));
-    saveSession(); // احتياطي قبل ما الصفحة تتقفل — المنصات المحمّلة هترجع بعد الرجوع من Meta
-    PageExit.leave(authUrl); // route.js: بيوقف الرابط والسجل عشان ميلغوش النقل لـ Meta
-  }
-  // الرجوع من شاشة Meta بـ ?code=...&state=meta.… (نفس فكرة checkSnapchatRedirect). Meta مفيهاش ربط شخصي بإعادة توجيه (الربط الشخصي
-  // نافذة FB.login)، فالكود ده لربط المتجر بس: من غير علامة «ربط المتجر» (محاولة أقدم من نص ساعة) بنقول ابدأ تاني
-  function checkMetaRedirect() {
-    var params = new URLSearchParams(window.location.search);
-    var code = params.get('code');
-    var state = params.get('state') || '';
-    if (state.indexOf('meta.') !== 0) return false;
-    window.history.replaceState({}, document.title, window.location.pathname);   // وبيشيل #_=_ اللي Meta بتزوّده
-    var linkStore = takeStoreLink('meta');   // بتتمسح في كل الأحوال
-    // محاولة «ربط متجر»: النتيجة في بطاقة «المتجر وفريقه» كمان (ui.js storeLinkSay — سطر الحالة لوحده بيتكتب فوقه)
-    var say = function (m) { if (linkStore) storeLinkSay('meta', m, true); else setStatus(m); };
-    var oauthError = oauthErrorFromUrl(params);
-    if (oauthError) { say(msg('s.oauthRejected', { platform: 'Meta', msg: oauthError })); return false; }
-    if (!code) return false;
-    if (!consumeOauthState('meta', state) || !linkStore) {
-      say(msg('s.oauthMismatch', { platform: 'Meta' }));
-      return false;
-    }
-    finishStoreLink(linkStore, 'meta', code, null);
-    return true;
-  }
 
   var META_ACCOUNT_FIELDS = 'id,name,account_status,timezone_name,currency,spend_cap,amount_spent';
 
@@ -182,9 +143,6 @@
   // صريح مع الطلب، لأن على الهاتف مكتبة فيسبوك مبتعرفش إن العميل رابط. غير كده المكتبة بتستخدم جلستها زي الأول.
   // نفس شكل FB.api: (path, params, cb) أو (path, method, params, cb)
   function metaApi(path, a, b, c) {
-    // ربط المتجر (المرحلة ٣ — ٢٩ نوفمبر ٢٠٢٦): جوّه متجر مربوط بـ Meta الطلب بيروح لخادمنا (ui.js metaStoreCall ← store.fetch) بنفس
-    // المسار والباراميترات، والرد بنفس شكل Graph — مفتاح المتجر عمره ما بيوصل هنا ولا محتاج دخول فيسبوك على الجهاز
-    if (typeof storeLinked === 'function' && storeLinked('meta')) { metaViaStore(path, a, b, c); return; }
     // معانا مفتاح: Graph API على طول من غير مكتبة فيسبوك (نفس طريقة المُشغّل على الخادم — runner.ts graph). المكتبة على الشبكة
     // البطيئة بتتأخر أو جزء منها مبيتحمّلش (حساب حقيقي ١٠ و١١ أكتوبر ٢٠٢٦: «تعذّر تحميل الحسابات» وهي بتتحمّل)، وحاجب الإعلانات
     // بيمنعها كلها — والأرقام مالهاش دعوة بيها. المكتبة بتفضل للدخول نفسه (FB.login)، وللطلب من غير مفتاح (جلسة المكتبة)
@@ -205,14 +163,6 @@
       return;
     }
     return FB.api(path, a, b, c);
-  }
-  // نفس شكل FB.api: (path, params, cb) أو (path, method, params, cb) — عن طريق ربط المتجر (ui.js metaStoreCall)
-  function metaViaStore(path, a, b, c) {
-    var method = 'GET', params = {}, cb = function () {};
-    if (typeof a === 'string') { method = a.toUpperCase(); if (typeof b === 'function') cb = b; else { params = b || {}; cb = c || cb; } }
-    else if (typeof a === 'function') cb = a;
-    else { params = a || {}; cb = b || cb; }
-    metaStoreCall(path, method, params).then(cb);
   }
   // نفس شكل FB.api: (path, params, cb) أو (path, method, params, cb). القيم اللي مش نص بتتبعت JSON (زي المكتبة)، والخطأ بيرجع
   // { error } زي ما Graph بيرجّعه (حتى مع ٤٠٠/٤٠٣)، وفشل الشبكة نفسه { error: { message } }
@@ -481,8 +431,7 @@
     (function next(i) {
       if (i >= chunks.length) { onDone(out); return; }
       var batch = chunks[i].map(function (id) { return { method: 'GET', relative_url: encodeURIComponent(id) + '?' + query }; });
-      var linked = typeof storeLinked === 'function' && storeLinked('meta');
-      metaApi('/', 'POST', linked ? { ids: chunks[i], fields: fields } : { batch: JSON.stringify(batch), include_headers: false }, function (resp) {
+      metaApi('/', 'POST', { batch: JSON.stringify(batch), include_headers: false }, function (resp) {
         if (Array.isArray(resp)) {
           resp.forEach(function (r) {
             if (!r || r.code !== 200) return;

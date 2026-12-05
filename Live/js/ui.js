@@ -217,8 +217,6 @@
   // الجلسة انتهت وبنسيب زرار «ربط تاني». الإعلانات اللي ظاهرة بتفضل زي ما هي لحد ما يربط
   var renewedAt = {};
   function markExpired(platform) {
-    // بربط المتجر مفيش جلسة على الجهاز تتجدد: الربط نفسه اتشال عند المنصة (الخادم مسحه) — المالك يربط تاني
-    if (storeLinked(platform)) { storeLinkLost(platform); return; }
     if (sealedFor(platform) && !(renewedAt[platform] > Date.now() - 60000)) {
       renewedAt[platform] = Date.now();
       setLoading(platform, true, msg('s.renewing', { platform: PLATFORM_NAMES[platform] }));
@@ -294,7 +292,7 @@
     var sealed = sealedFor(platform);
     if (sealed) {
       keepSealed(platform, null);
-      if (platform === 'google' && !ownsLinkedStore('google')) apiPost('/api/google-token', { sealed: sealed, revoke: true });
+      if (platform === 'google') apiPost('/api/google-token', { sealed: sealed, revoke: true });
     }
     beginLoad(platform); // أي رد لسه جاي من المنصة دي بيتجاهل
     if (platform === 'meta') clearMetaBase();   // بيانات الحساب المحفوظة بين الفترات متفضلش بعد الفصل
@@ -529,8 +527,6 @@
   // الحساب المفتوح في كل منصة مربوطة = حساب المتجر. المنصة اللي قائمة حساباتها لسه موصلتش بتستنى (المنتقي بيتعاد رسمه أول ما توصل)
   function syncStoreAccounts() {
     if (!activeStore) return;
-    // ربط المتجر: المنصة المربوطة للمتجر ده بتتحمّل عن طريق خادمنا، واللي مبقتش مربوطة (متجر تاني، أو الربط اتلغى) بترجع للربط الشخصي
-    LINK_PLATS.forEach(function (p) { if (storeHasLink(p)) startStoreLink(p); else leaveStoreLink(p); });
     var changed = false;
     PLAT_ORDER.forEach(function (p) {
       var opts = platformOptions[p] || [];
@@ -556,9 +552,8 @@
   // المالك بيختار حساب المتجر في المنصة (store.account — الخادم بيتأكد من المنصة إنه شايفه). بعدها الإعدادات لكل حساب وسجل «ما حققته»
   // بتاعته بيتقروا من جديد (قبلها الخادم مكانش بيرجّعهم)
   function chooseStoreAccount(p, id) {
-    // المتجر مربوط في المنصة: الإثبات من حسابات ربط المتجر نفسه (الخادم — من غير مفتاح على الجهاز)
-    var sid = storeId(), source = p + ':' + id, token = storeHasLink(p) ? null : platformTokenOf(p);
-    if (!sid || !storeOwner() || (!token && !storeHasLink(p))) return Promise.resolve(false);
+    var sid = storeId(), source = p + ':' + id, token = platformTokenOf(p);
+    if (!sid || !storeOwner() || !token) return Promise.resolve(false);
     var body = { action: 'store.account', store: sid, platform: p, accountId: id };
     if (token) body.platformToken = token;
     var login = p === 'google' && token ? (accountInfo[source] || {}).loginCustomerId : null;
@@ -584,144 +579,6 @@
     });
   }
 
-  // ---------- ربط المتجر لـ Google وSnapchat (المرحلة ٢ — قرارات صاحب المنتج ٢٧–٢٨ نوفمبر ٢٠٢٦) ----------
-  // المالك بيربط المتجر مرة لكل منصة (نفس شاشة موافقة المنصة — google.js connectStoreGoogle / snapchat.js connectStoreSnapchat) والكود بيروح
-  // لخادمنا يحفظه للمتجر (store.connect — sync/connect.ts). جوّه متجر مربوط في منصة الكل — والمالك نفسه — بيقرا حساب المتجر عن طريق خادمنا
-  // (core.js platformPost ← storeApi ← store.fetch): مفتاح المنصة عمره ما بيوصل لمتصفح عضو، ومحدش محتاج صلاحية في المنصة. متجر تاني مش مربوط
-  // = الربط الشخصي بيرجع زي ما كان. Meta في المرحلة ٣
-  var LINK_PLATS = ['google', 'snapchat', 'meta'];
-  var storeLinkFor = {}, storeLinkBusy = {}, linkAccountsCache = {}, linkAccountsBusy = {};
-  function storeHasLink(p) { return LINK_PLATS.indexOf(p) > -1 && !!(activeStore && activeStore.links && activeStore.links[p]); }
-  function storeLinked(p) { return storeHasLink(p); }
-  function ownsLinkedStore(p) { return storeList.some(function (s) { return s.role === 'owner' && s.links && s.links[p]; }); }
-  // نفس شكل رد apiPost ({ status, ok, data }) عشان google.js وsnapchat.js ميفرقش معاهم. ربط المتجر اتشال عند المنصة = ٤٠١ AUTH (markExpired
-  // بيقول للمالك يربط تاني — storeLinkLost)
-  function storeApi(p, path, body) {
-    var params = {};
-    Object.keys(body || {}).forEach(function (k) { if (k !== 'accessToken') params[k] = body[k]; });
-    return syncCall({ action: 'store.fetch', store: storeId(), platform: p, endpoint: String(path).replace(/^\/api\//, ''), params: params }).then(function (res) {
-      var st = Number(res && res.status) || 502;
-      var data = res && res.data && typeof res.data === 'object' ? res.data : { error: t('s.badResponse') };
-      return { status: st, ok: st >= 200 && st < 300, data: data };
-    }, function (e) {
-      // الربط اتشال (المنصة رفضته فالخادم مسحه، أو الملكية اتنقلت والصفحة مفتوحة) = زي الربط المنتهي: markExpired ← storeLinkLost
-      if (e && ((e.status === 409 && e.code === 'reconnect') || (e.status === 404 && e.code === 'connection'))) return { status: 401, ok: false, data: { error: t('s.network'), code: 'AUTH' } };
-      return { status: (e && e.status) || 0, ok: false, data: { error: t(e && e.status ? 's.unexpected' : 's.network'), code: e && e.status ? 'SERVER' : 'NETWORK' } };
-    });
-  }
-  // Meta جوّه متجر مربوط (meta.js metaApi ← هنا): نفس مسار Graph وباراميتراته لخادمنا، والرد بشكل Graph نفسه ({ data } أو { error }).
-  // الربط اتشال (رفض Meta، أو الملكية اتنقلت والصفحة مفتوحة) = كود ١٩٠ زي الجلسة المنتهية: markExpired ← storeLinkLost
-  function metaStoreCall(path, method, params) {
-    var body = method === 'POST' ? { path: path, method: 'POST', ids: params.ids, fields: params.fields } : { path: path, query: params || {} };
-    return syncCall({ action: 'store.fetch', store: storeId(), platform: 'meta', endpoint: 'meta-graph', params: body }).then(function (res) {
-      return res && res.data !== undefined && res.data !== null ? res.data : { error: { message: t('s.badResponse') } };
-    }, function (e) {
-      if (e && ((e.status === 409 && e.code === 'reconnect') || (e.status === 404 && e.code === 'connection'))) return { error: { code: 190, message: 'store link gone' } };
-      return { error: { message: t(e && e.status ? 's.unexpected' : 's.network') } };
-    });
-  }
-  // جوّه متجر مربوط: قائمة حسابات المنصة = حساب المتجر بس (من خادمنا)، وبيتحمّل. storeLinkFor[p] = المتجر وحسابه اللي القائمة دي بتاعتهم
-  function startStoreLink(p) {
-    var sid = storeId(), acct = storeAccountOf(p);
-    if (!sid || !acct || !storeHasLink(p) || storeLinkBusy[p] || storeLinkFor[p] === sid + ':' + acct) return;
-    // Meta: قائمة الحسابات نفسها (meta.js loadAdAccounts) بتروح لخادمنا وبترجع حساب المتجر بس — وهو اللي بيتفتح
-    if (p === 'meta') { storeLinkFor.meta = sid + ':' + acct; loadAdAccounts(); return; }
-    storeLinkBusy[p] = true;
-    storeApi(p, p === 'google' ? '/api/google-list-accounts' : '/api/snapchat-ads-fetch', p === 'google' ? {} : { action: 'accounts' }).then(function (res) {
-      storeLinkBusy[p] = false;
-      if (sid !== storeId() || !storeHasLink(p) || storeAccountOf(p) !== acct) return;
-      if (isAuthFailure(res)) { markExpired(p); return; }
-      // الحساب اللي في القائمة لازم يكون حساب المتجر نفسه (الخادم بيفلترها — ودي حماية تانية لو حساب المتجر اتغيّر بين الطلب والرد)
-      var acc = null;
-      if (p === 'google') acc = ((res.data && res.data.accounts) || []).filter(function (a) { return a && String(a.id) === acct; })[0] || null;
-      else {
-        ((res.data && res.data.organizations) || []).forEach(function (o) {
-          var org = (o && o.organization) || o;
-          ((org && org.ad_accounts) || []).forEach(function (aa) { var a = (aa && aa.ad_account) || aa; if (a && a.id && String(a.id).toLowerCase() === String(acct).toLowerCase()) acc = a; });
-        });
-      }
-      if (!res.ok || !acc) {
-        var m = msg('store.link.noAccount', { platform: PLATFORM_NAMES[p] });
-        setPlatformState(p, { kind: 'error', msg: m });
-        setLoading(p, false, m);
-        render();
-        return;
-      }
-      storeLinkFor[p] = sid + ':' + acct;
-      if (p === 'google') accountInfo['google:' + acc.id] = acc;
-      setPlatformOptions(p, [{ value: acc.id, label: (p === 'google' ? 'Google Ads — ' : 'Snapchat — ') + (acc.name || acc.id) }]);
-      accountSelect.value = acc.id;
-      if (p === 'google') loadGoogleAdsForAccount(acc.id); else loadSnapchatAdsForAccount(acc.id);
-    });
-  }
-  // المتجر المفتوح مبقاش مربوط في المنصة (اتبدّل، أو الربط اتلغى أو اتشال): قائمة المتجر بتتشال، والربط الشخصي (لو موجود) بيرجّع حساباته
-  function leaveStoreLink(p) {
-    if (!storeLinkFor[p]) return;
-    storeLinkFor[p] = null;
-    deselectAccount(p);
-    setPlatformOptions(p, []);
-    if (validToken(sessionTokens[p]) || sealedFor(p)) { if (p === 'google') loadGoogleAccounts(); else if (p === 'snapchat') loadSnapchatAccounts(); else loadAdAccounts(); }
-  }
-  // ربط المتجر اتشال عند المنصة (الصلاحية اتلغت، أو ٦٠ يوم من غير استخدام): المالك يربط تاني، والعضو يعرف إن المالك هو اللي يربط
-  function storeLinkLost(p) {
-    if (activeStore && activeStore.links) delete activeStore.links[p];
-    storeLinkBusy[p] = false;
-    linkAccountsCache[p] = null;
-    var m = msg(storeOwner() ? 'store.link.lostOwner' : 'store.link.lostMember', { platform: PLATFORM_NAMES[p] });
-    leaveStoreLink(p);
-    setPlatformState(p, { kind: 'error', msg: m });
-    setLoading(p, false, m);
-    renderTeamCard();
-    render();
-  }
-  // نتيجة «ربط المتجر» بعد الرجوع من شاشة المنصة: في سطر الحالة وكمان في بطاقة «المتجر وفريقه» جوّه صف المنصة نفسها تحت زرار الربط
-  // على طول (والإعدادات بتتفتح عليها). سطر الحالة فوق الصفحة، وتحميل الإعلانات بيكتب فوقه بعد ثواني: رفض Meta لكود اتجرّب حي
-  // ٢٩ نوفمبر ٢٠٢٦ ظهر ثانية واختفى، فالمالك مكانش هيعرف إن الربط فشل. وآخر «حسابات المتجر» كان على بُعد ٤٥٤ بكسل من زرار Meta (تحت
-  // صفّي Google وSnapchat) — تحت حافة شاشة الهاتف. ملاحظات الفريق العادية (teamNote) آخر البطاقة زي ما هي. بتفضل لحد إلغاء الربط أو تغيير المتجر
-  var linkNote = '', linkNoteErr = false, linkNoteP = '';
-  function storeLinkSay(p, m, err) {
-    setStatus(m);
-    linkNoteP = p;
-    linkNote = typeof m === 'function' ? m() : String(m);
-    linkNoteErr = !!err;
-    renderTeamCard();
-    if (typeof showView === 'function') showView('settings');
-  }
-  function linkNoteHtml(p) { return linkNote && linkNoteP === p ? '<p class="set-card-text' + (linkNoteErr ? ' err' : '') + '" role="status" data-link-note>' + esc(linkNote) + '</p>' : ''; }
-  // الرجوع من شاشة موافقة المنصة بعلامة «ربط المتجر» (google.js / snapchat.js / meta.js): الكود لخادمنا يحفظه للمتجر — للمالك بس (الخادم بيتأكد)
-  function finishStoreLink(store, p, code, verifier) {
-    setStatus(msg('store.link.finishing', { platform: PLATFORM_NAMES[p] }));
-    var body = { action: 'store.connect', store: store, platform: p, code: code, redirectUri: oauthReturnUrl() };
-    if (verifier) body.codeVerifier = verifier;
-    syncCall(body).then(function (res) {
-      linkAccountsCache[p] = (Array.isArray(res && res.accounts) ? res.accounts : []).map(function (a) { return { value: String(a.id), label: String(a.name || a.id) }; });
-      var s = storeList.filter(function (x) { return x.id === store; })[0];
-      if (s) (s.links = s.links || {})[p] = { at: new Date().toISOString() };
-      // المالك بيكمّل في «حسابات المتجر» (يختار حساب المتجر لو لسه، ويشوف الربط)
-      storeLinkSay(p, msg('store.link.done', { platform: PLATFORM_NAMES[p] }));
-      syncStoreAccounts();
-      renderTeamCard();
-    }, function (e) {
-      var k = e && e.code === 'scope' ? 'store.link.errScope' : (e && e.code === 'refresh' ? 'store.link.errRefresh' : 'store.link.err');
-      storeLinkSay(p, msg(k, { platform: PLATFORM_NAMES[p] }), true);
-    });
-  }
-  // حسابات ربط المتجر (للمالك يختار منها حساب المتجر — هو اللي ربط): مرة لكل منصة لحد ما الربط يتغيّر
-  function ensureLinkAccounts(p) {
-    var sid = storeId();
-    if (!storeOwner() || !storeHasLink(p) || linkAccountsCache[p] || linkAccountsBusy[p]) return;
-    linkAccountsBusy[p] = true;
-    syncCall({ action: 'store.link.accounts', store: sid, platform: p }).then(function (res) {
-      linkAccountsBusy[p] = false;
-      if (sid !== storeId()) return;
-      linkAccountsCache[p] = (Array.isArray(res && res.accounts) ? res.accounts : []).map(function (a) { return { value: String(a.id), label: String(a.name || a.id) }; });
-      renderTeamCard();
-    }, function (e) {
-      linkAccountsBusy[p] = false;
-      // الربط اتشال (الخادم مسحه لما المنصة رفضته)
-      if (e && ((e.status === 409 && e.code === 'reconnect') || (e.status === 404 && e.code === 'connection'))) storeLinkLost(p);
-    });
-  }
   function rememberStore(id) {
     try { if (id) localStorage.setItem(STORE_KEY, id); else localStorage.removeItem(STORE_KEY); } catch (e) { /* الجلسة دي بس */ }
   }
@@ -740,7 +597,7 @@
     storeState = 'loading';
     syncCall({ action: 'store.list', lang: isAr() ? 'ar' : 'en' }).then(function (res) {
       storeList = (Array.isArray(res && res.stores) ? res.stores : []).filter(function (s) { return s && typeof s.id === 'string'; });
-      storeList.forEach(function (s) { if (!s.accounts || typeof s.accounts !== 'object') s.accounts = {}; if (!s.links || typeof s.links !== 'object') s.links = {}; });
+      storeList.forEach(function (s) { if (!s.accounts || typeof s.accounts !== 'object') s.accounts = {}; });
       storeCanCreate = !!(res && res.canCreate);
       activeStore = pickStore(storeList);
       rememberStore(activeStore && activeStore.id);
@@ -753,18 +610,6 @@
       flushStoreWaiters();
       renderTeamCard();
     });
-  }
-  // فتح الصفحة (main.js): تحميل منصة ليها «ربط المتجر» بمفتاح الجهاز بيستنى قائمة المتاجر. جوّه متجر مربوط بالمنصة مفيش تحميل بمفتاح الجهاز
-  // خالص — الربط هو اللي بيقرا عن طريق خادمنا (syncStoreAccounts ← startStoreLink). قبل كده أول طلب كان بيطلع بمفتاح الجهاز قبل ما القائمة
-  // توصل، وبعدها تحميل تاني بالربط (طلب على الفاضي، وهو اللي عمل «جارٍ إضافة Snapchat إلى الملخص…» — حساب حقيقي ٢٨ نوفمبر ٢٠٢٦، ومن
-  // طلب صاحب المنتج ٢٩ نوفمبر للمنصات التلاتة). من غير دخول للأداة، أو القائمة وقعت أو اتأخرت = التحميل الشخصي زي الأول
-  var AFTER_STORES_MS = 6000;
-  function afterStores(p, personal) {
-    if (LINK_PLATS.indexOf(p) < 0 || !(window.AuthLogin && AuthLogin.read())) { personal(); return; }
-    var done = false;
-    var go = function () { if (done) return; done = true; if (!storeHasLink(p)) personal(); };
-    pullStores(go);
-    if (!done) setTimeout(go, AFTER_STORES_MS);
   }
   // الدور اللي الخادم رجّعه مع الإعدادات هو الأحدث (المالك ممكن يكون غيّره من جهازه)
   function adoptStoreFrom(res) {
@@ -820,7 +665,7 @@
   function teamButton(attr, key, armedKey, armed) {
     return '<button type="button" class="ghost-btn' + (armed ? ' armed' : '') + '" ' + attr + '>' + esc(t(armed ? armedKey : key)) + '</button>';
   }
-  // ملاحظة البطاقة (نتيجة آخر إجراء، ونتيجة «ربط المتجر» بعد الرجوع من المنصة — storeLinkSay)
+  // ملاحظة البطاقة (نتيجة آخر إجراء)
   function teamNoteHtml() { return teamNote ? '<p class="set-card-text' + (teamNoteErr ? ' err' : '') + '" role="status">' + esc(teamNote) + '</p>' : ''; }
   function renderTeamCard() {
     var body = document.getElementById('teamBody');
@@ -843,7 +688,7 @@
       }).join('') + '</select>'
       : '<b class="team-store-name">' + esc(activeStore.name || '—') + '</b>') + '</div>';
     html += '<p class="set-card-text">' + esc(t('team.yourRole', { role: roleName(activeStore.role) })) + '</p>';
-    // حسابات المتجر (من store.list — مش محتاجة الفريق)، ونتيجة «ربط المتجر» جوّه صف المنصة (storeLinkSay) من غير ما تستنى الأعضاء
+    // حسابات المتجر (من store.list — مش محتاجة الفريق)
     html += storeAccountsHtml();
     // الفريق بيتقري لما صفحة الإعدادات تبقى ظاهرة بس (showView بيرسم البطاقة) — مش مع كل فتح للأداة
     if (!teamData) {
@@ -901,7 +746,7 @@
         html += others.length
           ? '<div class="team-row"><select class="sort-select" data-team-transfer-to aria-label="' + esc(t('team.transfer')) + '">' + others.map(function (p) {
             return '<option value="' + esc(p.id) + '">' + esc(p.email) + '</option>';
-          }).join('') + '</select>' + teamButton('data-team-transfer', 'team.transfer.btn', LINK_PLATS.some(storeHasLink) ? 'team.transfer.confirmLinked' : 'team.transfer.confirm', teamArmed === 'transfer') + '</div>'
+          }).join('') + '</select>' + teamButton('data-team-transfer', 'team.transfer.btn', 'team.transfer.confirm', teamArmed === 'transfer') + '</div>'
           : (invitesOpen ? '<p class="set-card-text">' + esc(t('team.transfer.none')) + '</p>' : '');
         html += '<p class="set-card-text">' + esc(t('team.delete.help')) + '</p><div class="team-row"><input type="text" class="team-input" maxlength="80" data-team-delete-name aria-label="' + esc(t('team.delete')) + '">' +
           '<button type="button" class="stop-btn danger" data-team-delete>' + esc(t('team.delete.btn')) + '</button></div>';
@@ -923,42 +768,24 @@
   function storeAccountsHtml() {
     var owner = storeOwner(), rows = '';
     STORE_ACCT_PLATS.forEach(function (p) {
-      var linked = storeHasLink(p), want = storeAccountOf(p);
-      // خيارات المالك: حسابات ربط المتجر لو مربوط (هو اللي ربط — من خادمنا)، وإلا حساباته في ربطه الشخصي
-      if (owner && linked) ensureLinkAccounts(p);
-      var opts = owner && linked ? (linkAccountsCache[p] || []) : (platformOptions[p] || []);
+      var want = storeAccountOf(p);
+      var opts = platformOptions[p] || [];
       var mine = want ? opts.filter(function (o) { return o.value === want; })[0] : null, line;
       if (owner && opts.length) {
         line = '<select class="sort-select" data-team-acct-pick="' + p + '" aria-label="' + esc(t('team.accounts.pick', { platform: PLATFORM_NAMES[p] })) + '">' +
           (mine ? '' : '<option value="">' + esc(t(want ? 'team.accounts.lost' : 'team.accounts.pick', { platform: PLATFORM_NAMES[p] })) + '</option>') +
           opts.map(function (o) { return '<option value="' + esc(o.value) + '"' + (o.value === want ? ' selected' : '') + '>' + esc(acctName(o.label)) + '</option>'; }).join('') +
           '</select><button type="button" class="ghost-btn" data-team-acct-save="' + p + '">' + esc(t('team.accounts.save')) + '</button>';
-      } else if (owner && linked) {
-        line = '<span class="set-card-text">' + esc(t('team.loading')) + '</span>';
       } else if (owner) {
         line = '<span class="set-card-text">' + esc(t(want ? 'team.accounts.setNotConnected' : 'team.accounts.notConnected', { platform: PLATFORM_NAMES[p] })) + '</span>';
       } else if (!want) {
         line = '<span class="team-role">' + esc(t('team.accounts.none')) + '</span>';
       } else if (mine) {
         line = '<span class="team-acct-name" dir="auto">' + esc(acctName(mine.label)) + '</span>';
-      } else if (linked) {
-        // جوّه متجر مربوط: الحساب بيتقري عن طريق ربط المتجر (اسمه بيظهر أول ما يتحمّل) — مش محتاج صلاحية في المنصة
-        line = '<span class="set-card-text">' + esc(t('team.link.member')) + '</span>';
       } else {
         line = '<span class="set-card-text">' + esc(t('team.accounts.noAccess', { platform: PLATFORM_NAMES[p] })) + '</span>';
       }
-      // ربط المتجر (Google وSnapchat وMeta — المالك بس): الحالة وزرار الربط أو إعادته، وإلغاؤه بضغطتين
-      var link = '';
-      if (owner && LINK_PLATS.indexOf(p) > -1) {
-        link = '<div class="team-link"><span class="set-card-text">' + esc(t(linked ? 'team.link.on' : 'team.link.off', { platform: PLATFORM_NAMES[p] })) + '</span>' +
-          '<button type="button" class="ghost-btn" data-team-link="' + p + '">' + esc(t(linked ? 'team.link.again' : 'team.link.btn', { platform: PLATFORM_NAMES[p] })) + '</button>' +
-          (linked ? teamButton('data-team-unlink="' + p + '"', 'team.link.remove', 'team.link.removeConfirm', teamArmed === 'unlink:' + p) : '') + '</div>' +
-          // نتيجة آخر ربط للمنصة دي تحت الزرار على طول (storeLinkSay)
-          linkNoteHtml(p) +
-          // Meta: شاشة Login for Business بتطلب نشاط تجاري — المالك يعرف هيختار إيه قبل ما يضغط
-          (p === 'meta' && !linked ? '<p class="set-card-text">' + esc(t('team.link.metaHint')) + '</p>' : '');
-      }
-      rows += '<li class="team-person team-acct">' + platLogo(p) + '<span class="team-acct-plat">' + esc(PLATFORM_NAMES[p]) + '</span>' + line + link + '</li>';
+      rows += '<li class="team-person team-acct">' + platLogo(p) + '<span class="team-acct-plat">' + esc(PLATFORM_NAMES[p]) + '</span>' + line + '</li>';
     });
     return '<h4 class="team-sub">' + esc(t('team.accounts.title')) + '</h4><p class="set-card-text">' + esc(t(owner ? 'team.accounts.help' : 'team.accounts.helpMember')) + '</p>' +
       '<ul class="team-list">' + rows + '</ul>' + (owner ? '<p class="set-card-text">' + esc(t('team.accounts.missing')) + '</p>' : '');
@@ -991,7 +818,7 @@
     if (!card) return;
     card.addEventListener('change', function (e) {
       var el = e.target;
-      if (el.matches('[data-team-switch]')) { teamNote = ''; linkNote = ''; switchStore(el.value); return; }
+      if (el.matches('[data-team-switch]')) { teamNote = ''; switchStore(el.value); return; }
       if (el.matches('[data-team-role]')) teamAction({ action: 'store.role', user: el.getAttribute('data-team-role'), role: el.value }, t('team.saved'));
     });
     card.addEventListener('click', function (e) {
@@ -1017,27 +844,6 @@
         chooseStoreAccount(ap, pickId).then(function (ok) {
           teamSay(ok ? t('team.accounts.saved', { platform: PLATFORM_NAMES[ap] || ap }) : t('team.accounts.err'), !ok);
         });
-        return;
-      }
-      // ربط المتجر (المالك): نفس شاشة موافقة المنصة، والكود بيرجع لخادمنا (google.js / snapchat.js ← finishStoreLink)
-      if (el.hasAttribute('data-team-link')) {
-        var lp = el.getAttribute('data-team-link'), lsid = storeId();
-        if (!lsid || !storeOwner()) return;
-        if (lp === 'google') connectStoreGoogle(lsid); else if (lp === 'snapchat') connectStoreSnapchat(lsid); else if (lp === 'meta') connectStoreMeta(lsid);
-        return;
-      }
-      // إلغاء ربط المتجر بضغطتين: الفريق مبقاش يقرا المنصة دي عن طريقنا (الربط الشخصي لكل واحد بيرجع زي ما كان)
-      if (el.hasAttribute('data-team-unlink')) {
-        var up = el.getAttribute('data-team-unlink');
-        if (!teamArm('unlink:' + up)) return;
-        syncCall({ action: 'store.disconnect', store: storeId(), platform: up }).then(function () {
-          if (activeStore && activeStore.links) delete activeStore.links[up];
-          linkAccountsCache[up] = null;
-          leaveStoreLink(up);
-          linkNote = '';   // نتيجة ربط قديمة مبقتش صحيحة
-          teamSay(t('team.link.removed', { platform: PLATFORM_NAMES[up] || up }));
-          render();
-        }, function (e2) { teamSay(teamErr(e2), true); });
         return;
       }
       if (el.hasAttribute('data-team-invite')) {
@@ -1066,7 +872,7 @@
       if (el.hasAttribute('data-team-transfer')) {
         var to = card.querySelector('[data-team-transfer-to]');
         // ربط المتجر بالمنصات بمفتاح المالك اللي بينقل بيتشال مع النقل (stores.ts): المالك الجديد بيربط بنفسه
-        if (to && teamArm('transfer')) teamAction({ action: 'store.transfer', user: to.value }, t(LINK_PLATS.some(storeHasLink) ? 'team.transferredLinked' : 'team.transferred'), true);
+        if (to && teamArm('transfer')) teamAction({ action: 'store.transfer', user: to.value }, t('team.transferred'), true);
         return;
       }
       if (el.hasAttribute('data-team-delete')) {
@@ -1089,7 +895,7 @@
     valueEpisodes = {};
     valueState = {};
     teamData = null;
-    storeFilling = {}; linkAccountsCache = {}; storeLinkBusy = {};
+    storeFilling = {};
     // الحسابات المفتوحة بتتبع المتجر الجديد (حساب كل منصة فيه، أو مفيش لحد ما المالك يختار)
     syncStoreAccounts();
     pullUserSettings();
@@ -1117,10 +923,8 @@
   }
   // طلب بإثبات الوصول للحساب في منصته (سجل مشكلات لوحة «ما حققته مع الأداة» — episodes.ts، وسجل الحساب القديم للنقل)
   function accountCall(action, source, extra) {
-    // جوّه متجر مربوط بالمنصة الإثبات هو ربط المتجر نفسه (episodes.ts hasLink — العضو اللي بيقرا عن طريق الربط مالوش مفتاح شخصي غالباً)،
-    // ومفتاح الجهاز الشخصي مبيتبعتش. قبل كده الطلب كان بيترفض هنا من غير مفتاح، فـ«ما حققته» مكانش بيتسجّل لعضو متجر مربوط
-    var platform = platformOfSource(source), linked = storeHasLink(platform), token = linked ? null : platformTokenOf(platform);
-    if (!token && !linked) { var e = new Error('no session'); e.code = 'session'; return Promise.reject(e); }
+    var platform = platformOfSource(source), token = platformTokenOf(platform);
+    if (!token) { var e = new Error('no session'); e.code = 'session'; return Promise.reject(e); }
     var body = Object.assign({ action: action, platform: platform, accountId: source.slice(platform.length + 1) }, token ? { platformToken: token } : {}, extra || {});
     // سجل المشكلات للمتجر المفتوح (٢٧ نوفمبر ٢٠٢٦ — stores.ts)
     if (storeId()) body.store = storeId();
@@ -2238,15 +2042,10 @@
   // Snapchat: شكل UUID بالظبط زي الخادم (supabase/functions/sync/lib.ts UUID_SHAPE وapi/_input.js UUID) — المتساهل كان بيقبل ٣٦ شرطة
   // Google (المرحلة ٤ب — ٢٩ نوفمبر ٢٠٢٦): بربط المتجر بس — مفيش صلاحية Google شخصية على الخادم (رقم الحساب ١٠ أرقام زي digest.ts GOOGLE_ID)
   var DIGEST_ID = { meta: /^act_\d{1,30}$/, snapchat: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, google: /^\d{10}$/ };
-  // ربط المتجر (المرحلة ٤ — ٢٩ نوفمبر ٢٠٢٦): جوّه متجر مربوط بالمنصة والحساب المفتوح حساب المتجر — أي عضو بيشترك لنفسه من غير صلاحية على
-  // المنصة: عضويته وحساب المتجر والربط هم الإثبات على الخادم (digest.ts via: 'store')، ومفيش مفتاح بيتبعت ولا بيتحفظ له
-  function digestViaStore(platform, accountId) {
-    return !!storeId() && storeHasLink(platform) && !!accountId && storeAccountOf(platform) === accountId;
-  }
   function digestOpen() {
     return ['meta', 'snapchat', 'google'].map(function (p) { return { platform: p, accountId: activeSources[p] }; }).filter(function (o) {
       return DIGEST_ID[o.platform].test(o.accountId || '') &&
-        (digestViaStore(o.platform, o.accountId) || (o.platform === 'meta' ? !!metaAccessToken() : o.platform === 'snapchat' && !!sealedFor(o.platform)));
+        (o.platform === 'meta' ? !!metaAccessToken() : o.platform === 'snapchat' && !!sealedFor(o.platform));
     });
   }
   // مفتاح الحساب في digestKnown و«لاحقاً»: رقم Meta لوحده (زي قبل ٣١ أكتوبر — اللي ضغط «لاحقاً» ميتسألش تاني)، وغيره بالمنصة
@@ -2262,12 +2061,6 @@
     var id = accountId || activeSources[platform];
     if (!DIGEST_ID[platform] || !DIGEST_ID[platform].test(id || '')) return null;
     var o = (platformOptions[platform] || []).filter(function (x) { return x.value === id; })[0];
-    // جوّه متجر مربوط: ربط المتجر قبل مفتاح الجهاز — نفس قاعدة الأداة (والمُشغّل بيقرا بالربط الأول برضه)
-    if (digestViaStore(platform, id)) {
-      // Google: اسم الحساب من معلوماته (القائمة بتزوّد الرقم بين قوسين — «G Store (1234567890)»)
-      var gi = platform === 'google' ? accountInfo['google:' + id] : null;
-      return { via: 'store', store: storeId(), platform: platform, accountId: id, name: gi && gi.name ? gi.name : o ? acctName(o.label) : null, timezone: digestTz(platform, id) || null };
-    }
     if (platform === 'meta') { var token = metaAccessToken(); return token ? { token: token, accountId: id } : null; }
     if (platform !== 'snapchat') return null;   // Google بربط المتجر بس
     var sealed = sealedFor(platform);
@@ -3704,7 +3497,7 @@
   function valueReady(source) {
     var p = platformOfSource(source);
     return VALUE_PLATFORMS.indexOf(p) > -1 && sourceOf(p) === source && !loadingPlatforms[p] && !numbersPending[p] && settingsKnown(source) &&
-      (!!platformTokenOf(p) || storeHasLink(p)) && candidates.some(function (c) { return c.source === source; });
+      !!platformTokenOf(p) && candidates.some(function (c) { return c.source === source; });
   }
   function valueTick() {
     VALUE_PLATFORMS.forEach(function (p) {
