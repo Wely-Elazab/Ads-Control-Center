@@ -5548,8 +5548,8 @@
       return Promise.all(['/invite.html', '/help.html', '/terms.html'].map(getText)).then(function (pages) {
         var strip = function (html) { return parse(html.replace(/<!--[\s\S]*?-->/g, '')).body.textContent.replace(/\s+/g, ' '); };
         var invite = strip(pages[0]), help = strip(pages[1]), terms = strip(pages[2]);
-        ok(invite.indexOf('اربط في الأداة حسابات المنصات التي لديك') < 0 && (invite.match(/وتشوف أرقام إعلاناته مباشرة في المنصات المربوط فيها المتجر/g) || []).length === 2, 'invite page: both roles');
-        ok(help.indexOf('لمسؤول الإعلانات') < 0 && help.indexOf('ولا يراها غيرك') < 0 && help.indexOf('وتُحفظ الإعدادات للمتجر') > -1, 'help: settings belong to the store');
+        ok(invite.indexOf('حسابات المنصات التي لديك') < 0 && (invite.match(/وتشوف أرقام إعلاناته مباشرة في المنصات المربوط فيها المتجر/g) || []).length === 2, 'invite page: both roles');
+        ok(help.indexOf('لمسؤول الإعلانات') < 0 && help.indexOf('ولا يراها غيرك') < 0 && help.indexOf('وما يشوفها غيرك') < 0 && help.indexOf('ونحفظ الإعدادات للمتجر') > -1, 'help: settings belong to the store');
         ok(help.indexOf('وتُضاف Google قريباً') < 0 && help.indexOf('ولحساب Google Ads بعد ربط المتجر به') > -1, 'help: Google in the email summary');
         ok(terms.indexOf('ولحساب Google Ads عن طريق ربط المتجر') > -1 && terms.indexOf('for your Google Ads account through the store\'s connection') > -1, 'terms: Google in the email summary');
       });
