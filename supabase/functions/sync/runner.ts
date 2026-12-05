@@ -25,7 +25,7 @@ import { joinReminders } from './join.ts';
 // ربط المتجر (المرحلة ٤ — ٢٩ نوفمبر ٢٠٢٦): الحساب بيتقري بربط متجر المستخدم عضو فيه، والصلاحية الشخصية احتياط (checkMetaAccount وcheckSnapAccount)
 import { connOf, digestStoreFor, dropLink, linkCall, metaToken as storeMetaToken, touch } from './connect.ts';
 
-const ENGINE_COMMIT = '2e53fb9772f475d04474a9118154d4a7c63603c4';
+const ENGINE_COMMIT = 'f8c567a3ab8a21320ff6ab63dd59bd74f206108a';
 // google.js من المرحلة ٤ب (٢٩ نوفمبر ٢٠٢٦): تحويل أرقام Google لكروت (transformGoogleRows/Pmax) — نفس الأداة، فالبريد يطابقها
 const ENGINE_FILES = ['i18n.js', 'alerts.js', 'core.js', 'diagnosis.js', 'meta.js', 'snapchat.js', 'google.js'];
 const ENGINE_RAW = 'https://raw.githubusercontent.com/Wely-Elazab/Ads-Control-Center/' + ENGINE_COMMIT + '/Live/js/';
