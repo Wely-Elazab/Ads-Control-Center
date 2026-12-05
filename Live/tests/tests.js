@@ -3314,7 +3314,7 @@
           box.innerHTML = moneyPill('loss', money(360, 'SAR'), true) + moneyPill('spike', money(50, 'SAR'), true) + moneyPill('unrecorded', money(200, 'SAR'), true);
           var p = box.querySelectorAll('.top-alert-money.bad');
           eq(Array.prototype.map.call(p, function (x) { return x.textContent; }),
-            ['المبيعات أقل من الإنفاق بـ' + money(360, 'SAR'), 'زيادة أمس ' + money(50, 'SAR'), money(200, 'SAR') + ' دون طلبات مسجّلة']);
+            ['المبيعات أقل من الإنفاق بـ' + money(360, 'SAR'), 'زيادة أمس ' + money(50, 'SAR'), money(200, 'SAR') + ' بدون طلبات مسجّلة']);
           eq(Array.prototype.map.call(p, function (x) { return x.getAttribute('title'); }), [t('attn.moneyTip.loss'), t('attn.moneyTip.spike'), t('attn.moneyTip.unrecorded')]);
           // إعلان كان بيبيع ووقف: اللي على المحك مبيعاته في الأيام المكتملة (من غير النهارده)، والشارة محايدة من غير تلميح
           candidates = [ad('st', { daily: [100, 100, 100, 100, 100, 100, 0], res: steady(3), sales: [900, 900, 900, 900, 900, 900, 500], active: false, pausedLevel: 'ad' })];
@@ -11038,7 +11038,7 @@
       eq(r.verdict, 'unclear');
       withLang('ar', function () {
         var b = DX.composeActions([r], 'USD');
-        ok(!b.items.length && /ولم تُحسم بعد نتيجة ١ .*«N22»/.test(b.after.join(' ')), JSON.stringify(b));
+        ok(!b.items.length && /ونتيجة ١ ما انحسمت بعد .*«N22»/.test(b.after.join(' ')), JSON.stringify(b));
       });
     });
     test('حزمة فيها رفع ميزانية + استهداف بتتقيّم كزيادة: الطلبات زادت بنفس التكلفة = «حافظ على كفاءته» مش «لا فرق»', function () {
@@ -11058,7 +11058,7 @@
       ok(list[0].minor, 'share ' + list[0].share);
       withLang('ar', function () {
         var b = DX.composeActions(list, 'USD');
-        ok(!b.items.length && /تعديلات صغيرة الأثر فقط/.test(b.lines[0]), JSON.stringify(b));
+        ok(!b.items.length && /تعديلات صغيرة الأثر بس/.test(b.lines[0]), JSON.stringify(b));
       });
       eq(X.actionOf(ev('update_ad_targets_spec', 'ADGROUP', '6', '2026-09-24T12:00:53+0000', { old_value: [1], new_value: [2] }), 'UTC'), null);
     });
@@ -11072,7 +11072,7 @@
       eq(DX.evalActions(groups, { 30: star }, plus(star, REST), until)[0].verdict, 'better');
       withLang('ar', function () {
         var good = DX.composeActions(DX.evalActions(groups, { 30: weak }, plus(weak, REST), until), 'USD').items[0];
-        ok(good.tone === 'good' && /قرار في محله/.test(good.lines.join(' ')) && good.title.indexOf('إيقاف الإعلان') === 0 && /دون أي طلب/.test(good.lines[0]), JSON.stringify(good));
+        ok(good.tone === 'good' && /قرار في محله/.test(good.lines.join(' ')) && good.title.indexOf('إيقاف الإعلان') === 0 && /بدون ولا طلب/.test(good.lines[0]), JSON.stringify(good));
         var bad = DX.composeActions(DX.evalActions(groups, { 30: star }, plus(star, REST), until), 'USD').items[0];
         ok(bad.tone === 'bad' && /انتبه/.test(bad.lines.join(' ')), JSON.stringify(bad));
       });
@@ -11088,7 +11088,7 @@
       eq([r.vsRest, r.verdict], [true, 'worse']);
       withLang('ar', function () {
         var it = DX.composeActions([r], 'USD').items[0];
-        ok(/^إطلاق إعلانات جديدة \(٢\)، أولها الإعلان/.test(it.title) && /لباقي الحساب في الأيام نفسها/.test(it.lines[0]), JSON.stringify(it));
+        ok(/^إطلاق إعلانات جديدة \(٢\)، أولها الإعلان/.test(it.title) && /لباقي الحساب في نفس الأيام/.test(it.lines[0]), JSON.stringify(it));
       });
     });
     test('الصياغة: رفع الميزانية بالعملة الصحيحة (سجل Meta بالسنت) والأسهم، و«مبكر للحكم»، وفترة من غير تعديلات', function () {
@@ -11098,10 +11098,10 @@
         var obj = series('2026-09-01', '2026-09-22', 100, 5).concat(series('2026-09-23', '2026-09-29', 200, 10));
         var it = DX.composeActions(DX.evalActions(groups, { 20: obj }, plus(obj, REST), until), 'USD').items[0];
         ok(it.title.indexOf('رفع ميزانية المجموعة الإعلانية') === 0 && it.title.indexOf(money(100, 'USD')) > -1 && it.title.indexOf(money(200, 'USD')) > -1, it.title);
-        ok(/بواسطة/.test(it.meta) && /←/.test(it.lines[0]) && /حافظ على كفاءته/.test(it.lines[1]), JSON.stringify(it));
+        ok(/، من /.test(it.meta) && /←/.test(it.lines[0]) && /حافظ على كفاءته/.test(it.lines[1]), JSON.stringify(it));
         var o21 = series('2026-09-01', '2026-09-29', 100, 5);
         var early = DX.composeActions(DX.evalActions(DX.actionGroups([budget('21', '2026-09-26T09:00:00+0000', 1000, 3000)], 'UTC', since, until), { 21: o21 }, plus(o21, REST), until), 'USD');
-        ok(!early.items.length && /نقيّمها في ملخص قادم .*«N21»/.test(early.after.join(' ')), JSON.stringify(early));
+        ok(!early.items.length && /نقيّمها في ملخص جاي .*«N21»/.test(early.after.join(' ')), JSON.stringify(early));
         eq(DX.composeActions([], 'USD').lines, [t('dx.act.none')]);
       });
       withLang('en', function () {
@@ -11790,7 +11790,7 @@
         dxState.sources.google = Object.assign({}, dxState.sources.google, { gen: 3 });
         withLang('ar', function () { dxRecompute(); });
         eq([dxState.sel.blocked, !!dxState.report], ['currency', false]);
-        ok(/اختر منصة واحدة لترى ملخصها/.test(document.getElementById('dxBody').textContent) && chips().length === 3, 'note and chips stay');
+        ok(/اختر منصة وحدة عشان تشوف ملخصها/.test(document.getElementById('dxBody').textContent) && chips().length === 3, 'note and chips stay');
       } finally {
         platSel = null;
         if (kept == null) localStorage.removeItem('acc.currency'); else localStorage.setItem('acc.currency', kept);
@@ -11973,10 +11973,10 @@
         ok(Math.abs(dxState.report.cur.spend - DX.analyze(g.input).cur.spend - DX.analyze(s.input).cur.spend) < 1e-6, 'meta spend left out: ' + dxState.report.cur.spend);
         withLang('ar', function () {
           dxRecompute();
-          ok(document.getElementById('dxBody').textContent.indexOf('لا تدخل Meta في أرقام المبيعات هنا') > -1, 'note above the numbers');
+          ok(document.getElementById('dxBody').textContent.indexOf('Meta ما تدخل في أرقام المبيعات هنا') > -1, 'note above the numbers');
           window.dxCopyText = function (txt) { copied = txt; };
           document.getElementById('dxCopy').click();
-          ok(copied && copied.indexOf('لا تدخل Meta في أرقام المبيعات هنا') > -1, 'in the copied text: ' + (copied || '').slice(0, 80));
+          ok(copied && copied.indexOf('Meta ما تدخل في أرقام المبيعات هنا') > -1, 'in the copied text: ' + (copied || '').slice(0, 80));
         });
         // العميل اختار Meta بنفسه: بيفضل عليها
         document.querySelector('#dxBody [data-plat-pick="meta"]').click();
@@ -12816,10 +12816,10 @@
         return { sub: box.querySelector('summary .top-alert-src').textContent, rel: box.querySelectorAll('.attn-rel .top-alert').length };
       };
       try {
-        eq([1, 2, 3, 10, 11, 25].map(function (n) { return item(n, 'campaign').sub; }), ['ويرتبط بها تنبيه واحد على إعلاناتها', 'ويرتبط بها تنبيهان على إعلاناتها',
-          'ويرتبط بها ٣ تنبيهات على إعلاناتها', 'ويرتبط بها ١٠ تنبيهات على إعلاناتها', 'ويرتبط بها ١١ تنبيهاً على إعلاناتها', 'ويرتبط بها ٢٥ تنبيهاً على إعلاناتها']);
+        eq([1, 2, 3, 10, 11, 25].map(function (n) { return item(n, 'campaign').sub; }), ['ومعها تنبيه واحد على إعلاناتها', 'ومعها تنبيهان على إعلاناتها',
+          'ومعها ٣ تنبيهات على إعلاناتها', 'ومعها ١٠ تنبيهات على إعلاناتها', 'ومعها ١١ تنبيهاً على إعلاناتها', 'ومعها ٢٥ تنبيهاً على إعلاناتها']);
         eq(item(3, 'campaign').rel, 3, 'the related alerts are listed inside the item');
-        eq([item(1, 'ad').sub, item(2, 'ad').sub], ['ويرتبط به تنبيه واحد على الإعلان نفسه', 'ويرتبط به تنبيهان على الإعلان نفسه'], 'on the ad itself');
+        eq([item(1, 'ad').sub, item(2, 'ad').sub], ['ومعه تنبيه واحد على نفس الإعلان', 'ومعه تنبيهان على نفس الإعلان'], 'on the ad itself');
         eq([1, 2, 11].map(function (n) { return item(n, 'campaign', 'en').sub; }), ['Plus 1 alert on its ads', 'Plus 2 alerts on its ads', 'Plus 11 alerts on its ads'], 'English, Latin digits');
         eq(item(0, 'campaign').sub, withLang('ar', function () { return t('attn.open'); }), 'no related alert: the plain line');
       } finally { candidates = saved; }
@@ -13192,8 +13192,8 @@
         window.sealedFor = realSealed;
         eq(e.code, 'session');
         withLang('ar', function () {
-          eq(digestErrText(e), 'انتهت جلسة Snapchat. أعد الربط ثم حاول مجدداً.');
-          eq(digestErrText({ code: 'not verified' }), 'انتهت جلسة Meta. أعد الربط ثم حاول مجدداً.', 'the server says «not verified» for Meta only');
+          eq(digestErrText(e), 'جلسة Snapchat انتهت. أعد الربط وبعدها جرّب مرة ثانية.');
+          eq(digestErrText({ code: 'not verified' }), 'جلسة Meta انتهت. أعد الربط وبعدها جرّب مرة ثانية.', 'the server says «not verified» for Meta only');
         });
         withLang('en', function () { eq(digestErrText(e), 'Your Snapchat session ended. Reconnect, then try again.'); });
       });
