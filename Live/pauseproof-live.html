@@ -573,6 +573,8 @@
   /* المختار بلون منصته — بعد قواعد .acct-opt عشان تسود عليها */
   .acct-opt.on { background: color-mix(in srgb, var(--brand, var(--verified)) 10%, transparent); font-weight: 700; }
   .acct-opt.on .acct-box { background: var(--brand, var(--verified)); border-color: var(--brand, var(--verified)); color: var(--on-brand, #fff); }
+  /* حساب المتجر المفتوح جوّه المتجر ثابت (الملاحظة ١٣٥ — ui.js acctFixed): من غير مؤشر الضغط */
+  .acct-opt[aria-disabled="true"] { cursor: default; }
   .acct-empty { margin: 10px 6px; font-size: 13px; color: var(--ink-soft); }
   /* المتجر المفتوح (مع أكتر من متجر): أول الزرار، واختياره أول اللوحة */
   .acct-pick-store { font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; padding-inline-end: 8px;

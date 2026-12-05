@@ -86,7 +86,7 @@
   // بحث بالاسم أو الرقم، ومجموعة لكل منصة، و✓ جنب المختار. اختيار حساب = نفس «change» القديم (loadSource)
   var acctPicker = document.getElementById('acctPicker'), acctPickBtn = document.getElementById('acctPickBtn');
   var acctPanel = document.getElementById('acctPanel'), acctSearch = document.getElementById('acctSearch'), acctList = document.getElementById('acctList');
-  var acctDone = document.getElementById('acctDone');
+  var acctDone = document.getElementById('acctDone'), acctTip = acctPanel ? acctPanel.querySelector('.acct-tip') : null;
   // «Meta — اسم الحساب» ← «اسم الحساب» (الشعار بيقول المنصة)
   function acctName(label) { return String(label || '').replace(/^[^—]*—\s*/, ''); }
   // جوّه المتجر: حسابات المتجر بس (storeOptions — «مثل ثندر»)، ومع أكتر من متجر الزرار بيبدأ باسم المتجر واللوحة فيها اختياره
@@ -130,8 +130,10 @@
         var on = o.value === activeSources[p];
         // مربع اختيار: الضغط في أي مكان على الصف بيختار أو بيلغي الاختيار (role=checkbox — الصف كله هو المربع)
         // الاسم الصريح للمربع: قارئ الشاشة كان بيقول «مربع اختيار، غير محدد» من غير اسم الحساب (شجرة الإتاحة على
-        // الموقع ٣ نوفمبر ٢٠٢٦). والمنصة جوه الاسم عشان حساب بنفس الاسم على منصتين ميتلخبطش
+        // الموقع ٣ نوفمبر ٢٠٢٦). والمنصة جوه الاسم عشان حساب بنفس الاسم على منصتين ميتلخبطش.
+        // حساب المتجر المفتوح جوّه المتجر ثابت (الملاحظة ١٣٥): مختار ومش بيتلغي (aria-disabled — acctFixed)
         html += '<button type="button" class="acct-opt plat-' + esc(p) + (on ? ' on' : '') + '" role="checkbox" aria-checked="' + on + '"' +
+          (on && acctFixed(p, o.value) ? ' aria-disabled="true"' : '') +
           ' aria-label="' + esc(PLATFORM_NAMES[p] + ' — ' + acctName(o.label)) + '"' +
           ' data-acct-plat="' + esc(p) + '" data-acct-id="' + esc(o.value) + '">' +
           '<span class="acct-box" aria-hidden="true">' + (on ? '✓' : '') + '</span>' +
@@ -141,7 +143,12 @@
     });
     // جوّه متجر مفيهوش حسابات تتعرض: المالك يختار (منصة لسه مالهاش حساب بتتعرض حساباته كلها — فده لما مفيش منصات مربوطة)، وغيره مستني المالك
     acctList.innerHTML = any ? html : '<p class="acct-empty">' + esc(t(activeStore && !q ? (storeOwner() ? 'acct.storeOwnerNone' : 'acct.storeNone') : 'acct.none')) + '</p>';
+    // التلميح «اضغط عليه مرة أخرى لإلغاء اختياره» مش صح جوّه المتجر (الحساب المفتوح هو حساب المتجر — الملاحظة ١٣٥): بيختفي هناك بس
+    if (acctTip) acctTip.hidden = !!activeStore;
   }
+  // جوّه المتجر حساب المتجر في المنصة هو الحساب المفتوح دايماً (قرار ٢٨ نوفمبر ٢٠٢٦ — syncStoreAccounts). إلغاء اختياره كان بيمسح أرقامه، وبعد
+  // لحظة المزامنة بترجّعه وبتحمّله كله من الأول (وميض وطلب ضايع — الملاحظة ١٣٥، اتشافت حياً ٣٠ نوفمبر)، فالضغط عليه مبيعملش حاجة
+  function acctFixed(p, id) { return storeAccountOf(p) === id; }   // من غير متجر storeAccountOf = null
   function openAccountPanel(open) {
     acctPanel.hidden = !open;
     acctPickBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
@@ -169,8 +176,10 @@
       var b = e.target.closest('[data-acct-id]');
       if (!b) return;
       var p = b.getAttribute('data-acct-plat'), id = b.getAttribute('data-acct-id');
-      if (activeSources[p] === id) deselectAccount(p);
-      else {
+      if (activeSources[p] === id) {
+        if (acctFixed(p, id)) return;   // حساب المتجر المفتوح ثابت (الملاحظة ١٣٥)
+        deselectAccount(p);
+      } else {
         accountSelect.value = id; loadSource(p, id);
         // منصة لسه مالهاش حساب في المتجر (المالك بس بيشوف حساباته كلها فيها): اختياره بيبقى حساب المتجر
         if (storeOwner() && !storeAccountOf(p) && p !== 'tiktok') chooseStoreAccount(p, id);

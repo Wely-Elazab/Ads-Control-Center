@@ -16278,6 +16278,43 @@
         });
       }).then(restore, function (e) { restore(); throw e; });
     });
+    // الملاحظة ١٣٥ (٥ ديسمبر ٢٠٢٦، اتشافت حياً ٣٠ نوفمبر): جوّه المتجر الضغط على حساب المتجر المفتوح كان بيلغيه (أرقامه بتختفي)، وبعد لحظة
+    // syncStoreAccounts بيرجّعه ويحمّله كله من الأول — والتلميح بيوعد «اضغط عليه مرة أخرى لإلغاء اختياره»
+    test('حسابات المتجر: حساب المتجر المفتوح ثابت في المنتقي — الضغط مبيلغيهوش ومبيحمّلهوش تاني، والتلميح مختفي جوّه المتجر بس', function () {
+      var restore = keepAccounts(), asked = [], dropped = [], realDrop = window.deselectAccount;
+      window.loadSource = function (p, id) { asked.push([p, id]); activeSources[p] = id; };
+      window.deselectAccount = function (p) { dropped.push(p); delete activeSources[p]; };
+      var row = function (id) { return document.querySelector('#acctList [data-acct-id="' + id + '"]'); };
+      var tip = function () { return document.querySelector('#acctPanel .acct-tip'); };
+      try {
+        platformOptions.meta = [{ value: 'act_1', label: 'Meta — One' }, { value: 'act_2', label: 'Meta — Two' }];
+        delete platformOptions.google; delete platformOptions.snapchat; delete platformOptions.tiktok;
+        activeStore = { id: S1, name: 'متجر أ', role: 'owner', accounts: { meta: 'act_2' } }; storeList = [activeStore];
+        activeSources.meta = 'act_2';
+        renderAccountPicker();
+        document.getElementById('acctPickBtn').click();
+        eq([row('act_2').getAttribute('aria-checked'), row('act_2').getAttribute('aria-disabled'), tip().hidden], ['true', 'true', true], 'selected, fixed, no deselect hint');
+        row('act_2').click();
+        eq([dropped, asked, activeSources.meta], [[], [], 'act_2'], 'no deselect and no reload');
+        ok(row('act_2') && row('act_2').getAttribute('aria-checked') === 'true', 'still selected');
+        // حساب المتجر لسه مش مفتوح (بيتحمّل): مش ثابت، والضغط بيفتحه
+        delete activeSources.meta;
+        renderAccountList();
+        eq(row('act_2').getAttribute('aria-disabled'), null, 'not open yet: not fixed');
+        row('act_2').click();
+        eq([asked, activeSources.meta], [[['meta', 'act_2']], 'act_2'], 'pressing opens it');
+        // الحساب اللي مش هو حساب المتجر بيتفتح عادي (العضو مبيشوفوش أصلاً — storeOptions)، ومن غير متجر الإلغاء زي ٢ نوفمبر
+        activeStore = null; storeList = [];
+        renderAccountList();
+        eq([row('act_2').getAttribute('aria-disabled'), tip().hidden], [null, false], 'no store: a normal checkbox and its hint');
+        row('act_2').click();
+        eq([dropped, activeSources.meta], [['meta'], undefined], 'no store: pressing again clears it, as before');
+      } finally {
+        document.getElementById('acctDone').click();
+        window.deselectAccount = realDrop;
+        restore();
+      }
+    });
 
     testAsync('بطاقة «حسابات المتجر»: المالك يختار حساب كل منصة مربوطة ويحفظه، والمنصة غير المربوطة تطلب الربط؛ والعضو يرى الحساب أو سبب غيابه', function () {
       var restore = keepAccounts();
