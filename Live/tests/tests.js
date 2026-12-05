@@ -5528,7 +5528,7 @@
         ok(/ربطت متجرك عشان فريقك يشوف أرقامه/.test(data.querySelector('.only-ar').textContent) && /connect your store so your team can read its figures/.test(data.querySelector('.only-en').textContent),
           'the data paragraph says what the store connection keeps');
         ok(/ومتجرك وفريقه/.test(data.querySelector('.only-ar').textContent) && /your store and its team/.test(data.querySelector('.only-en').textContent), 'and the store and its team');
-        ok(home.indexOf('لا تحتاج الأداة إلى ربط المتجر نفسه') === -1 && home.indexOf('والأداة ما تحتاج تدخل على لوحة متجرك') > -1, '«ربط المتجر» is the tool\'s own feature now');
+        ok(home.indexOf('إلى ربط المتجر نفسه') === -1 && home.indexOf('وAds Center ما يحتاج يدخل على لوحة متجرك') > -1, '«ربط المتجر» is the tool\'s own feature now');
         ok(help.indexOf('البريد الإلكتروني الذي تدخل به إلى Google Ads') === -1, 'the guide no longer lists the removed Google Ads email');
       });
     });

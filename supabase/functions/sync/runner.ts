@@ -761,7 +761,7 @@ function urgentMail(sections: Section[], tz: string, en: boolean, stop: string, 
 }
 export function connectionMail(platform: string, account: string, name: string, en: boolean, stop: string) {
   const n = esc(name), app = appLink(platform, account), p = PLAT_NAME[platform] || platform;
-  const subject = en ? 'We lost access to ' + name + ' — open Ads Center to restore it' : 'توقف وصولنا إلى حساب ' + name + ' — افتح الأداة لإعادته';
+  const subject = en ? 'We lost access to ' + name + ' — open Ads Center to restore it' : 'توقف وصولنا إلى حساب ' + name + ' — افتح Ads Center لإعادته';
   const lines = en ? [
     'Hello,',
     'We can no longer read the figures of <strong>' + n + '</strong> on ' + p + ', most likely because the access expired or was removed. The summary and urgent alerts are paused until then.',
@@ -790,7 +790,7 @@ export function storeLinkMail(platform: string, account: string, name: string, e
       : 'We can no longer read the figures of <strong>' + n + '</strong> because the store\'s connection to ' + p + ' stopped. Your summary and urgent alerts for this account are paused.',
     owner
       ? 'To restore them, open ' + app + ', then "Settings" → "Store & team", and press "Connect the store to ' + p + '". The summary resumes automatically.'
-      : 'The store owner can reconnect it in the tool, and your summary will resume automatically — nothing to do on your side.',
+      : 'The store owner can reconnect it in Ads Center, and your summary will resume automatically — nothing to do on your side.',
     'To stop your summary instead: <a href="' + stop + '">Stop</a>'
   ] : [
     'مرحباً،',
@@ -799,7 +799,7 @@ export function storeLinkMail(platform: string, account: string, name: string, e
       : 'لم نعد نستطيع قراءة أرقام حساب <strong>' + n + '</strong>، لأن ربط المتجر بـ ' + p + ' انقطع. لذلك توقّف ملخصك وتنبيهاتك العاجلة لهذا الحساب مؤقتاً.',
     owner
       ? 'لإعادتها: افتح ' + app + '، ثم «الإعدادات» ← «المتجر وفريقه»، واضغط «ربط المتجر بـ ' + p + '». يعود الملخص بعدها تلقائياً.'
-      : 'يستطيع مالك المتجر إعادة الربط من الأداة، وسيعود ملخصك بعدها تلقائياً دون أن تفعل شيئاً.',
+      : 'يستطيع مالك المتجر إعادة الربط من Ads Center، وسيعود ملخصك بعدها تلقائياً دون أن تفعل شيئاً.',
     'وإذا أردت إيقاف ملخصك نهائياً: <a href="' + stop + '">إيقاف الملخص والتنبيهات</a>'
   ];
   return { subject, html: mailHtml(esc(subject), lines, en ? 'en' : 'ar'), text: plain(subject, lines) + '\n' + stop, stop };
@@ -811,14 +811,14 @@ export function expiryMail(platform: string, account: string, name: string, expi
   const lines = en ? [
     'Hello,',
     'Our read access to <strong>' + n + '</strong> ends on ' + dateText(expiresAt, tz, true) +
-      (meta ? ' (Meta limits it to about 60 days)' : ' (we keep it for 60 days after you last open this account in the tool)') + ', and the summary and alerts stop after that.',
+      (meta ? ' (Meta limits it to about 60 days)' : ' (we keep it for 60 days after you last open this account in Ads Center)') + ', and the summary and alerts stop after that.',
     meta ? 'To renew it, just open ' + app + ' and log in with Meta once — nothing else is needed.'
       : 'To renew it, just open this account in ' + app + ' once — nothing else is needed.',
     'To stop the summary and alerts instead: <a href="' + stop + '">Stop</a>'
   ] : [
     'مرحباً،',
     'تنتهي صلاحية قراءة حساب <strong>' + n + '</strong> يوم ' + dateText(expiresAt, tz, false) +
-      (meta ? ' (تحددها Meta بنحو ٦٠ يوماً)' : ' (نحتفظ بها ٦٠ يوماً من آخر مرة تفتح فيها هذا الحساب في الأداة)') + '، وبعدها يتوقف الملخص والتنبيهات.',
+      (meta ? ' (تحددها Meta بنحو ٦٠ يوماً)' : ' (نحتفظ بها ٦٠ يوماً من آخر مرة تفتح فيها هذا الحساب في Ads Center)') + '، وبعدها يتوقف الملخص والتنبيهات.',
     meta ? 'لتجديدها يكفي أن تفتح ' + app + ' وتسجّل الدخول بحساب Meta مرة واحدة، دون أي إجراء آخر.'
       : 'لتجديدها يكفي أن تفتح هذا الحساب في ' + app + ' مرة واحدة، دون أي إجراء آخر.',
     'وإذا أردت إيقافها نهائياً: <a href="' + stop + '">إيقاف الملخص والتنبيهات</a>'
@@ -1051,8 +1051,8 @@ function summaryMail(secs: SumSection[], since: string, until: string, s: Settin
     if (!one) parts.push('<div>' + P((en ? 'Details: ' : 'التفاصيل: ') + appLink(sec.platform, sec.account), MUTED) + '</div>');
   });
   if (missing.length) {
-    parts.push('<div>' + P(esc(en ? 'We could not read the figures of: ' + missing.join(', ') + ' — open the tool and log in to the platform again.'
-      : 'لم نستطع قراءة أرقام: ' + missing.join('، ') + '، فافتح الأداة وسجّل الدخول إلى المنصة مرة أخرى.'), MUTED) + '</div>');
+    parts.push('<div>' + P(esc(en ? 'We could not read the figures of: ' + missing.join(', ') + ' — open Ads Center and log in to the platform again.'
+      : 'لم نستطع قراءة أرقام: ' + missing.join('، ') + '، فافتح Ads Center وسجّل الدخول إلى المنصة مرة أخرى.'), MUTED) + '</div>');
   }
   const days = daysText(s.summary_days || [0, 3], en ? 'en' : 'ar'), hour = hourText(s.summary_hour == null ? 9 : s.summary_hour, en ? 'en' : 'ar');
   const target = one ? '<strong>' + esc(one.name) + '</strong>' : (en ? 'your accounts' : 'حساباتك');
@@ -1061,8 +1061,8 @@ function summaryMail(secs: SumSection[], since: string, until: string, s: Settin
     ? (en ? 'You receive this monthly summary for ' + target + ' on the first Sunday of each month, alongside your summary on ' + days + '. Full details are in ' + app + '.'
       : 'يصلك هذا الملخص الشهري لـ' + target + ' في أول أحد من كل شهر، إلى جانب ملخصك ' + days + '. التفاصيل الكاملة في ' + app + '.')
     : (en
-      ? 'You receive this summary for ' + target + ' on ' + days + ' at ' + hour + ' (' + tz + '). Full details are in ' + app + '; to add accounts or change the schedule open the tool, then "Settings", then "Automatic summary by email".'
-      : 'يصلك هذا الملخص لـ' + target + ' ' + days + ' الساعة ' + hour + ' (' + tz + '). التفاصيل الكاملة في ' + app + '، ولإضافة حسابات أو تعديل المواعيد: افتح الأداة، ثم «الإعدادات»، ثم «الملخص التلقائي بالبريد».'));
+      ? 'You receive this summary for ' + target + ' on ' + days + ' at ' + hour + ' (' + tz + '). Full details are in ' + app + '; to add accounts or change the schedule open Ads Center, then "Settings", then "Automatic summary by email".'
+      : 'يصلك هذا الملخص لـ' + target + ' ' + days + ' الساعة ' + hour + ' (' + tz + '). التفاصيل الكاملة في ' + app + '، ولإضافة حسابات أو تعديل المواعيد: افتح Ads Center، ثم «الإعدادات»، ثم «الملخص التلقائي بالبريد».'));
   parts.push(en ? 'To stop the summary and alerts: <a href="' + stop + '">Stop</a>' : 'لإيقاف الملخص والتنبيهات: <a href="' + stop + '">إيقاف</a>');
   const heading = esc(monthly ? (en ? 'Monthly summary — ' + (one ? one.name : 'your accounts') + ', ' + monthName : 'الملخص الشهري — ' + who + '، ' + monthName)
     : (en ? 'Store summary — ' + (one ? one.name : 'your accounts') : (one ? 'ملخص المتجر — ' + one.name : 'ملخص حساباتك')));

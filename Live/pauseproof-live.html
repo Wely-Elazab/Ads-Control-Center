@@ -1208,7 +1208,7 @@
 <!-- أقسام الأداة (مراجعة المرحلة ١ — audit/phase-1-structure.md ق٢): عنصر واحد بيتشكّل حسب عرض الشاشة (Material 3):
      ٨٤٠px فأكتر قائمة جانبية بأسماء في جهة البداية (اليمين بالعربي — زي Google Ads وShopify وStripe)، ومن ٦٠٠ لـ ٨٣٩ شريط جانبي ضيق
      (أيقونة واسم تحتها)، وأقل من ٦٠٠ شريط سفلي بأربع وجهات. كل وجهة صفحة لوحدها برابطها (?view= — js/route.js) -->
-<nav class="app-nav" id="appNav" aria-label="أقسام الأداة" data-i18n-aria="nav.aria">
+<nav class="app-nav" id="appNav" aria-label="أقسام Ads Center" data-i18n-aria="nav.aria">
   <div class="app-nav-main">
     <button type="button" class="nav-item active" id="tabSummary" data-view="summary" aria-current="page">
       <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
@@ -1281,13 +1281,13 @@
       <p data-i18n="hero.body">اربط حساباتك الإعلانية، ليخبرك Ads Center بلغة واضحة ما الذي تغيّر في طلباتك وتكلفة كل طلب، وفي أي مرحلة حدث التغيّر بين الإعلان وإتمام الشراء، وما الأسباب الأرجح وما الذي تتحقق منه أولاً، مع تقييم لكل إعلان وتنبيهات بما يحتاج إلى انتباهك — دون أن يغيّر أي شيء في حساباتك.</p>
       <button type="button" class="stop-btn" id="heroLoginBtn" data-i18n="hero.cta">اربط حسابك الإعلاني</button>
       <!-- التجربة المغلقة: من غير الملاحظة دي، أي زائر مش مضاف هيدوس Meta أو Google ويشوف رسالة خطأ من المنصة -->
-      <p class="hero-pilot" data-i18n="hero.pilot">الأداة متاحة حالياً لعملاء التجربة المغلقة. إن لم تنضم بعد، فاطلب الانضمام وسنفعّل حسابك خلال ٢٤ ساعة ونرسل إليك خطوات الربط.</p>
+      <p class="hero-pilot" data-i18n="hero.pilot">Ads Center متاح حالياً لأصحاب المتاجر في التجربة المغلقة. إذا ما انضميت بعد، اطلب الانضمام ونفعّل حسابك خلال ٢٤ ساعة ونرسل لك خطوات الربط.</p>
       <div class="hero-join">
         <a class="ghost-btn" href="/join" data-join data-i18n="join.cta">اطلب الانضمام إلى التجربة</a>
         <a class="hero-help" href="/help" data-i18n="hero.help">كيف أربط حساباتي؟</a>
       </div>
       <!-- صفحة الأسعار مخفية مؤقتاً: لإعادتها شيل hidden هنا وفي رابط الفوتر، وشيل ملفات الأسعار من .assetsignore والتحويل بتاع /pricing من REDIRECTS في cloudflare/worker.js -->
-      <p class="hero-pricing" hidden><a href="/pricing" data-i18n="hero.pricing">الأسعار — جرّب الأداة ١٤ يوماً مجاناً</a></p>
+      <p class="hero-pricing" hidden><a href="/pricing" data-i18n="hero.pricing">الأسعار — جرّب Ads Center ١٤ يوماً مجاناً</a></p>
       <div class="hero-platforms"><span>Meta</span><span>·</span><span>Google Ads</span><span>·</span><span>Snapchat</span><span>·</span><span>TikTok <span data-i18n="pf.soonShort">(قريباً)</span></span></div>
     </section>
 
@@ -1502,21 +1502,21 @@
       <!-- عملة الأرقام المجمّعة (قرار صاحب المنتج ٢٥ أكتوبر) — على الجهاز. الخيارات من DX.PEGGED (ui.js renderCurrencyPref) -->
       <div class="set-card">
         <h3 class="set-card-title" data-i18n="set.page.currency">العملة</h3>
-        <p class="set-card-text" data-i18n="set.page.currencyText">عملة الأرقام حين تجمع الأداة حسابات بعملات مختلفة، بسعر الربط الرسمي بالدولار. أرقام كل حساب وحده تبقى بعملته كما في منصته.</p>
+        <p class="set-card-text" data-i18n="set.page.currencyText">عملة الأرقام حين يجمع Ads Center حسابات بعملات مختلفة، بسعر الربط الرسمي بالدولار. أرقام كل حساب وحده تبقى بعملته كما في منصته.</p>
         <select class="sort-select" id="currencyPref" aria-label="العملة" data-i18n-aria="set.page.currency"></select>
       </div>
       <!-- بيظهر على الموبايل بس، ولو الأداة مش مثبّتة — installBtn في ui.js -->
       <div class="set-card" id="installCard" hidden>
         <h3 class="set-card-title" data-i18n="set.page.install">التثبيت على الهاتف</h3>
         <p class="set-card-text" data-i18n="install.btnTitle">أضف Ads Center إلى الشاشة الرئيسية لهاتفك لتفتحه بلمسة واحدة</p>
-        <button type="button" class="lang-toggle install-btn" id="installBtn" data-i18n="install.btn" hidden>ثبّت الأداة</button>
+        <button type="button" class="lang-toggle install-btn" id="installBtn" data-i18n="install.btn" hidden>ثبّت Ads Center</button>
       </div>
       <div class="set-card">
         <h3 class="set-card-title" data-i18n="set.page.help">المساعدة والدعم</h3>
         <p class="set-card-text"><a href="/help" data-i18n="footer.help">دليل البدء</a> · <a href="mailto:support@adscenter.online" dir="ltr">support@adscenter.online</a></p>
       </div>
       <div class="set-card">
-        <h3 class="set-card-title" data-i18n="set.page.signin">الدخول إلى الأداة</h3>
+        <h3 class="set-card-title" data-i18n="set.page.signin">الدخول إلى Ads Center</h3>
         <!-- خروج من الأداة نفسها (js/auth.js بيظهّره بعد ما يتأكد من الدخول، وعنوانه فيه البريد) -->
         <button type="button" class="lang-toggle" id="logoutBtn" data-i18n="auth.logout" hidden>خروج</button>
       </div>
@@ -1526,7 +1526,7 @@
   <footer class="site-footer">
     <p data-i18n="footer.readOnly">يقرأ Ads Center بيانات إعلاناتك فقط، ولا يغيّر أي شيء في حساباتك الإعلانية.</p>
     <nav class="footer-links">
-      <a href="/" data-i18n="footer.about">عن الأداة</a>
+      <a href="/" data-i18n="footer.about">عن Ads Center</a>
       <a href="/help" data-i18n="footer.help">دليل البدء</a>
       <a href="/privacy" data-i18n="footer.privacy">سياسة الخصوصية</a>
       <a href="/terms" data-i18n="footer.terms">شروط الاستخدام</a>
@@ -1631,7 +1631,7 @@
       </div>
       <button type="button" class="ghost-btn disconnect-all" id="disconnectAll" data-i18n="pf.disconnectAll" hidden>فصل جميع الحسابات</button>
       <div class="pf-pilot">
-        <span data-i18n="pf.pilot">الأداة في مرحلة تجربة مغلقة. إن لم يُفعَّل حسابك بعد، فاطلب الانضمام أولاً.</span>
+        <span data-i18n="pf.pilot">Ads Center في مرحلة تجربة مغلقة. إن لم يُفعَّل حسابك بعد، فاطلب الانضمام أولاً.</span>
         <div class="pf-pilot-links">
           <a href="/join" data-join data-i18n="join.cta">اطلب الانضمام إلى التجربة</a>
           <a href="/help" data-i18n="help.steps">خطوات الربط</a>
@@ -1647,13 +1647,13 @@
     <button class="expand-close" id="installClose" aria-label="إغلاق" data-i18n-aria="btn.close">✕</button>
     <div class="expand-body" style="padding-top:24px;">
       <div class="expand-title" id="installTitle" data-i18n="install.iosTitle">أضف Ads Center إلى الشاشة الرئيسية</div>
-      <div class="expand-sub" data-i18n="install.iosSub">افتح الأداة بلمسة واحدة من شاشة هاتفك، دون متجر تطبيقات ودون أي رسوم.</div>
+      <div class="expand-sub" data-i18n="install.iosSub">افتح Ads Center بلمسة واحدة من شاشة هاتفك، دون متجر تطبيقات ودون أي رسوم.</div>
       <ol class="install-steps">
         <li data-i18n="install.ios1">اضغط زر المشاركة ⬆ في Safari (أسفل الشاشة، أو من قائمة «…»).</li>
         <li data-i18n="install.ios2">اختر «إضافة إلى الشاشة الرئيسية» <bdi>(Add to Home Screen)</bdi>. إن لم يظهر، فمرّر القائمة لأعلى.</li>
         <li data-i18n="install.ios3">إن ظهر خيار «فتح كتطبيق ويب» <bdi>(Open as Web App)</bdi> فأوقفه، ثم اضغط «إضافة» <bdi>(Add)</bdi>.</li>
       </ol>
-      <p class="install-note" data-i18n="install.iosNote">تفتح الأيقونة الأداة في Safari بحساباتك المربوطة كما هي.</p>
+      <p class="install-note" data-i18n="install.iosNote">تفتح الأيقونة Ads Center في Safari بحساباتك المربوطة كما هي.</p>
     </div>
   </div>
 </div>

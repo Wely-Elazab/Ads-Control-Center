@@ -159,7 +159,7 @@ export function inviteMail(store: string, role: string, inviter: string, url: st
     'Hello,',
     esc(inviter) + ' invited you to join the <strong>' + esc(store) + '</strong> team on Ads Center as a ' + roleName + '.',
     role === 'manager' ? 'As a manager you change the store\'s alert settings and manage its team.' : 'As a viewer you see the store\'s alert settings and team without changing anything.',
-    'You\'ll see its ad figures directly on the platforms the store is connected to; for any other platform, connect in the tool the platform accounts you have access to.',
+    'You\'ll see its ad figures directly on the platforms the store is connected to; for any other platform, connect in Ads Center the platform accounts you have access to.',
     btn,
     'The link works for 7 days.',
     'If you weren\'t expecting this invitation, ignore this email — your address is not added to any store.'
@@ -167,7 +167,7 @@ export function inviteMail(store: string, role: string, inviter: string, url: st
     'مرحباً،',
     esc(inviter) + ' دعاك تنضم لفريق متجر <strong>' + esc(store) + '</strong> في Ads Center بدور ' + roleName + '.',
     role === 'manager' ? 'بدور المدير تقدر تغيّر إعدادات تنبيهات المتجر وتدير فريقه.' : 'بدور المشاهد تشوف إعدادات تنبيهات المتجر وفريقه بدون ما تغيّر شيء.',
-    'وتشوف أرقام إعلاناته مباشرة في المنصات المربوط فيها المتجر، وفي غيرها تربط في الأداة حسابات المنصات اللي عندك صلاحية عليها.',
+    'وتشوف أرقام إعلاناته مباشرة في المنصات المربوط فيها المتجر، وفي غيرها تربط في Ads Center حسابات المنصات اللي عندك صلاحية عليها.',
     btn,
     'الرابط صالح ٧ أيام.',
     'إذا ما كنت تتوقع هذه الدعوة، تجاهل الرسالة، وما نضيف إيميلك لأي متجر.'

@@ -214,8 +214,8 @@ export function activationMail(r: Req) {
       '<span style="display:inline-block;background:#eceef1;color:#1c1e21;font-weight:700;padding:6px 14px;border-radius:6px">Decline</span></td></tr></table>' +
       '<div style="' + MUTED + ';margin-top:4px">' + (en ? 'Illustration: this is how the invitation looks.' : 'صورة توضيحية لشكل الدعوة.') + '</div></div>');
     lines.push('<span style="' + MUTED + '">' + (en
-      ? 'When you accept, Facebook shows a sentence saying you work for the app owner or have an agreement with them to test it: that\'s the pilot agreement you accepted when you signed up (the ' + link(SITE + '/terms#pilot-en', '"Pilot program"') + ' section). Accepting gives the tool no access to your account; access is requested later when you connect, and it\'s read-only.'
-      : 'عند القبول يعرض فيسبوك جملة تفيد بأنك تعمل لدى صاحب التطبيق أو بينكما اتفاق لاختباره، وهذا هو اتفاق التجربة الذي وافقت عليه عند التسجيل (بند ' + link(SITE + '/terms#pilot', '«برنامج التجربة»') + '). والقبول لا يمنح الأداة أي صلاحية على حسابك؛ فالصلاحية تُطلب منك لاحقاً عند الربط، وهي للقراءة فقط.') + '</span>');
+      ? 'When you accept, Facebook shows a sentence saying you work for the app owner or have an agreement with them to test it: that\'s the pilot agreement you accepted when you signed up (the ' + link(SITE + '/terms#pilot-en', '"Pilot program"') + ' section). Accepting gives Ads Center no access to your account; access is requested later when you connect, and it\'s read-only.'
+      : 'عند القبول يعرض فيسبوك جملة تفيد بأنك تعمل لدى صاحب التطبيق أو بينكما اتفاق لاختباره، وهذا هو اتفاق التجربة الذي وافقت عليه عند التسجيل (بند ' + link(SITE + '/terms#pilot', '«برنامج التجربة»') + '). والقبول لا يمنح Ads Center أي صلاحية على حسابك؛ فالصلاحية تُطلب منك لاحقاً عند الربط، وهي للقراءة فقط.') + '</span>');
     lines.push(en ? 'Then open ' + app + ' → "Connect your ad account" → <strong>Meta</strong>, and log in with <strong>the same Facebook account</strong> you sent us.'
       : 'بعد القبول: افتح ' + app + ' ← «اربط حسابك الإعلاني» ← <strong>Meta</strong>، وسجّل الدخول <strong>بحساب فيسبوك نفسه</strong> الذي أرسلته إلينا.');
   }
@@ -239,8 +239,8 @@ export function activationMail(r: Req) {
   if (has('meta') || has('snapchat')) {
     lines.push(h(en ? 'Last step: get alerts by email' : 'الخطوة الأخيرة: التنبيهات على بريدك'));
     lines.push(en
-      ? 'Once your Meta or Snapchat account is connected, open "Settings" and the <strong>"Automatic summary by email"</strong> card, choose the days and time, then press "Turn on the automatic summary". From then on you\'ll get an immediate email if what brings you sales stops or an ad spends without orders, plus a summary of what you spent and what came back on the days you choose — without opening the tool.'
-      : 'بعد ربط حساب Meta أو Snapchat، افتح «الإعدادات» ثم بطاقة <strong>«الملخص التلقائي بالبريد»</strong>، واختر الأيام والساعة، ثم اضغط «تفعيل الملخص التلقائي». بعدها يصلك بريد فوري إذا توقف ما يجلب لك المبيعات أو صرف إعلان دون طلبات، وملخص لما صرفته وما عاد عليك في الأيام التي تختارها، دون أن تفتح الأداة.');
+      ? 'Once your Meta or Snapchat account is connected, open "Settings" and the <strong>"Automatic summary by email"</strong> card, choose the days and time, then press "Turn on the automatic summary". From then on you\'ll get an immediate email if what brings you sales stops or an ad spends without orders, plus a summary of what you spent and what came back on the days you choose — without opening Ads Center.'
+      : 'بعد ربط حساب Meta أو Snapchat، افتح «الإعدادات» ثم بطاقة <strong>«الملخص التلقائي بالبريد»</strong>، واختر الأيام والساعة، ثم اضغط «تفعيل الملخص التلقائي». بعدها يصلك بريد فوري إذا توقف ما يجلب لك المبيعات أو صرف إعلان دون طلبات، وملخص لما صرفته وما عاد عليك في الأيام التي تختارها، دون أن تفتح Ads Center.');
   }
   lines.push('<div style="margin:22px 0 14px;line-height:1.8">' + (en
     ? 'Every step is explained in the ' + link(SITE + '/help', 'getting-started guide') + '. Your password and sign-in code are typed only on the sign-in page at adscenter.online/login — we will never ask you for them by email or by phone.'
