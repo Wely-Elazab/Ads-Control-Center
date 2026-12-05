@@ -86,7 +86,8 @@
   // بحث بالاسم أو الرقم، ومجموعة لكل منصة، و✓ جنب المختار. اختيار حساب = نفس «change» القديم (loadSource)
   var acctPicker = document.getElementById('acctPicker'), acctPickBtn = document.getElementById('acctPickBtn');
   var acctPanel = document.getElementById('acctPanel'), acctSearch = document.getElementById('acctSearch'), acctList = document.getElementById('acctList');
-  var acctDone = document.getElementById('acctDone'), acctTip = acctPanel ? acctPanel.querySelector('.acct-tip') : null;
+  var acctDone = document.getElementById('acctDone'), acctTip = acctPanel ? acctPanel.querySelector('.acct-tip:not(.acct-tip-store)') : null;
+  var acctTipStore = acctPanel ? acctPanel.querySelector('.acct-tip-store') : null;
   // «Meta — اسم الحساب» ← «اسم الحساب» (الشعار بيقول المنصة)
   function acctName(label) { return String(label || '').replace(/^[^—]*—\s*/, ''); }
   // جوّه المتجر: حسابات المتجر بس (storeOptions — «مثل ثندر»)، ومع أكتر من متجر الزرار بيبدأ باسم المتجر واللوحة فيها اختياره
@@ -143,8 +144,10 @@
     });
     // جوّه متجر مفيهوش حسابات تتعرض: المالك يختار (منصة لسه مالهاش حساب بتتعرض حساباته كلها — فده لما مفيش منصات مربوطة)، وغيره مستني المالك
     acctList.innerHTML = any ? html : '<p class="acct-empty">' + esc(t(activeStore && !q ? (storeOwner() ? 'acct.storeOwnerNone' : 'acct.storeNone') : 'acct.none')) + '</p>';
-    // التلميح «اضغط عليه مرة أخرى لإلغاء اختياره» مش صح جوّه المتجر (الحساب المفتوح هو حساب المتجر — الملاحظة ١٣٥): بيختفي هناك بس
+    // التلميح «اضغط عليه مرة أخرى لإلغاء اختياره» مش صح جوّه المتجر (الحساب المفتوح هو حساب المتجر — الملاحظة ١٣٥): مكانه هناك
+    // «هذه حسابات متجرك، ويغيّرها المالك…» (اعتمده صاحب المنتج ٥ ديسمبر ٢٠٢٦)
     if (acctTip) acctTip.hidden = !!activeStore;
+    if (acctTipStore) acctTipStore.hidden = !activeStore;
   }
   // جوّه المتجر حساب المتجر في المنصة هو الحساب المفتوح دايماً (قرار ٢٨ نوفمبر ٢٠٢٦ — syncStoreAccounts). إلغاء اختياره كان بيمسح أرقامه، وبعد
   // لحظة المزامنة بترجّعه وبتحمّله كله من الأول (وميض وطلب ضايع — الملاحظة ١٣٥، اتشافت حياً ٣٠ نوفمبر)، فالضغط عليه مبيعملش حاجة

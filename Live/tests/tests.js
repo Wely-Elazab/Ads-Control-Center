@@ -2567,7 +2567,7 @@
       withLang('en', function () { keys.forEach(function (k) { var s = t(k); if (s === k || /\bclick|\bview|\bswipe|attribution window/i.test(s)) bad.push('en ' + k + ': ' + s); }); });
       eq(bad, []);
       withLang('ar', function () {
-        ok(/يثبت أنها جاءت من هذا الإعلان/.test(t('cmp.note')) && /لا يثبت/.test(t('dx.head.noProven')) && /ما فيه دليل كافي إن الإعلان هو مصدره/.test(t('al.platView')),
+        ok(/يثبت أنها جاءت من هذا الإعلان/.test(t('cmp.note')) && /ما فيه دليل إن إعلاناتك جابت طلبات/.test(t('dx.head.noProven')) && /اللي ثابت إنها جاءت من إعلاناتك/.test(t('dx.platWhy')) && /ما فيه دليل كافي إن الإعلان هو مصدره/.test(t('al.platView')),
           'the approved framing («يثبت أنها جاءت من هذا الإعلان»)');
       });
     });
@@ -10442,7 +10442,7 @@
       withLang('ar', function () {
         var o1 = DX.compose(DX.analyze({ since: '2026-09-27', until: '2026-09-29', consecutive: true, currency: 'USD',
           daily: mk(function (k) { return k >= '2026-09-27' ? 200 : 500; }), dims: [] }), { mail: true }), rare = lines(o1);
-        ok(/انخفضت المبيعات ٩٠٠ \$ \(٦٠٪\): نحو ٩٠٠ \$ لأن متوسط قيمة الطلب نزل من ١٠٠ \$ إلى ٤٠ \$/.test(rare) && !/الإنفاق|تكلفة الطلب/.test(rare), rare);
+        ok(/المبيعات نزلت ٩٠٠ \$ \(٦٠٪\): حوالي ٩٠٠ \$ لأن متوسط قيمة الطلب نزل من ١٠٠ \$ إلى ٤٠ \$/.test(rare) && !/الإنفاق|تكلفة الطلب/.test(rare), rare);
         ok(/يستحق المراجعة/.test(o1.title) && o1.tone === 'mixed', o1.title);
         var seen = lines(DX.compose(DX.analyze({ since: '2026-09-27', until: '2026-09-29', consecutive: true, currency: 'USD',
           daily: mk(function (k) { return k >= '2026-09-27' || (k >= '2026-09-21' && k <= '2026-09-23') ? 200 : 500; }), dims: [] }), { mail: true }));
@@ -10545,7 +10545,7 @@
       eq(r.lens, { cur: 1, prev: 1, diff: false, open: true, prevOpen: false, uneven: true });
       withLang('ar', function () {
         var o = DX.compose(r);
-        eq(o.title, 'طلبات أقل حتى الآن، واليوم لم يكتمل بعد');
+        eq(o.title, 'طلبات أقل حتى الآن، واليوم ما اكتمل بعد');
         eq([o.tone, o.blocks.length, o.main], ['neutral', 0, -1]);
         eq(o.period, t('dx.compareOpen', { cur: fmtKey(D), prev: fmtKey('2026-11-02') }));
         ok(o.kpiNote === t('dx.lenNote.today', { prev: fmtKey('2026-11-02') }), o.kpiNote);
@@ -10554,8 +10554,8 @@
         eq(o.kpis.map(function (k) { return k.sig; }), [0, 0, 0, 0, 0, 0]);
         ok(!/tone|good|bad/.test(o.kpis.map(dxKpiHtml).join('').replace(/dx-kpi-pct"/g, '')), 'no coloured change');
         ok(DX.toText(o).indexOf(o.kpiNote) > -1, 'in the copied text too');
-        eq(DX.compose(DX.analyze(input(150, 9, 150))).title, 'طلبات أكثر حتى الآن، واليوم لم يكتمل بعد');
-        eq(DX.compose(DX.analyze(input(100, 6, 100))).title, 'عدد الطلبات قريب من فترة المقارنة حتى الآن، واليوم لم يكتمل بعد');
+        eq(DX.compose(DX.analyze(input(150, 9, 150))).title, 'طلبات أكثر حتى الآن، واليوم ما اكتمل بعد');
+        eq(DX.compose(DX.analyze(input(100, 6, 100))).title, 'عدد الطلبات قريب من فترة المقارنة حتى الآن، واليوم ما اكتمل بعد');
       });
       withLang('en', function () { eq(DX.compose(r).title, 'Fewer orders so far, and today isn\'t over yet'); });
       // قليل الطلبات: نفس الجملة، مش «البيانات لا تكفي»
@@ -10566,7 +10566,7 @@
       eq([pv.status, pv.lens.prevOpen, pv.lens.open, pv.lens.uneven], ['ok', true, false, true]);
       withLang('ar', function () {
         var o = DX.compose(pv);
-        eq(o.title, 'عدد الطلبات قريب من فترة المقارنة، وفترة المقارنة تشمل اليوم ولم يكتمل بعد');
+        eq(o.title, 'عدد الطلبات قريب من فترة المقارنة، وفترة المقارنة فيها اليوم وهو ما اكتمل بعد');
         eq(o.kpiNote, t('dx.lenNote.prevOpen'));
       });
       // العطل مبيستناش: إنفاق كبير من غير ولا طلب محسوب من الإنفاق نفسه
@@ -10574,7 +10574,7 @@
       eq([z.status, z.zeroRuns.length, z.zeroRuns[0].now], ['open', 1, true]);
       withLang('ar', function () {
         var oz = DX.compose(z);
-        eq([oz.blocks.length, oz.blocks[0].kind, oz.title], [1, 'urgent', 'طلبات أقل حتى الآن، واليوم لم يكتمل بعد']);
+        eq([oz.blocks.length, oz.blocks[0].kind, oz.title], [1, 'urgent', 'طلبات أقل حتى الآن، واليوم ما اكتمل بعد']);
       });
       // من غير today (البريد): يوم عادي مكتمل
       var mail = DX.analyze({ since: '2026-11-02', until: '2026-11-02', daily: days, dims: [] });
@@ -10612,7 +10612,7 @@
         withLang('ar', function () {
           renderDiagnosis();
           var o = dxState.composed, head = document.querySelector('#storeSec .dx-head');
-          eq(document.querySelector('#storeSec .dx-headline').textContent, 'طلبات أقل حتى الآن، واليوم لم يكتمل بعد');
+          eq(document.querySelector('#storeSec .dx-headline').textContent, 'طلبات أقل حتى الآن، واليوم ما اكتمل بعد');
           ok(head.textContent.indexOf(o.kpiNote) > -1, 'the note under the numbers');
           eq(document.querySelectorAll('#storeSec .dx-kpi').length, 6, 'all six numbers');
           eq(document.querySelectorAll('#storeSec .dx-kpi-pct.good, #storeSec .dx-kpi-pct.bad').length, 0, 'no colours');
@@ -10665,7 +10665,7 @@
       eq([r.cur.spend, r.prev.spend, r.prev.since, r.prev.until], [240, 300, '2026-10-01', '2026-10-03'], 'real totals');
       withLang('ar', function () {
         var o = DX.compose(r);
-        eq(o.title, 'طلبات أقل حتى الآن، والفترة تشمل اليوم ولم يكتمل بعد');
+        eq(o.title, 'طلبات أقل حتى الآن، والفترة فيها اليوم وهو ما اكتمل بعد');
         eq(o.tone, 'neutral');
         eq(o.period, t('dx.compareOpen', { cur: fmtRange('2026-11-01', D), prev: fmtRange('2026-10-01', '2026-10-03') }));
         eq(o.kpiNote, t('dx.lenNote.open'));
@@ -10695,9 +10695,9 @@
         eq(Math.round(o.kpis[1].pct * 100), -77, 'the change on the real figures, like the platforms');
         eq(o.kpis.map(function (k) { return k.goodUp; }), [null, null, null, true, true, false], 'a shorter period is not a red number');
         ok(!o.kpis.some(function (k) { return 'avg' in k; }), 'no average label');
-        ok(o.kpiNote.indexOf('٧ أيام') > -1 && o.kpiNote.indexOf('٣٠ يوماً') > -1 && o.kpiNote.indexOf('المجموع الفعلي') > -1, o.kpiNote);
+        ok(o.kpiNote.indexOf('٧ أيام') > -1 && o.kpiNote.indexOf('٣٠ يوماً') > -1 && o.kpiNote.indexOf('المجموع الكامل') > -1, o.kpiNote);
         var v = o.blocks[o.main];
-        ok(v.lines[0].indexOf('(الفترة ٧ أيام مقابل ٣٠ يوماً)') > -1 && v.lines[0].indexOf('الإنفاق قلّ من ٣٬٠٠٠ $ إلى ٧٠٠ $') > -1, v.lines[0]);
+        ok(v.lines[0].indexOf('(الفترة ٧ أيام مقابل ٣٠ يوماً)') > -1 && v.lines[0].indexOf('الإنفاق نقص من ٣٬٠٠٠ $ إلى ٧٠٠ $') > -1, v.lines[0]);
         ok(!v.check, 'no «was a budget cut?» when the days explain it');
         eq(DX.toText(o).indexOf('متوسط يومي'), -1);
       });
@@ -10709,11 +10709,11 @@
       var despite = DX.compose(DX.analyze({ since: '2026-10-20', until: '2026-11-02', cmp: { since: '2026-09-01', until: '2026-09-10' }, currency: 'USD', daily: low, dims: [] }));
       withLang('ar', function () {
         var o = DX.compose(DX.analyze({ since: '2026-10-20', until: '2026-11-02', cmp: { since: '2026-09-01', until: '2026-09-10' }, currency: 'USD', daily: low, dims: [] }));
-        eq([o.title, o.tone], ['طلبات أقل، رغم أن الفترة أطول: ١٤ يوماً مقابل ١٠ أيام', 'mixed']);
+        eq([o.title, o.tone], ['طلبات أقل، مع إن الفترة أطول: ١٤ يوماً مقابل ١٠ أيام', 'mixed']);
       });
       var hi = flat.map(function (d) { return d.date >= '2026-10-27' ? Object.assign({}, d, { spend: 500, pur: 30, rev: 3000 }) : d; });
       withLang('ar', function () {
-        eq(DX.compose(DX.analyze({ since: '2026-10-27', until: '2026-11-02', cmp: { since: '2026-09-01', until: '2026-09-14' }, currency: 'USD', daily: hi, dims: [] })).title, 'طلبات أكثر، رغم أن الفترة أقصر: ٧ أيام مقابل ١٤ يوماً');
+        eq(DX.compose(DX.analyze({ since: '2026-10-27', until: '2026-11-02', cmp: { since: '2026-09-01', until: '2026-09-14' }, currency: 'USD', daily: hi, dims: [] })).title, 'طلبات أكثر، مع إن الفترة أقصر: ٧ أيام مقابل ١٤ يوماً');
       });
       var same = flat.map(function (d) { return d.date >= '2026-10-27' ? Object.assign({}, d, { spend: 200, pur: 12, rev: 1200 }) : d; });
       withLang('ar', function () {
@@ -11213,8 +11213,8 @@
       eq(o.kpis.filter(function (k) { return k.id === 'roas'; })[0].sig, -1, 'the return KPI is colored by the return itself');
       // «لماذا تغيّرت مبيعاتك؟»: الإنفاق اتضاعف ومتوسط قيمة الطلب اتنصّف وتكلفة الطلب زادت — الأنصبة مجموعها الفرق بالظبط
       var L = o.blocks[o.main].lines[0];
-      ok(/^انخفضت المبيعات/.test(L) && /متوسط قيمة الطلب نزل من ٣٠٠ ر\.س إلى ١٥٠ ر\.س/.test(L) && /تكلفة الطلب ارتفعت/.test(L) &&
-        /وعوّض جزءاً من الانخفاض نحو .* لأن الإنفاق زاد من/.test(L), L);
+      ok(/^المبيعات نزلت/.test(L) && /متوسط قيمة الطلب نزل من ٣٠٠ ر\.س إلى ١٥٠ ر\.س/.test(L) && /تكلفة الطلب ارتفعت/.test(L) &&
+        /وعوّض جزء من النزول حوالي .* لأن الإنفاق زاد من/.test(L), L);
     });
     test('نفس الطلبات والمبيعات −٤٥٪: مش «أداء مستقر»', function () {
       var o = head({ rev: 3300 });
@@ -11226,9 +11226,9 @@
     });
     test('العائد مقارنةً بالمستهدف (إعدادات التنبيهات): سطر تحت العنوان، وتحته = أحمر', function () {
       var ok3 = head({}, { roas: 3 });
-      ok(/أعلى من المستهدف \(×٣\)/.test(ok3.basis), ok3.basis);
+      ok(/أعلى من الهدف \(×٣\)/.test(ok3.basis), ok3.basis);
       var loss = head({}, { roas: 10 });
-      ok(loss.tone === 'bad' && /أقل من المستهدف \(×١٠\)/.test(loss.basis), loss.basis);
+      ok(loss.tone === 'bad' && /أقل من الهدف \(×١٠\)/.test(loss.basis), loss.basis);
       ok(!head({}).basis, 'no target (email summary) = no line');
     });
     test('دولة ضعيفة في حساب مستقر: العنوان «مع أمور تحتاج قرارك أدناه» مش «لا تغيّر يستدعي تدخّلك» (٣٠ حساب بالمحاكاة)', function () {
@@ -11512,7 +11512,7 @@
           var count = function (p) { return all.split(p).length - 1; };
           if (count(review) > 1) bad.push('review x' + count(review) + ': ' + all.slice(0, 200));
           if (L.indexOf(verdict) > -1 && count(review) > 0) bad.push('review + verdict: ' + all.slice(0, 200));
-          ['أولية؛', 'الاتجاه واضح، لكن', 'يتغيّر هذا الرقم عادةً'].forEach(function (p) { if (count(p) > 1) bad.push(p + ' x' + count(p)); });
+          ['أولية،', 'الاتجاه واضح، بس', 'الرقم هذا عادة يتغيّر'].forEach(function (p) { if (count(p) > 1) bad.push(p + ' x' + count(p)); });
           var iRev = L.findIndex(function (l) { return /^المبيعات .* مقابل/.test(l); }), iCpa = L.findIndex(function (l) { return /^تكلفة الطلب (ارتفعت|انخفضت)/.test(l); });
           if (iRev > -1 && iCpa > -1 && iRev > iCpa) bad.push('order: ' + all.slice(0, 200));
         }
@@ -11524,9 +11524,9 @@
     test('فرق ٢٠٪ أو أكتر مش مؤكد: مبيتقالش إنه تغيّر معتاد، والفرق الصغير بيتقال', function () {
       withLang('ar', function () {
         var big = DX._.certText(0.3, 50, 31, 0.32), small = DX._.certText(0.3, 50, 31, 0.12), neg = DX._.certText(-0.3, 50, 31, -0.46);
-        ok(!/عادةً/.test(big) && /لم يتضح بعد/.test(big) && /٥٠ ثم ٣١/.test(big), big);
-        ok(!/عادةً/.test(neg), neg);
-        ok(/عادةً/.test(small), small);
+        ok(!/عادة/.test(big) && /ما اتضح بعد/.test(big) && /٥٠ ثم ٣١/.test(big), big);
+        ok(!/عادة/.test(neg), neg);
+        ok(/عادة/.test(small), small);
       });
     });
     test('ألوان الأرقام بتلات درجات: مؤكد بخلفية، مرجّح من غير خلفية، والباقي رمادي — والمرجّح عمره ما يبقى مؤكد', function () {
@@ -11556,7 +11556,7 @@
         }
         ok(/الاتجاه واضح/.test(DX._.certText(-2.5, 140, 120, -0.15)), 'likely');
         ok(/إشارة أولية/.test(DX._.certText(-1.2, 140, 120, -0.15)), 'notable');
-        ok(/يتغيّر هذا الرقم عادةً/.test(DX._.certText(-0.3, 140, 120, -0.12)), 'normal');
+        ok(/الرقم هذا عادة يتغيّر/.test(DX._.certText(-0.3, 140, 120, -0.12)), 'normal');
       });
       eq(bad, []);
     });
@@ -11569,14 +11569,14 @@
       eq([Math.round(by.aov), Math.round(by.cpa), Math.round(by.spend)], [-6431, -4079, 29]);
       withLang('ar', function () {
         var L = DX._.driversLine(d, function (v) { return money(v, 'USD'); });
-        ok(/^انخفضت المبيعات ١٠٬٤٨٢ \$ \(٣٤٪\): نحو ٦٬٤٣١ \$ لأن متوسط قيمة الطلب نزل من .* ونحو ٤٬٠٧٩ \$ لأن تكلفة الطلب ارتفعت من /.test(L) &&
+        ok(/^المبيعات نزلت ١٠٬٤٨٢ \$ \(٣٤٪\): حوالي ٦٬٤٣١ \$ لأن متوسط قيمة الطلب نزل من .* وحوالي ٤٬٠٧٩ \$ لأن تكلفة الطلب ارتفعت من /.test(L) &&
           !/الإنفاق/.test(L), 'spend (0.3% of it) is left out: ' + L);
       });
       // فحص حي ٢٦ أكتوبر (سناب شات): العامل العكسي ٩٪ من الفرق بيتقال — وإلا الأرقام المذكورة مجموعها أكبر من الزيادة
       var sn = DX._.salesDrivers({ prev: { spend: 656, pur: 17, rev: 1172 }, cur: { spend: 1386, pur: 31, rev: 6151 } });
       withLang('ar', function () {
         var L2 = DX._.driversLine(sn, function (v) { return money(v, 'USD'); });
-        ok(/^ارتفعت المبيعات ٤٬٩٧٩ \$/.test(L2) && /وقلّل من الزيادة نحو .* لأن تكلفة الطلب ارتفعت/.test(L2), L2);
+        ok(/^المبيعات زادت ٤٬٩٧٩ \$/.test(L2) && /وقلّل من الزيادة حوالي .* لأن تكلفة الطلب ارتفعت/.test(L2), L2);
       });
       // من غير قيمة مبيعات: الطلبات = الإنفاق ÷ تكلفة الطلب
       var p = DX._.salesDrivers({ prev: { spend: 1000, pur: 50, rev: 0 }, cur: { spend: 500, pur: 25, rev: 0 } });
@@ -11636,7 +11636,7 @@
         var o = dxState.composed, box = document.querySelector('#dxVerdict .dx-verdict');
         ok(o.main >= 0 && box, 'verdict box shown');
         ok(box.classList.contains(o.tone), 'coloured by the verdict');
-        ok(/لماذا تغيّرت (مبيعاتك|طلباتك)؟/.test(box.textContent) && /(انخفضت|ارتفعت|زادت) (المبيعات|الطلبات)|قريبة من الفترة السابقة/.test(box.textContent) &&
+        ok(/لماذا تغيّرت (مبيعاتك|طلباتك)؟/.test(box.textContent) && /(المبيعات|الطلبات) (نزلت|زادت|نقصت)|قريبة من فترة المقارنة|قريبة من الفترة السابقة/.test(box.textContent) &&
           !/كل ١٠٠ /.test(box.textContent), 'the split, not the KPI repeated: ' + box.textContent.slice(0, 160));
         ok(!document.querySelector('#dxMore').textContent.includes(o.blocks[o.main].lines[0]), 'not repeated in the folds');
         var ids = ['dxToday', 'dxVerdict', 'topAlerts'].map(function (id) { return document.getElementById(id); });
@@ -11906,7 +11906,7 @@
       var inp = dxDays(1, 4.96 * 0.7), target = { target: { roas: 5 } };
       withLang('ar', function () {
         var o = DX.compose(DX.analyze(inp), target);
-        ok(o.basis.indexOf('×٤٫٩٦') > -1 && o.basis.indexOf('المستهدف (×٥)') > -1 && o.basis.indexOf('الحساب كله') === -1, o.basis);
+        ok(o.basis.indexOf('×٤٫٩٦') > -1 && o.basis.indexOf('الهدف (×٥)') > -1 && o.basis.indexOf('الحساب كله') === -1, o.basis);
         inp.other = { w: DX.windows(inp.since, inp.until, false).map(function () { return { spend: 50, imp: 0, clicks: 0, atc: 0, ic: 0, pur: 0, rev: 0 }; }), goals: { awareness: 50 } };
         var o2 = DX.compose(DX.analyze(inp), target);
         ok(o2.basis.indexOf('العائد على إنفاق الحساب كله') === 0, o2.basis);
@@ -11916,7 +11916,7 @@
     test('تحت ٥ طلبات: سطر المستهدف بيظهر لو الفرق مؤكد (×٠٫٨ والمستهدف ×٥)، ومبيظهرش لو قريب منه (×٤٫٥)', function () {
       withLang('ar', function () {
         var o = DX.compose(DX.analyze(dxDays(0.04, 0.56)), { target: { roas: 5 } });
-        ok(o.basis && o.basis.indexOf('المستهدف (×٥)') > -1, o.basis || 'no line');
+        ok(o.basis && o.basis.indexOf('الهدف (×٥)') > -1, o.basis || 'no line');
         eq(o.tone, 'bad');
         // ٤ طلبات بعائد ×٤٫٥ والمستهدف ×٥: الفرق ١٠٪ في حدود الصدفة بالعدد ده — مفيش سطر (زي قبل كده تحت ٥ طلبات)
         var o2 = DX.compose(DX.analyze(dxDays(0.04, 3.15)), { target: { roas: 5 } });
@@ -11961,7 +11961,7 @@
         withLang('ar', function () { dxRecompute(); });
         var tx = document.getElementById('dxBody').textContent;
         eq([dxState.sel.excluded, dxState.report.status], [[], 'noPurchases']);
-        ok(tx.indexOf('لا تُسجَّل مشتريات في الحسابات المختارة') > -1 && tx.indexOf('لا تدخل') === -1, tx.slice(0, 200));
+        ok(tx.indexOf('ما تتسجّل مشتريات في الحسابات المختارة') > -1 && tx.indexOf('لا تدخل') === -1, tx.slice(0, 200));
         // منصتين، واحدة منهم مفيهاش مشتريات: «كل المنصات» = أرقام اللي بتبيع، وMeta برّه بجملة
         dxState.sources = { meta: rd(m, 'meta:1'), snapchat: rd(s, 'snapchat:1') };
         dxRecompute();
@@ -16286,6 +16286,7 @@
       window.deselectAccount = function (p) { dropped.push(p); delete activeSources[p]; };
       var row = function (id) { return document.querySelector('#acctList [data-acct-id="' + id + '"]'); };
       var tip = function () { return document.querySelector('#acctPanel .acct-tip'); };
+      var storeTip = function () { return document.querySelector('#acctPanel .acct-tip-store'); };
       try {
         platformOptions.meta = [{ value: 'act_1', label: 'Meta — One' }, { value: 'act_2', label: 'Meta — Two' }];
         delete platformOptions.google; delete platformOptions.snapchat; delete platformOptions.tiktok;
@@ -16294,6 +16295,9 @@
         renderAccountPicker();
         document.getElementById('acctPickBtn').click();
         eq([row('act_2').getAttribute('aria-checked'), row('act_2').getAttribute('aria-disabled'), tip().hidden], ['true', 'true', true], 'selected, fixed, no deselect hint');
+        // ومكانه تلميح المتجر المعتمد (٥ ديسمبر ٢٠٢٦)
+        eq([storeTip().hidden, storeTip().textContent], [false, t('acct.tip.store')], 'the store hint instead');
+        ok(/هذه حسابات متجرك، ويغيّرها المالك من «المتجر وفريقه» في الإعدادات/.test(withLang('ar', function () { return t('acct.tip.store'); })), 'the approved wording');
         row('act_2').click();
         eq([dropped, asked, activeSources.meta], [[], [], 'act_2'], 'no deselect and no reload');
         ok(row('act_2') && row('act_2').getAttribute('aria-checked') === 'true', 'still selected');
@@ -16306,7 +16310,7 @@
         // الحساب اللي مش هو حساب المتجر بيتفتح عادي (العضو مبيشوفوش أصلاً — storeOptions)، ومن غير متجر الإلغاء زي ٢ نوفمبر
         activeStore = null; storeList = [];
         renderAccountList();
-        eq([row('act_2').getAttribute('aria-disabled'), tip().hidden], [null, false], 'no store: a normal checkbox and its hint');
+        eq([row('act_2').getAttribute('aria-disabled'), tip().hidden, storeTip().hidden], [null, false, true], 'no store: a normal checkbox and its hint');
         row('act_2').click();
         eq([dropped, activeSources.meta], [['meta'], undefined], 'no store: pressing again clears it, as before');
       } finally {

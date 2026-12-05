@@ -3767,7 +3767,7 @@ Deno.test('المُشغّل لحساب Google بربط المتجر (٤ب): بن
     // التقرير بنفس طلب الأداة: daily نطاقات (DX.spans) آخرها نهاية الفترة، وwindows الفترة نفسها الأول
     const diag = asked2.filter((x) => x.indexOf('store google-diagnosis') === 0)[0] || '';
     assert(/ daily=\d{4}-\d\d-\d\d\.\.2026-11-21( |,)/.test(diag) && / windows=2026-11-15\.\.2026-11-21,/.test(diag), 'the report request like the tool: ' + diag);
-    assertEquals(sec.payload.sum.composed.costCmp, 'التكلفة مقابل الحد الذي حددته (١٥–٢١ نوفمبر): ٢٥ ر.س لكل تحويل (حدك ٢٠ ر.س).', 'the cost line from the period numbers');
+    assertEquals(sec.payload.sum.composed.costCmp, 'التكلفة مقابل الحد اللي حددته (١٥–٢١ نوفمبر): ٢٥ ر.س لكل تحويل (حدك ٢٠ ر.س).', 'the cost line from the period numbers');
     // أرقام الفترة رجعت بمدى غير اللي اتطلب: سطر التكلفة بيتشال (مش أرقام فترة تانية) والملخص بيكمّل
     w.ctl.periodOff = true;
     w.st.digest_outbox = [];
@@ -3835,7 +3835,7 @@ Deno.test('المُشغّل لحساب Google (١٣٣): الكروت بالطل�
     assertEquals(r2.outcomes, { 'google:ok': 1 }, 'log: ' + w.errs.join(' | '));
     const sec = w.st.digest_outbox.filter((r) => r.kind === 'summary')[0];
     assert(sec && sec.payload.sum && sec.payload.sum.composed, 'the summary section: ' + JSON.stringify(w.st.digest_outbox).slice(0, 300));
-    assertEquals(sec.payload.sum.composed.costCmp, 'التكلفة مقابل الحد الذي حددته (١٥–٢١ نوفمبر): ٢٥ ر.س لكل عملية شراء (حدك ٢٠ ر.س).',
+    assertEquals(sec.payload.sum.composed.costCmp, 'التكلفة مقابل الحد اللي حددته (١٥–٢١ نوفمبر): ٢٥ ر.س لكل عملية شراء (حدك ٢٠ ر.س).',
       'per order, with the limit written for conversions before');
   });
 });
