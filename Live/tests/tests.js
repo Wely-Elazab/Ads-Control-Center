@@ -574,23 +574,23 @@
       withLang('ar', function () {
         var c = { resultKey: 'purchase', currency: null };
         eq(compareNote(c, { results: 1, sales: 0 }, { results: 3, sales: 0 }),
-          'الطلبات التي يثبت أنها جاءت من هذا الإعلان طلب واحد فقط، لذلك استبعدنا طلبين مما تنسبه له المنصة، لتكون أرقامك أدق وأقرب لطلبات متجرك.');
+          'الطلبات اللي ثابت إنها جاءت من هذا الإعلان طلب واحد بس، فاستبعدنا طلبين من اللي تنسبه له المنصة، عشان تكون أرقامك أدق وأقرب لطلبات متجرك.');
         eq(compareNote(c, { results: 40, sales: 0 }, { results: 50, sales: 0 }),
-          'الطلبات التي يثبت أنها جاءت من هذا الإعلان ٤٠ طلباً فقط، لذلك استبعدنا ١٠ طلبات أخرى مما تنسبه له المنصة، لتكون أرقامك أدق وأقرب لطلبات متجرك.');
+          'الطلبات اللي ثابت إنها جاءت من هذا الإعلان ٤٠ طلباً بس، فاستبعدنا ١٠ طلبات ثانية من اللي تنسبه له المنصة، عشان تكون أرقامك أدق وأقرب لطلبات متجرك.');
         eq(compareNote({ resultKey: 'conversion', currency: null }, { results: 2, sales: 0 }, { results: 3, sales: 0 }),
-          'التحويلات التي يثبت أنها جاءت من هذا الإعلان تحويلان فقط، لذلك استبعدنا تحويلاً واحداً مما تنسبه له المنصة، لتكون أرقامك أدق وأقرب لطلبات متجرك.');
+          'التحويلات اللي ثابت إنها جاءت من هذا الإعلان تحويلان بس، فاستبعدنا تحويلاً واحداً من اللي تنسبه له المنصة، عشان تكون أرقامك أدق وأقرب لطلبات متجرك.');
         eq(compareNote(c, { results: 0, sales: 0 }, { results: 4, sales: 0 }),
-          'لا يثبت أن هذا الإعلان جلب أي طلبات في هذه الفترة، لذلك استبعدنا ٤ طلبات مما تنسبه له المنصة، لتكون أرقامك أدق وأقرب لطلبات متجرك.');
+          'ما فيه دليل إن هذا الإعلان جاب أي طلبات في هذه الفترة، فاستبعدنا ٤ طلبات من اللي تنسبه له المنصة، عشان تكون أرقامك أدق وأقرب لطلبات متجرك.');
         eq(compareNote(c, { results: 40, sales: 0 }, { results: 40, sales: 0 }),
-          'كل ما تنسبه المنصة لهذا الإعلان (٤٠ طلباً) يثبت أنه جاء منه، فلم نستبعد شيئاً.');
+          'كل اللي تنسبه المنصة لهذا الإعلان (٤٠ طلباً) ثابت إنه جاء منه، فما استبعدنا أي رقم.');
         eq(compareNote(c, { results: 0, sales: 0 }, { results: 0, sales: 0 }), t('cmp.noteNone'));
         // Snapchat (المرحلة ٤): رقمنا أكبر من رقم المنصة — مش «لم نستبعد شيئاً» ولا «لم تنسب المنصة أي نتيجة»
         eq(compareNote(c, { results: 2, sales: 0 }, { results: 1, sales: 0 }),
-          'الطلبات التي يثبت أنها جاءت من هذا الإعلان طلبان، وهي أكثر مما تنسبه له المنصة (طلب واحد)، لأن المنصة تحتسب الطلب في يوم عرض الإعلان، ونحتسبه نحن في يوم الطلب نفسه كما يظهر في متجرك.');
-        eq(compareNote(c, { results: 1, sales: 20 }, { results: 1, sales: 18 }), 'كل ما تنسبه المنصة لهذا الإعلان (طلب واحد) يثبت أنه جاء منه، فلم نستبعد شيئاً.',
+          'الطلبات اللي ثابت إنها جاءت من هذا الإعلان طلبان، وهي أكثر من اللي تنسبه له المنصة (طلب واحد)، لأن المنصة تحسب الطلب في يوم ظهور الإعلان، ونحن نحسبه في نفس يوم الطلب مثل ما يظهر في متجرك.');
+        eq(compareNote(c, { results: 1, sales: 20 }, { results: 1, sales: 18 }), 'كل اللي تنسبه المنصة لهذا الإعلان (طلب واحد) ثابت إنه جاء منه، فما استبعدنا أي رقم.',
           'same count, different value: no value in the sentence');
         eq(compareNote(c, { results: 1, sales: 0 }, { results: 0, sales: 0 }),
-          'الطلبات التي يثبت أنها جاءت من هذا الإعلان طلب واحد، بينما لا تنسب له المنصة شيئاً في هذه الفترة، لأنها تحتسب الطلب في يوم عرض الإعلان، ونحتسبه نحن في يوم الطلب نفسه كما يظهر في متجرك.');
+          'الطلبات اللي ثابت إنها جاءت من هذا الإعلان طلب واحد، بينما المنصة ما تنسب له أي نتيجة في هذه الفترة، لأنها تحسب الطلب في يوم ظهور الإعلان، ونحن نحسبه في نفس يوم الطلب مثل ما يظهر في متجرك.');
       });
     });
 
@@ -1920,7 +1920,7 @@
         ok(view.summary.atRisk.SAR > 0, 'counted as waste');
         // من غير أقصى تكلفة: «مهم» وسببه بيقول إن تحديدها بيخلّيه عاجل
         var nm = mk(6).alerts.filter(function (a) { return a.adId === 'W' && /^waste/.test(a.code); })[0];
-        ok(nm && nm.level === 'warning' && /لم تحدد أقصى تكلفة لكل عملية شراء/.test(nm.levelWhy), nm ? nm.level + ' ' + nm.levelWhy : 'none');
+        ok(nm && nm.level === 'warning' && /ما حددت أقصى تكلفة لكل عملية شراء/.test(nm.levelWhy), nm ? nm.level + ' ' + nm.levelWhy : 'none');
       });
     });
     // الجولة الخامسة (حساب حقيقي ٢٥ أكتوبر كله من غير ولا طلب بالنقر، والمنصة بتنسب بالمشاهدة): إعلان صرف ٦٨٩ ر.س الأسبوع كله كان
@@ -1934,10 +1934,10 @@
         ok(v && v.level === 'warning', v ? v.level : 'none');
         ok(/صرف ٣٦٠ ر\.س خلال آخر ٦ أيام بدون ولا مشتريات/.test(v.detail), v.detail);   // نافذة الاختبارات القديمة: ٦ أيام مكتملة + النهارده
         ok(/والمنصة تنسب له ٧ مشتريات، وهذا ما يدخل في الحكم/.test(v.detail), v.detail);
-        ok(/لم تحدد أقصى تكلفة لكل عملية شراء/.test(v.levelWhy), v.levelWhy);
+        ok(/ما حددت أقصى تكلفة لكل عملية شراء/.test(v.levelWhy), v.levelWhy);
         // وإعلان تاني جاب طلب واحد بس (مش كفاية لمتوسط ولا ليه قيمة): التنبيه كان بيختفي خالص
         var v2 = dry(engine([w, ad('Z', { daily: steady(20), res: [0, 0, 0, 1, 0, 0, 0] }), ad('Y', { daily: steady(20) })]));
-        ok(v2 && v2.level === 'warning' && /لم تحدد أقصى تكلفة/.test(v2.levelWhy), v2 ? v2.level + ' ' + v2.levelWhy : 'none');
+        ok(v2 && v2.level === 'warning' && /ما حددت أقصى تكلفة/.test(v2.levelWhy), v2 ? v2.level + ' ' + v2.levelWhy : 'none');
       });
     });
     // مراجعة ١١ أكتوبر ٢٠٢٦ (حساب حقيقي): مبلغ مستحق غير مسدّد وصفر إنفاق الساعة ١٠ بالليل، والتنبيه كان بيقول «قد تتوقف»
@@ -2035,11 +2035,11 @@
       // ٦٠ إنفاق وأقصى تكلفة ٤٠: بين الحد وضعفه = «مهم» وسببه بيقول إمتى يبقى عاجل
       var early = withLang('ar', function () { return engine(baseAccount().concat([ad('loss', { daily: [10, 10, 10, 10, 10, 10, 2], res: steady(1), sales: steady(20) })]), {}, { maxCost: { purchase: 40 } }); });
       var j = issuesOf(early, 'loss').filter(function (x) { return x.code === 'loss'; })[0];
-      ok(j && j.level === 'warning' && /ويصبح عاجلاً إذا بلغ إنفاقه ٨٠ ر\.س، أي ضعف أقصى تكلفة حددتها لكل عملية شراء/.test(j.levelWhy), j ? j.level + ' ' + j.levelWhy : 'no loss');
+      ok(j && j.level === 'warning' && /ويصير عاجل إذا وصل إنفاقه ٨٠ ر\.س، يعني ضعف أقصى تكلفة حددتها لكل عملية شراء/.test(j.levelWhy), j ? j.level + ' ' + j.levelWhy : 'no loss');
       // من غير أقصى تكلفة: «مهم» حتى بعد إنفاق كبير، وسببه بيقول حدّدها — وبيفضل «خسارة» مش «أقل من المستهدف» (الخط الأحمر الأول)
       var nm = withLang('ar', function () { return engine(ads); });
       var k = issuesOf(nm, 'loss').filter(function (x) { return x.code === 'loss'; })[0];
-      ok(k && k.level === 'warning' && /لم تحدد أقصى تكلفة/.test(k.levelWhy), k ? k.level + ' ' + k.levelWhy : issuesOf(nm, 'loss').map(function (x) { return x.code; }).join(' '));
+      ok(k && k.level === 'warning' && /ما حددت أقصى تكلفة/.test(k.levelWhy), k ? k.level + ' ' + k.levelWhy : issuesOf(nm, 'loss').map(function (x) { return x.code; }).join(' '));
     });
     test('يوم واحد من غير مبيعات في إعلان أسبوعه ممتاز = مفيش «عاجل» ولا «مهم» (حالة حقيقية)', function () {
       // مشتريات قليلة وغالية (~٤٠٠ للطلب): يوم ٣ كان صفر ورجع، وأمس صفر — العائد في الأسبوع ×١٦٠ تقريباً
@@ -2093,7 +2093,7 @@
       var few = ad('few', { daily: [7, 5.97, 3.78, 4.45, 4.72, 7.56, 3.71], res: [0, 1, 0, 0, 0, 1, 0] });
       var cheap = [ad('c1', { daily: steady(20), res: steady(3) }), ad('c2', { daily: steady(20), res: steady(3) })];
       var fi = withLang('ar', function () { return issuesOf(engine(cheap.concat([few])), 'few').filter(function (i) { return i.code === 'cpr'; })[0]; });
-      ok(fi && fi.level === 'warning' && /حين تحدد أقصى تكلفة لكل عملية شراء/.test(fi.levelWhy), fi ? fi.level + ' ' + fi.levelWhy : 'no cpr');
+      ok(fi && fi.level === 'warning' && /لما تحدد أقصى تكلفة لكل عملية شراء/.test(fi.levelWhy), fi ? fi.level + ' ' + fi.levelWhy : 'no cpr');
       // نتيجة واحدة بـ١١ والمعتاد ~٧: أغلى ×١٫٦ بس الإنفاق أقل من ضعف المعتاد — مفيش تنبيه (قراءة مبدئية)
       var early = ad('early', { daily: [2, 2, 2, 2, 2, 1, 0], res: [0, 0, 0, 0, 0, 1, 0] });
       ok(!issuesOf(engine(cheap.concat([early])), 'early').some(function (i) { return i.code === 'cpr'; }), 'below twice the usual cost');
@@ -2156,7 +2156,7 @@
       // المرحلة ٥ (ه٨): ملاحظة «للعلم» في التفاصيل وحالة محايدة على الكارت — كانت «يحتاج إلى تحسين» بالأصفر
       ok(us && us.level === 'info' && us.quiet, 'quiet FYI note');
       eq([r.byAd.low.health, r.byAd.low.pending], ['pending', 'underspend']);
-      eq(withLang('ar', function () { return t('pend.underspend.t'); }), 'يأخذ إنفاقاً قليلاً');
+      eq(withLang('ar', function () { return t('pend.underspend.t'); }), 'ياخذ إنفاق قليل');
       ok(/ما ياخذ صرف كافي/.test(us.title) && /وجاب عملية شراء واحدة/.test(us.detail), us.detail);
       var fresh = ad('fresh', { daily: [0, 0, 0, 0, 2, 2, 0], res: [0, 0, 0, 0, 1, 0, 0], age: 2 });
       eq(engine(baseAccount().concat([fresh])).byAd.fresh.health, 'pending', 'still learning');
@@ -2242,7 +2242,7 @@
       eq([r.byAd.w1.health, r.byAd.w1.pending, issuesOf(r, 'w1').map(function (i) { return i.code + ':' + i.level; }).join(' ')],
         [plain.byAd.w1.health, plain.byAd.w1.pending, issuesOf(plain, 'w1').map(function (i) { return i.code + ':' + i.level; }).join(' ')], 'same verdict and alerts as without the edit');
       eq(r.byAd.w1.editTag, { when: 'منذ يومين', what: 'خفض ميزانية الحملة من ٢٠٠ ر.س إلى ٥٠ ر.س' });
-      ok(r.byAd.w1.basis && /وجرى خفض ميزانية الحملة من ٢٠٠ ر\.س إلى ٥٠ ر\.س \(منذ يومين\)، والحكم على الفترة كاملة كما في الكارت\./.test(r.byAd.w1.basis), r.byAd.w1.basis);
+      ok(r.byAd.w1.basis && /وصار خفض ميزانية الحملة من ٢٠٠ ر\.س إلى ٥٠ ر\.س \(منذ يومين\)، والحكم على الفترة كاملة مثل الكارت\./.test(r.byAd.w1.basis), r.byAd.w1.basis);
       ok(!/بعده .* مقابل/.test(r.byAd.w1.basis), 'no after-vs-before on 2 days: ' + r.byAd.w1.basis);
       // «دون أي نتيجة» و«تكلفة مرتفعة» بعد التعديل الحديث: زي أي إعلان (مهم من غير أقصى تكلفة، عاجل بأقصى تكلفة بعد ضعفها)
       var dry = ad('d1', { daily: [100, 100, 100, 100, 100, 100, 0] });
@@ -2265,7 +2265,7 @@
       var c = ad('a1', { daily: [100, 100, 50, 50, 50, 50, 0], res: [1, 1, 5, 5, 5, 5, 0] });
       c.edits = editOn(1, 'budget', { from: 10000, to: 5000 });
       var r = withLang('ar', function () { return engine(baseAccount().concat([c])); });
-      ok(/وجرى خفض ميزانية الحملة من ١٠٠ ر\.س إلى ٥٠ ر\.س \(منذ ٥ أيام\)، والحكم على الفترة كاملة كما في الكارت\./.test(r.byAd.a1.basis), r.byAd.a1.basis);
+      ok(/وصار خفض ميزانية الحملة من ١٠٠ ر\.س إلى ٥٠ ر\.س \(منذ ٥ أيام\)، والحكم على الفترة كاملة مثل الكارت\./.test(r.byAd.a1.basis), r.byAd.a1.basis);
       // قبل التعديل يوم واحد بس جوه النافذة: بنقول كده بدل «قبله» كأنه زي اللي بعده
       ok(/تكلفة كل عملية شراء بعده ١٠ ر.س مقابل ١٠٠ ر.س في اليوم الوحيد قبله داخل الفترة، فالمقارنة تقريبية/.test(r.byAd.a1.basis), r.byAd.a1.basis);
       eq(r.byAd.a1.health, 'good');
@@ -2294,8 +2294,8 @@
       eq([r.byAd.two.health, r.byAd.two.pending], ['pending', 'prelimBetter'], r.byAd.two.basis);
       withLang('ar', function () {
         ok(/^مبدئياً: أرخص من متوسط /.test(r.byAd.two.pendingTitle), r.byAd.two.pendingTitle);
-        ok(/^قراءة مبدئية: تكلفة كل عملية شراء فيه .*١٣ ر\.س مقابل ٢٠ ر\.س/.test(r.byAd.two.basis) && r.byAd.two.basis.indexOf('، أي ' + t('pend.cmp.prelimBetter') + '.') > -1 &&
-          /حين يبلغ إنفاقه ٢٦ ر\.س \(ضعف أقصى تكلفة حددتها لكل عملية شراء\)/.test(r.byAd.two.basis), r.byAd.two.basis);
+        ok(/^قراءة مبدئية: تكلفة كل عملية شراء فيه .*١٣ ر\.س مقابل ٢٠ ر\.س/.test(r.byAd.two.basis) && r.byAd.two.basis.indexOf('، يعني ' + t('pend.cmp.prelimBetter') + '.') > -1 &&
+          /لما يوصل إنفاقه ٢٦ ر\.س \(ضعف أقصى تكلفة حددتها لكل عملية شراء\)/.test(r.byAd.two.basis), r.byAd.two.basis);
       });
       // والأسبوع الكامل بنفس الأرقام: «يأخذ إنفاقاً قليلاً» زي ما القاعدة بتقول
       eq(engine(baseAccount().concat([one]), {}, { maxCost: { purchase: 13 } }).byAd.two.pending, 'underspend', 'a full week: the underspend rule');
@@ -2567,7 +2567,7 @@
       withLang('en', function () { keys.forEach(function (k) { var s = t(k); if (s === k || /\bclick|\bview|\bswipe|attribution window/i.test(s)) bad.push('en ' + k + ': ' + s); }); });
       eq(bad, []);
       withLang('ar', function () {
-        ok(/يثبت أنها جاءت من هذا الإعلان/.test(t('cmp.note')) && /ما فيه دليل إن إعلاناتك جابت طلبات/.test(t('dx.head.noProven')) && /اللي ثابت إنها جاءت من إعلاناتك/.test(t('dx.platWhy')) && /ما فيه دليل كافي إن الإعلان هو مصدره/.test(t('al.platView')),
+        ok(/اللي ثابت إنها جاءت من هذا الإعلان/.test(t('cmp.note')) && /ما فيه دليل إن إعلاناتك جابت طلبات/.test(t('dx.head.noProven')) && /اللي ثابت إنها جاءت من إعلاناتك/.test(t('dx.platWhy')) && /ما فيه دليل كافي إن الإعلان هو مصدره/.test(t('al.platView')),
           'the approved framing («يثبت أنها جاءت من هذا الإعلان»)');
       });
     });
@@ -2605,21 +2605,21 @@
         return engine([ad('g1', { daily: steady(100), res: steady(1), sales: steady(330) }), ad('g2', { daily: steady(100), res: steady(1), sales: steady(330) }),
           ad('m', { daily: [20, 20, 20, 30, 30, 30, 0], res: [0, 0, 0, 0, 0, 1, 0], sales: [0, 0, 0, 0, 0, 500, 0] })], {}, { roasTarget: 3, roasBreakEven: 1 });
       });
-      ok(/^prelim/.test(r.byAd.m.pending || '') && /ويكتمل الحكم حين يبلغ إنفاقه ٢٢٩ ر\.س \(ضعف تكلفة الطلب المستهدفة\)/.test(r.byAd.m.basis) && !/صدفة/.test(r.byAd.m.basis), (r.byAd.m.pending || '') + ': ' + r.byAd.m.basis);
+      ok(/^prelim/.test(r.byAd.m.pending || '') && /والحكم يكتمل لما يوصل إنفاقه ٢٢٩ ر\.س \(ضعف تكلفة الطلب المستهدفة\)/.test(r.byAd.m.basis) && !/صدفة/.test(r.byAd.m.basis), (r.byAd.m.pending || '') + ': ' + r.byAd.m.basis);
       var q = withLang('ar', function () { return engine(baseAccount().concat([ad('q', { daily: [5, 5, 5, 5, 5, 5, 0], res: [0, 0, 0, 0, 0, 1, 0] })])); });
-      ok(/^prelim/.test(q.byAd.q.pending || '') && /حين يبلغ إنفاقه ٤٠ ر\.س \(ضعف تكلفة عملية شراء المعتادة في باقي إعلاناتك\)/.test(q.byAd.q.basis), (q.byAd.q.pending || '') + ': ' + q.byAd.q.basis);
+      ok(/^prelim/.test(q.byAd.q.pending || '') && /لما يوصل إنفاقه ٤٠ ر\.س \(ضعف تكلفة عملية شراء المعتادة في باقي إعلاناتك\)/.test(q.byAd.q.basis), (q.byAd.q.pending || '') + ': ' + q.byAd.q.basis);
       // صرف ضعف التكلفة بطلب واحد كبير (عائده فوق المستهدف): الحكم بيكمل بطلب تاني
       var once = withLang('ar', function () {
         return engine([ad('g1', { daily: steady(100), res: steady(1), sales: steady(330) }), ad('g2', { daily: steady(100), res: steady(1), sales: steady(330) }),
           ad('o', { daily: [55, 55, 55, 55, 55, 55, 0], res: [0, 0, 0, 0, 0, 1, 0], sales: [0, 0, 0, 0, 0, 2000, 0] })], {}, { roasTarget: 3, roasBreakEven: 1 });
       });
-      ok(once.byAd.o.pending === 'prelimAbove' && /ويكتمل الحكم حين يحقق عمليتي شراء/.test(once.byAd.o.basis || ''), once.byAd.o.pending + ': ' + once.byAd.o.basis);
+      ok(once.byAd.o.pending === 'prelimAbove' && /والحكم يكتمل لما يجيب عمليتي شراء/.test(once.byAd.o.basis || ''), once.byAd.o.pending + ': ' + once.byAd.o.basis);
     });
     test('الحالة «يحتاج إلى تحسين» وسبب «لم نحكم بعد»: سبب الحكم بيقول التنبيه اللي حدّد الحالة', function () {
       var r = withLang('ar', function () { return engine(baseAccount().concat([ad('n', { daily: [0, 0, 0, 0, 200, 150, 20], age: 2 })])); });
       eq(health(r, 'n'), 'improve');
       var top = r.byAd.n.issues.filter(function (i) { return i.level === 'warning'; })[0];
-      ok(top && /لا نحكم/.test(r.byAd.n.basis) && r.byAd.n.basis.indexOf('«' + top.title + '»') > -1, r.byAd.n.basis);
+      ok(top && /ما نحكم/.test(r.byAd.n.basis) && r.byAd.n.basis.indexOf('«' + top.title + '»') > -1, r.byAd.n.basis);
     });
     test('«إنفاق أعلى من المعتاد» بدليل: نتائج أمس قليلة بشكل صعب يكون صدفة', function () {
       // إنفاق أمس ٢٫٥ ضعف، و٣ نتائج والمتوقع بمعدّله ٥ (احتمالها صدفة نحو ٢٧٪): قبل الإصلاح «مهم»
@@ -2758,15 +2758,15 @@
       // من غير أقصى تكلفة (قرار صاحب المنتج ٢٥ أكتوبر، الجولة الرابعة): «مهم» مهما صرف، وسببه بيقول حدّدها
       var hot = mk([11, 11, 11, 11, 11, 11, 0]);
       var hz = hot.byAd.z.issues.filter(function (i) { return /^waste/.test(i.code); })[0];
-      ok(hz && hz.level === 'warning' && /لم تحدد أقصى تكلفة لكل عميل محتمل/.test(hz.levelWhy), hz ? hz.level + ' ' + hz.levelWhy : list(hot, 'z'));
+      ok(hz && hz.level === 'warning' && /ما حددت أقصى تكلفة لكل عميل محتمل/.test(hz.levelWhy), hz ? hz.level + ' ' + hz.levelWhy : list(hot, 'z'));
       // أقصى تكلفة محددة (رقمك): عاجل من ضعفها — ٦٦ وحدك ٢٠
       var mine = mk([11, 11, 11, 11, 11, 11, 0], { maxCost: { lead: 20 } });
-      ok(mine.byAd.z.issues.some(function (i) { return /^waste/.test(i.code) && i.level === 'critical' && /أي ضعف أقصى تكلفة حددتها لكل عميل محتمل \(٢٠ ر\.س\) أو أكثر/.test(i.levelWhy); }), list(mine, 'z'));
+      ok(mine.byAd.z.issues.some(function (i) { return /^waste/.test(i.code) && i.level === 'critical' && /يعني ضعف أقصى تكلفة حددتها لكل عميل محتمل \(٢٠ ر\.س\) أو أكثر/.test(i.levelWhy); }), list(mine, 'z'));
       // أقصى تكلفة للعميل المحتمل ٥٠: ٣٠ من غير ولا عميل = لسه قبل التكلفة المسموحة — «لم يُحكم بعد» بالمبلغ
       var r = mk([5, 5, 5, 5, 5, 5, 0], { maxCost: { lead: 50 } });
       ok(!r.byAd.z.issues.some(function (i) { return i.level === 'critical' || i.level === 'warning'; }), list(r, 'z'));
       eq([r.byAd.z.health, r.byAd.z.pending], ['pending', 'little']);
-      ok(/دون أي عملاء محتملين/.test(r.byAd.z.basis || '') && /حين يبلغ إنفاقه ٥٠ ر\.س \(أقصى تكلفة حددتها لكل عميل محتمل\)/.test(r.byAd.z.basis || ''), r.byAd.z.basis);
+      ok(/بدون ولا عملاء محتملين/.test(r.byAd.z.basis || '') && /لما يوصل إنفاقه ٥٠ ر\.س \(أقصى تكلفة حددتها لكل عميل محتمل\)/.test(r.byAd.z.basis || ''), r.byAd.z.basis);
     });
     test('كل نصوص المحرك من غير متغير ناقص ({rest} وغيره) ولا undefined ولا NaN — بالعربي والإنجليزي، على حساب فيه أغلب الحالات', function () {
       var ads = [ad('g1', { daily: steady(100), res: steady(5), key: 'lead' }), ad('g2', { daily: steady(100), res: steady(5), key: 'lead' }),
@@ -2824,10 +2824,10 @@
       // نفس التكلفة بطلبين بعد ٦٠ (ضعف الحد أو أكتر): عاجل — من غير استثناء «طلب تالت كان هينزّلها» (قرار صاحب المنتج، الجولة الرابعة)
       ok(top('near').code === 'cost-max' && top('near').level === 'critical', top('near').code + ' ' + top('near').level + ' ' + top('near').levelWhy);
       // ٣٠ بس (بين أقصى التكلفة وضعفها): «مهم» وسببه بيقول إمتى يبقى عاجل
-      ok(top('early').code === 'loss' && top('early').level === 'warning' && /ويصبح عاجلاً إذا بلغ إنفاقه ٤٠ ر\.س/.test(top('early').levelWhy), top('early').level + ' ' + top('early').levelWhy);
-      eq(top('pc').levelWhy, 'عاجل لأن عائده ×٣ تحت العائد المستهدف الذي حددته (×١٨) بعد إنفاق ١٩٢ ر.س، أي ضعف أقصى تكلفة حددتها لكل عملية شراء (٢٠ ر.س) أو أكثر.');
+      ok(top('early').code === 'loss' && top('early').level === 'warning' && /ويصير عاجل إذا وصل إنفاقه ٤٠ ر\.س/.test(top('early').levelWhy), top('early').level + ' ' + top('early').levelWhy);
+      eq(top('pc').levelWhy, 'عاجل لأن عائده ×٣ تحت الهدف اللي حددته (×١٨) بعد إنفاق ١٩٢ ر.س، يعني ضعف أقصى تكلفة حددتها لكل عملية شراء (٢٠ ر.س) أو أكثر.');
       ok(/^عاجل لأن تكلفة كل عملية شراء فيه ٣٠ ر\.س فوق أقصى تكلفة حددتها \(٢٠ ر\.س\)/.test(top('cost').levelWhy), top('cost').levelWhy);
-      ok(/^عاجل لأنه أنفق ٧٠ ر\.س دون أي/.test(top('emg').levelWhy), top('emg').levelWhy);
+      ok(/^عاجل لأنه صرف ٧٠ ر.س بدون ولا/.test(top('emg').levelWhy), top('emg').levelWhy);
       // ولا كلمة «صدفة» في أي سبب (قرار صاحب المنتج ١٠ أكتوبر)
       ok(Object.keys(r.byAd).every(function (id) { return r.byAd[id].issues.every(function (i) { return !/صدفة/.test((i.levelWhy || '') + i.detail + (r.byAd[id].basis || '')); }); }), 'no «صدفة»');
     });
@@ -2857,7 +2857,7 @@
       var crit = all.filter(function (i) { return i.level === 'critical'; })[0], low = r.byAd.low.issues.filter(function (i) { return i.code === 'loss'; })[0];
       ok(crit && /^عاجل لأن/.test(crit.levelWhy) && !/صدفة/.test(crit.levelWhy), crit ? crit.levelWhy : 'no critical');
       // العائد ×٢ تحت المستهدف ×٣ بإنفاق ١٬٨٠٠ (ضعف أقصى التكلفة ٦٠ أو أكتر) = عاجل بالخط نفسه
-      ok(low && /^عاجل لأن عائده ×٢ تحت العائد المستهدف/.test(low.levelWhy), low ? low.levelWhy : list(r, 'low'));
+      ok(low && /^عاجل لأن عائده ×٢ تحت الهدف اللي حددته/.test(low.levelWhy), low ? low.levelWhy : list(r, 'low'));
       // في القائمة كمان (نسخة التنبيه)
       ok(r.alerts.filter(function (a) { return a.level === 'critical' || a.level === 'warning'; }).every(function (a) { return !a.adId || a.levelWhy; }));
     });
@@ -2875,7 +2875,7 @@
       ok(has(leads, 'cheap', 'scale'), 'leads: ' + list(leads, 'cheap'));
       var dc = clicks.byAd.dear.issues.filter(function (i) { return i.code === 'cpr'; })[0], dl = leads.byAd.dear.issues.filter(function (i) { return i.code === 'cpr'; })[0];
       // المقارنة بالباقي «مهم» بس (الجولة الرابعة)، وسببه بيقول إن العاجل في التكلفة بأقصى تكلفة تحددها
-      ok(dc && dc.level === 'warning' && /حين تحدد أقصى تكلفة لكل نقرة/.test(dc.levelWhy), dc ? dc.level + ' ' + dc.levelWhy : list(clicks, 'dear'));
+      ok(dc && dc.level === 'warning' && /لما تحدد أقصى تكلفة لكل نقرة/.test(dc.levelWhy), dc ? dc.level + ' ' + dc.levelWhy : list(clicks, 'dear'));
       ok(dl && dl.level === 'warning', dl ? dl.level : list(leads, 'dear'));
     });
     test('إعلانين مختلفين بنفس الاسم في مجموعتين وعلى كل واحد تنبيه: اسم المجموعة الإعلانية جنب الاسم في القائمة (مش تناقض ظاهري)', function () {
@@ -3090,7 +3090,7 @@
       // عائد ضعيف لإعلان وحيد: كان بيقول «أفضل من متوسط حسابك، فالسبب ممكن الفترة» وهو بيقارن نفسه بنفسه
       var weakSolo = engine([ad('ws', { daily: steady(100), res: steady(2), sales: steady(150), cid: 'kw' })]);
       var lw = weakSolo.byAd.ws.issues.filter(function (x) { return x.code === 'loss'; })[0];
-      ok(lw && lw.detail.indexOf(t('al.vsAccBetter').trim().slice(0, 20)) === -1 && !/في الفترة نفسها/.test(lw.detail), lw ? lw.detail : list(weakSolo, 'ws'));
+      ok(lw && lw.detail.indexOf(t('al.vsAccBetter').trim().slice(0, 20)) === -1 && !/في الفترة نفسها|في نفس الفترة/.test(lw.detail), lw ? lw.detail : list(weakSolo, 'ws'));
       // إعلانين بنص الإنفاق: ومن ٢٥ أكتوبر مفيش مقارنة بمتوسط الحساب أصلاً (الإعدادات بس)
       var two = engine([ad('p1', { daily: steady(100), res: steady(4), sales: steady(800), cid: 'k1' }), ad('p2', { daily: steady(100), res: steady(2), sales: steady(300), cid: 'k2' })]);
       ok(/×٨/.test(two.byAd.p1.basis) && !/متوسط عائد إعلانات المبيعات في حسابك/.test(two.byAd.p1.basis), two.byAd.p1.basis);
@@ -10617,7 +10617,7 @@
           eq(document.querySelectorAll('#storeSec .dx-kpi').length, 6, 'all six numbers');
           eq(document.querySelectorAll('#storeSec .dx-kpi-pct.good, #storeSec .dx-kpi-pct.bad').length, 0, 'no colours');
           eq(document.getElementById('dxPeriod').textContent, o.period, 'no «complete days» label');
-          ok(document.getElementById('dxToday').textContent.indexOf('لا يدخل في المقارنة') < 0, 'today is the period itself');
+          ok(document.getElementById('dxToday').textContent.indexOf('ما يدخل في المقارنة') < 0, 'today is the period itself');
           // «أيام مكتملة» جنب الفترة بس لو الفترتين كده: فترة مقارنة فيها النهارده مش مكتملة
           period = { preset: 'last7' };
           var lp = resolvePeriodFor(BROWSER_TZ);
@@ -10627,7 +10627,7 @@
           dxState.report = DX.analyze({ since: lp.since, until: lp.until, cmp: { since: shiftKey(D, -3), until: D }, today: D, currency: 'USD', daily: days, dims: [] });
           renderDiagnosis();
           ok(document.getElementById('dxPeriod').textContent.indexOf(t('dx.fullDays')) < 0, 'the comparison includes today');
-          ok(document.getElementById('dxToday').textContent.indexOf('ضمن فترة المقارنة') > -1 && document.getElementById('dxToday').textContent.indexOf('لا يدخل في المقارنة') < 0, 'today is inside the comparison: ' + document.getElementById('dxToday').textContent);
+          ok(document.getElementById('dxToday').textContent.indexOf('ضمن فترة المقارنة') > -1 && document.getElementById('dxToday').textContent.indexOf('ما يدخل في المقارنة') < 0, 'today is inside the comparison: ' + document.getElementById('dxToday').textContent);
           eq(resultTexts({ message: 1 }), ['محادثة واحدة'], 'not «١ محادثة»');
           eq(resultTexts({ message: 12 }), ['١٢ محادثة']);
           // فترة مش فيها النهارده: سطره لوحده زي الأول، و«هذا الشهر» فيه النهارده فمبيظهرش
@@ -11222,7 +11222,7 @@
     });
     test('طلبات أكثر والمبيعات −٣٥٪ (في حدود تذبذب العائد): العنوان بيقول إن المبيعات نزلت، مش «لا شيء يستدعي تدخّلك»', function () {
       var o = head({ pur: 26, rev: 3900 });
-      ok(o.tone === 'mixed' && /المبيعات أقل بـ٣٥٪/.test(o.title) && /يستحق المراجعة/.test(o.title) && !/لا شيء يستدعي/.test(o.title), o.title);
+      ok(o.tone === 'mixed' && /المبيعات أقل بـ٣٥٪/.test(o.title) && /يستحق المراجعة/.test(o.title) && !/ما فيه أمر يحتاج تدخّلك/.test(o.title), o.title);
     });
     test('العائد مقارنةً بالمستهدف (إعدادات التنبيهات): سطر تحت العنوان، وتحته = أحمر', function () {
       var ok3 = head({}, { roas: 3 });
@@ -11240,7 +11240,7 @@
           var r = DX.analyze(DX_SIM.simulate({ seed: s * 104729, spend: 400, campaigns: KW }));
           if (r.status !== 'ok') continue;
           var o = DX.compose(r);
-          if (o.blocks.some(function (b) { return b.kind === 'decision'; }) && /لا شيء يستدعي|لا تغيّر يستدعي/.test(o.title)) bad++;
+          if (o.blocks.some(function (b) { return b.kind === 'decision'; }) && /ما فيه أمر يحتاج تدخّلك|ما فيه تغيّر يحتاج تدخّلك/.test(o.title)) bad++;
         }
       });
       eq(bad, 0);
@@ -11961,7 +11961,7 @@
         withLang('ar', function () { dxRecompute(); });
         var tx = document.getElementById('dxBody').textContent;
         eq([dxState.sel.excluded, dxState.report.status], [[], 'noPurchases']);
-        ok(tx.indexOf('ما تتسجّل مشتريات في الحسابات المختارة') > -1 && tx.indexOf('لا تدخل') === -1, tx.slice(0, 200));
+        ok(tx.indexOf('ما تتسجّل مشتريات في الحسابات المختارة') > -1 && tx.indexOf('ما تدخل في أرقام المبيعات') === -1, tx.slice(0, 200));
         // منصتين، واحدة منهم مفيهاش مشتريات: «كل المنصات» = أرقام اللي بتبيع، وMeta برّه بجملة
         dxState.sources = { meta: rd(m, 'meta:1'), snapchat: rd(s, 'snapchat:1') };
         dxRecompute();
@@ -12211,7 +12211,7 @@
       var e = r.byAd.e;
       // الأسبوع كله: ١٣٠٠ و٩ عملاء = ١٤٤ مقابل ٥٠ — «تكلفة مرتفعة» زي ما الكارت بيقول
       ok(issuesOf(r, 'e').some(function (x) { return x === 'cpr:warning'; }), 'full-week cost alert: ' + issuesOf(r, 'e'));
-      ok(/والحكم على الفترة كاملة كما في الكارت/.test(e.basis) && /تكلفة كل عميل محتمل بعده ٥٠ ر\.س مقابل ٣٠٠ ر\.س في ٣ أيام قبله/.test(e.basis), e.basis);
+      ok(/والحكم على الفترة كاملة مثل الكارت/.test(e.basis) && /تكلفة كل عميل محتمل بعده ٥٠ ر\.س مقابل ٣٠٠ ر\.س في ٣ أيام قبله/.test(e.basis), e.basis);
       eq(e.days, null, 'the card period');
     });
 
@@ -12224,16 +12224,16 @@
       var a = r.byAd.tr1;
       eq(a.health, 'good', 'العائد ×٤ للأسبوع والمستهدف ×٣ — الحكم ما اتغيّرش');
       eq(a.trendTag && [a.trendTag.dir, a.trendTag.days], ['down', 3]);
-      ok(/وعائده في آخر ٣ أيام ×٣ مقابل ×٥ في أيام الأسبوع السابقة لها\./.test(a.basis), a.basis);
-      ok(/وبعض المبيعات تُسجَّل متأخرة/.test(a.basis) && a.trendTag.note.indexOf('وعائده') === 0, a.trendTag.note);
+      ok(/وعائده في آخر ٣ أيام ×٣ مقابل ×٥ في أيام الأسبوع اللي قبلها\./.test(a.basis), a.basis);
+      ok(/وبعض المبيعات تتسجّل متأخرة/.test(a.basis) && a.trendTag.note.indexOf('وعائده') === 0, a.trendTag.note);
     });
     test('تحسّن آخر ٣ أيام: وسم تحسّن من غير جملة المبيعات المتأخرة (التأخير بيأثر في التراجع بس)', function () {
       var X = a8('tr2', { daily: [100, 100, 100, 100, 100, 100, 100, 50], res: [2, 2, 2, 2, 2, 2, 2, 1], sales: [300, 300, 300, 300, 500, 500, 500, 250] });
       var r = withLang('ar', function () { return engine([X, salesPeer('trp2', 450)]); });
       var a = r.byAd.tr2;
       eq(a.trendTag && a.trendTag.dir, 'up');
-      ok(/وعائده في آخر ٣ أيام ×٥ مقابل ×٣ في أيام الأسبوع السابقة لها\./.test(a.basis), a.basis);
-      ok(!/تُسجَّل متأخرة/.test(a.basis), a.basis);
+      ok(/وعائده في آخر ٣ أيام ×٥ مقابل ×٣ في أيام الأسبوع اللي قبلها\./.test(a.basis), a.basis);
+      ok(!/تتسجّل متأخرة/.test(a.basis), a.basis);
     });
     test('أقل من ٢٠٪ فرق: مفيش وسم — الحد نفسه اللي الأداة بتنتبه بيه (قرار ١٠ أكتوبر)', function () {
       var X = a8('tr3', { daily: [100, 100, 100, 100, 100, 100, 100, 50], res: [2, 2, 2, 2, 2, 2, 2, 1], sales: [500, 500, 500, 500, 450, 450, 450, 225] });
@@ -12251,7 +12251,7 @@
       eq(a.trendTag && a.trendTag.dir, 'down');
       // ٣ أيام قبل التعديل: ١٥٠٠ ÷ ٣٠٠ = ×٥ (يوم التعديل نفسه ×٦ مستثنى من الاتنين)
       ok(/العائد بعده ×٣ مقابل ×٥ في ٣ أيام قبله\./.test(a.basis), a.basis);
-      ok(/وعائده في آخر ٣ أيام ×٣ مقابل ×٥ في أيام الأسبوع السابقة لها\./.test(a.basis), a.basis);
+      ok(/وعائده في آخر ٣ أيام ×٣ مقابل ×٥ في أيام الأسبوع اللي قبلها\./.test(a.basis), a.basis);
     });
     test('وسم «عُدّل» على الكارت: مفيش وسم تغيّر معاه — الأداة بتقول ننتظر أثر التعديل', function () {
       var X = a8('tr4b', { daily: [100, 100, 100, 100, 100, 100, 100, 50], res: [2, 2, 2, 2, 2, 2, 2, 1], sales: [500, 500, 500, 500, 300, 300, 300, 150],
@@ -12266,8 +12266,8 @@
       var r = withLang('ar', function () { return engine(peers.concat([X])); });
       var a = r.byAd.tr5;
       eq(a.trendTag && a.trendTag.dir, 'down');
-      ok(/وتكلفة كل عميل محتمل في آخر ٣ أيام ٥٠ ر\.س مقابل ٢٥ ر\.س في أيام الأسبوع السابقة لها\./.test(a.basis), a.basis);
-      ok(/وبعض النتائج تُسجَّل متأخرة/.test(a.basis), a.basis);
+      ok(/وتكلفة كل عميل محتمل في آخر ٣ أيام ٥٠ ر\.س مقابل ٢٥ ر\.س في أيام الأسبوع اللي قبلها\./.test(a.basis), a.basis);
+      ok(/وبعض النتائج تتسجّل متأخرة/.test(a.basis), a.basis);
     });
     test('جانب صرف أقل من تكلفة نتيجة واحدة، أو إعلان في التعلّم: مفيش وسم', function () {
       var peers = [a8('trp6a', { key: 'lead', daily: [100, 100, 100, 100, 100, 100, 100, 50], res: [4, 4, 4, 4, 4, 4, 4, 2] }),
