@@ -3877,7 +3877,7 @@
         eq(msg('s.adsFailed', { platform: 'Meta', msg: 'انتظر ٥ دقائق ثم حاول مرة أخرى.' })(), 'ما قدرنا نحمّل إعلانات Meta (انتظر ٥ دقائق ثم حاول مرة أخرى).');
         eq(msg('s.adsFailed', { platform: 'Meta', msg: function () { return 'Bad request. '; } })(), 'ما قدرنا نحمّل إعلانات Meta (Bad request).', 'a deferred reason, with a space after its period');
         eq(msg('s.adsFailed', { platform: 'Meta', msg: 'HTTP 500' })(), 'ما قدرنا نحمّل إعلانات Meta (HTTP 500).', 'no period: as is');
-        eq(msg('note.pmaxFailed', { msg: 'Timed out.' })(), 'تعذّر تحميل حملات Performance Max: Timed out', 'a note (shown later inside brackets) ends without one too');
+        eq(msg('note.pmaxFailed', { msg: 'Timed out.' })(), 'ما قدرنا نحمّل حملات Performance Max: Timed out', 'a note (shown later inside brackets) ends without one too');
       });
       withLang('en', function () { eq(msg('s.backendFailed', { msg: 'Failed to fetch.' })(), 'Couldn\'t reach the server (Failed to fetch).'); });
     });
