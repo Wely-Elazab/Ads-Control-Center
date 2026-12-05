@@ -8735,7 +8735,7 @@
       });
       withLang('ar', function () {
         ok(/تتقاسمها إعلاناتها/.test(t('basis.relearnShare')), t('basis.relearnShare'));
-        eq(t('x.pv.snapPage'), 'شاهد الإعلان كما يظهر على Snapchat');
+        eq(t('x.pv.snapPage'), 'شوف الإعلان مثل ما يظهر على Snapchat');
       });
     });
   });
@@ -9487,7 +9487,7 @@
         restore();
         eq(asked, [['F1']], 'one request, live ads only');
         eq([c.frequency, c.frequency30, c.frequencyLife], [1.8, 2.6, 3.4]);
-        withLang('ar', function () { var h = freqBox(c); ok(/آخر ٣٠ يوماً/.test(h) && /٢٫٦/.test(h) && /منذ إطلاق الإعلان: ٣٫٤/.test(h) && !/١٫٨/.test(h), h); });
+        withLang('ar', function () { var h = freqBox(c); ok(/آخر ٣٠ يوماً/.test(h) && /٢٫٦/.test(h) && /من إطلاق الإعلان: ٣٫٤/.test(h) && !/١٫٨/.test(h), h); });
       }, function (e) { restore(); throw e; });
     });
 
@@ -9821,16 +9821,16 @@
         // مبقتش بتتحفظ من ٢٧ نوفمبر)
         ok(/data-value-ack/.test(h) && /ثم ما وفّرته وما ضاع بعد اكتمال أيام المشكلة/.test(h) && !/يخسره يومياً عند التنبيه/.test(h) &&
           /طوال بقاء حسابك/.test(h) && !/٩٠ يوماً/.test(h) &&
-          /بعد موافقتك أعلاه/.test(h), 'notice first: ' + h);
-        ok(/مشكلة واحدة تنتظر نظرتك، وتهدر نحو ١٠٠ ر\.س يومياً/.test(h) && /data-kpi="risk"/.test(h), 'pending: the urgent one only');
+          /بعد ما تضغط «حسناً» فوق/.test(h), 'notice first: ' + h);
+        ok(/مشكلة واحدة تنتظر نظرتك، وتضيّع حوالي ١٠٠ ر\.س كل يوم/.test(h) && /data-kpi="risk"/.test(h), 'pending: the urgent one only');
         // فحص حي ١٢ نوفمبر ٢٠٢٦: «٢ مشكلة تنتظر نظرتك، وتهدر نحو ٠ $ يومياً» — المثنى بصيغته، ومن غير مبلغ يومي مفيش «نحو ٠»
         var two = [{ level: 'critical', atRisk: true, amount: 300, adId: 'a1', currency: 'SAR', money: { daily: 100 } },
           { level: 'critical', atRisk: true, amount: 90, adId: 'a2', currency: 'SAR', money: { daily: 30 } }];
-        ok(/مشكلتان تنتظران نظرتك، وتهدران نحو ١٣٠ ر\.س يومياً/.test(html(null, two)), 'two: the dual');
+        ok(/مشكلتان تنتظران نظرتك، وتضيّعان حوالي ١٣٠ ر\.س كل يوم/.test(html(null, two)), 'two: the dual');
         var dry = two.map(function (a) { return Object.assign({}, a, { money: { daily: 0 } }); });
         var hd = html(null, dry);
         // سطر «تنتظر نظرتك» نفسه (الشرح والملاحظة فيهم «يومياً» عن قصد من ٢٦ نوفمبر ٢٠٢٦)
-        ok(/مشكلتان تنتظران نظرتك\./.test(hd) && !/نحو ٠/.test(hd) && !/value-pending"><span>[^<]*يومياً/.test(hd), 'no daily amount: no "about 0 a day": ' + hd);
+        ok(/مشكلتان تنتظران نظرتك\./.test(hd) && !/حوالي ٠/.test(hd) && !/value-pending"><span>[^<]*كل يوم/.test(hd), 'no daily amount: no "about 0 a day": ' + hd);
         ok(/مشكلة واحدة تنتظر نظرتك\./.test(html(null, dry.slice(0, 1))), 'one, no daily amount');
         ok(/3 problems waiting for you\./.test(withLang('en', function () { return valuePanelHtml(valueData(null, dry.concat([Object.assign({}, dry[0], { adId: 'a9' })]))); })), 'English');
         // عنوان اللوحة بأيام الفترة (آخر ٧ أيام = أيام مكتملة لأمس)
@@ -9853,32 +9853,32 @@
           { id: 104, ad: 'a2', kind: 'loss', firstAt: new Date(now - 60000).toISOString(), decided: true, handledAt: new Date(now).toISOString(), action: 'budget' }];
         h = html();
         ok(!/data-value-ack/.test(h), 'no notice once accepted');
-        ok(/مشكلات رصدناها<\/span><b class="value-v">٢<\/b>/.test(h), 'two problems in the period (40 days ago and today left out): ' + h);
+        ok(/مشكلات اكتشفناها<\/span><b class="value-v">٢<\/b>/.test(h), 'two problems in the period (40 days ago and today left out): ' + h);
         ok(/وفّرته بعد تنبيه Ads Center<\/span><b class="value-v">٤٠٠ ر\.س<\/b>/.test(h), 'saved: 4 days × 100: ' + h);
         ok(/value-tile value-tile-lost"><span class="value-k">ضاع قبل التصرّف<\/span><b class="value-v">٢٠٠ ر\.س<\/b>/.test(h), 'lost: 100 + 2 × 50, in red: ' + h);
         ok(!/وقت وفّرناه/.test(h) && !/مشكلات عالجتها/.test(h), 'the old tiles are gone');
-        ok(/اليوم حتى الآن \(لا يدخل في أرقام الفترة\): عالجت مشكلة واحدة بعد تنبيهنا/.test(h), h);
+        ok(/اليوم لحد الآن \(ما يدخل في أرقام الفترة\): عالجت مشكلة واحدة بعد تنبيهنا/.test(h), h);
         // منذ البداية: الأربعة، و٤٠٠ + ٩٩٩ المحفوظة، و٢٠٠ + ٥٥٥
-        ok(h.indexOf('منذ بدأت مع Ads Center (' + fmtKey(monthAgo) + '): رصدنا ٤ مشكلات، ووفّرت ١٬٣٩٩ ر.س، وضاع ٧٥٥ ر.س.') > -1, 'since the start: ' + h);
-        ok(/كيف نحسبها؟/.test(h) && /الأيام السبعة التالية ليوم تصرّفك/.test(h) && /قبل تصرّفك مباشرة \(متوسط آخر ٣ أيام قبل يوم التصرّف\)/.test(h) &&
-          /حتى يوم تصرّفك نفسه أو يوم انتهاء المشكلة/.test(h) && /ولا يُحسب أي يوم بأقل من صفر/.test(h) && /Meta وSnapchat وGoogle/.test(h), 'how we count');
+        ok(h.indexOf('من بدايتك مع Ads Center (' + fmtKey(monthAgo) + '): اكتشفنا ٤ مشكلات، ووفّرت ١٬٣٩٩ ر.س، وضاع ٧٥٥ ر.س.') > -1, 'since the start: ' + h);
+        ok(/كيف نحسبها؟/.test(h) && /الأيام السبعة اللي بعد يوم تصرّفك/.test(h) && /قبل تصرّفك مباشرة \(متوسط آخر ٣ أيام قبل يوم التصرّف\)/.test(h) &&
+          /لحد يوم تصرّفك نفسه أو يوم انتهاء المشكلة/.test(h) && /وما نحسب أي يوم بأقل من صفر/.test(h) && /Meta وSnapchat وGoogle/.test(h), 'how we count');
         // «اليوم»: مشكلة النهارده جوه الفترة (وأرقامها لسه صفر)، وأمس برّه
         period = { preset: 'today' };
         h = html();
-        ok(/مشكلات رصدناها<\/span><b class="value-v">١<\/b>/.test(h) && !/اليوم حتى الآن/.test(h), 'period today: ' + h);
+        ok(/مشكلات اكتشفناها<\/span><b class="value-v">١<\/b>/.test(h) && !/اليوم لحد الآن/.test(h), 'period today: ' + h);
         period = { preset: 'last7' };
         // نفس الإعلان ونفس يوم التصرّف مرتين (السيرفر بيقفل المشكلة لما تختفي وبيفتحها لما ترجع — حساب حقيقي ٣٠ أكتوبر):
         // مشكلة واحدة، وأكبر مبلغ في المجموعة مش مجموعهم
         valueEpisodes[src].push({ id: 107, ad: 'a1', kind: 'waste', firstAt: new Date(Date.parse(at(t6)) + 2 * H).toISOString(), decided: true,
           handledAt: new Date(Date.parse(at(t5)) + 2 * H).toISOString(), action: 'bid' });
         h = html();
-        ok(/مشكلات رصدناها<\/span><b class="value-v">٢<\/b>/.test(h) && /<b class="value-v">٤٠٠ ر\.س<\/b>/.test(h) && !/٧٢٠/.test(h),
+        ok(/مشكلات اكتشفناها<\/span><b class="value-v">٢<\/b>/.test(h) && /<b class="value-v">٤٠٠ ر\.س<\/b>/.test(h) && !/٧٢٠/.test(h),
           'the same ad acted on the same day counts once, with the bigger amount: ' + h);
         valueEpisodes[src].pop();
         // فيه مشكلات في السجل بس مش في الفترة: «لم نسجّل تنبيهات عاجلة في هذه الفترة» (مش «نبدأ العدّ»)، وسطر «منذ بدأت» لوحده
         valueEpisodes[src] = [valueEpisodes[src][2]];
         h = html();
-        ok(/لم نسجّل تنبيهات عاجلة في هذه الفترة/.test(h) && !/نبدأ العدّ/.test(h) && /منذ بدأت مع Ads Center/.test(h), h);
+        ok(/ما سجّلنا تنبيهات عاجلة في هذه الفترة/.test(h) && !/نبدأ العدّ/.test(h) && /من بدايتك مع Ads Center/.test(h), h);
         // الفترة فيها كل المشكلات: مفيش سطر «منذ بدأت» (نفس الأرقام)
         valueEpisodes[src] = [];
         ok(!/منذ بدأت/.test(html()), 'nothing since the start beyond the period');
@@ -10085,7 +10085,7 @@
         eq(f.parsed.length, 1, 'جرّب مشغّل فيسبوك الأول');
         eq(f.asked.slice(-1)[0], 'INSTAGRAM_REELS', 'وبعد المهلة المعاينة (الريلز الأول للإنستغرام)');
         ok(el.querySelector('.video-embed-wrap iframe'), 'المعاينة ظاهرة');
-        ok(/لا تتيح فيسبوك تشغيل هذا الفيديو مباشرةً/.test(el.textContent), 'ومعاها السبب');
+        ok(/فيسبوك ما تسمح بتشغيل هذا الفيديو مباشرة/.test(el.textContent), 'ومعاها السبب');
         eq(el.querySelectorAll('[data-pv]').length, 0, 'من غير تبويبات');
         restore();
       }, function (e) { restore(); throw e; });
@@ -10225,7 +10225,7 @@
           ok(!b.querySelector('a'), 'no link to another site: ' + b.innerHTML);
           // ٣) إطار من دومين تاني ورابط كامل لدومين تاني — ولا حاجة منهم: السبب بس
           b = open('VF3', { embed_html: '<iframe src="https://evil.example/p"></iframe>', permalink_url: 'https://evil.example/x' });
-          ok(!b.querySelector('iframe, video, a') && b.querySelector('.video-fallback-note') && /تعذّر جلب الفيديو/.test(b.textContent), 'only the reason: ' + b.innerHTML);
+          ok(!b.querySelector('iframe, video, a') && b.querySelector('.video-fallback-note') && /ما قدرنا نجيب فيديو هذا الإعلان/.test(b.textContent), 'only the reason: ' + b.innerHTML);
           // ٤) رد خطأ (من غير صلاحية على صفحة الفيديو)
           b = open('VF4', { error: { code: 10, message: 'Application does not have permission' } });
           ok(b.querySelector('.video-fallback-note') && !b.querySelector('video, iframe'), 'error reply: the reason');
