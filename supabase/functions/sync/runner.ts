@@ -676,8 +676,8 @@ export function alertsCountAr(n: number): string {
 }
 function countPhrase(n: number, en: boolean): string {
   if (en) return n + ' things need action';
-  if (n === 2) return 'أمران يحتاجان إلى إجراء';
-  return g.ar(n) + (n <= 10 ? ' أمور تحتاج' : ' أمراً يحتاج') + ' إلى إجراء';
+  if (n === 2) return 'أمران يحتاجان تدخّلك';
+  return g.ar(n) + (n <= 10 ? ' أمور تحتاج' : ' أمراً يحتاج') + ' تدخّلك';
 }
 // رابط الأداة على الحساب نفسه (Live/js/route.js) — قبل كده /app لوحدها، فكانت بتفتح آخر حساب اتفتح على الجهاز
 // (مسؤول الإعلانات عنده كذا عميل). العاجل بيفتح تبويب التنبيهات على طول
@@ -718,23 +718,23 @@ function urgentMail(sections: Section[], tz: string, en: boolean, stop: string, 
     ? (en ? 'Urgent: ' + (fresh.length === 1 ? fresh[0].title : countPhrase(fresh.length, true)) + ' — ' + where
       : 'عاجل: ' + (fresh.length === 1 ? fresh[0].title : countPhrase(fresh.length, false)) + ' — ' + where)
     : (en ? 'Reminder: ' + (remind.length === 1 ? remind[0].a.title + ' is still ongoing' : 'urgent issues still ongoing') + ' — ' + where
-      : 'تذكير: ' + (remind.length === 1 ? '«' + remind[0].a.title + '» ما زال قائماً' : 'تنبيهات عاجلة ما زالت قائمة') + ' — ' + where);
+      : 'تذكير: ' + (remind.length === 1 ? '«' + remind[0].a.title + '» ما زال قائم' : 'تنبيهات عاجلة ما زالت قائمة') + ' — ' + where);
   const lines: string[] = [];
   sections.forEach((s) => {
     const n = esc(s.name);
     if (!one) lines.push('<p style="margin:18px 0 8px;font-size:16px;font-weight:700;line-height:1.7">' + n + '</p>');
     if (s.fresh.length) {
       lines.push(en ? 'We found something in <strong>' + n + '</strong> that needs your attention now:'
-        : 'رصدنا في حساب <strong>' + n + '</strong> ما يحتاج إلى انتباهك الآن:');
+        : 'اكتشفنا في حساب <strong>' + n + '</strong> اللي يحتاج انتباهك الآن:');
       s.fresh.forEach((a) => lines.push(alertBox(a, null)));
     }
     if (s.remind.length) {
       // صياغة صاحب المنتج ١٣ نوفمبر ٢٠٢٦ («تذكير — … منذ يومين») بتعديل: «بعد يومين من إبلاغك به» بدل «منذ أبلغناك به منذ يومين» —
       // «منذ» كانت مكررة، والتذكير بيتبعت بعد ٤٨ ساعة أو أكتر (بالليل QUIET_FROM–QUIET_UNTIL بيستنى لـ ٧ الصبح)، فالجملة دي صح في كل الحالات.
       // تاريخ أول إبلاغ بالظبط في المربع نفسه تحت
-      lines.push(en ? 'Reminder — still ongoing two days after we alerted you:' : 'تذكير — ما زال قائماً بعد يومين من إبلاغك به:');
+      lines.push(en ? 'Reminder — still ongoing two days after we alerted you:' : 'تذكير — ما زال قائم بعد يومين من تنبيهنا لك:');
       s.remind.forEach((r) => lines.push(alertBox(r.a, en ? 'We first alerted you on ' + dateText(r.m.first_at, tz, true) + '.'
-        : 'أبلغناك به أول مرة يوم ' + dateText(r.m.first_at, tz, false) + '.')));
+        : 'نبّهناك عليه أول مرة يوم ' + dateText(r.m.first_at, tz, false) + '.')));
     }
     if (!one) lines.push(en ? 'Details for this account are in ' + appLink(s.platform, s.account, 'alerts') + '.' : 'تفاصيل هذا الحساب في ' + appLink(s.platform, s.account, 'alerts') + '.');
   });
@@ -743,11 +743,11 @@ function urgentMail(sections: Section[], tz: string, en: boolean, stop: string, 
   // «أخرى» صح: الجديد والتذكير والقائم مجموعات منفصلة لكل تنبيه (urgentPass). «منذ فترة» بالفصحى (صاحب المنتج كتبها «من فترة»)، وتاريخ كل واحد جنبه
   const still = ongoingAll(sections, ctx), many = still.length > 1 || (still.length === 1 && !one);
   if (still.length) {
-    lines.push('<p style="margin:18px 0 8px;font-weight:700;line-height:1.7">' + (en ? 'Other urgent alerts that have been ongoing for a while:' : 'وتنبيهات عاجلة أخرى ما زالت قائمة منذ فترة:') + '</p>');
+    lines.push('<p style="margin:18px 0 8px;font-weight:700;line-height:1.7">' + (en ? 'Other urgent alerts that have been ongoing for a while:' : 'وتنبيهات عاجلة ثانية ما زالت قائمة من فترة:') + '</p>');
     still.forEach((s) => {
       if (many) lines.push('<p style="margin:8px 0 4px;color:#6b7280;font-size:14px">' + esc(s.name) + '</p>');
       s.items.slice(0, ONGOING_MAX).forEach((x) => lines.push('<p style="margin:0 0 4px;line-height:1.8">• <strong>' + esc(x.title) + '</strong>' + (x.name ? ' — ' + esc(x.name) : '') +
-        ' <span style="color:#6b7280;font-size:14px">(' + esc(en ? 'since ' + dateText(x.first_at, tz, true) : 'منذ ' + dateText(x.first_at, tz, false)) + ')</span></p>'));
+        ' <span style="color:#6b7280;font-size:14px">(' + esc(en ? 'since ' + dateText(x.first_at, tz, true) : 'من ' + dateText(x.first_at, tz, false)) + ')</span></p>'));
       const rest = s.items.length - ONGOING_MAX;
       if (rest > 0) lines.push('<p style="margin:0 0 4px;color:#6b7280;font-size:14px">' + esc(en ? 'And ' + rest + ' more — all of them are in Ads Center.'
         : 'و' + alertsCountAr(rest) + ' — كلها في Ads Center.') + '</p>');
@@ -755,13 +755,13 @@ function urgentMail(sections: Section[], tz: string, en: boolean, stop: string, 
   }
   // صياغة وافق عليها صاحب المنتج ١٣ نوفمبر ٢٠٢٦: القديمة كانت بتنفي وبعدين توعد بتذكير («لا نرسل… مرة أخرى: نذكّرك به…»)
   lines.push(en ? 'You won\'t get another email about this alert on its own, except one reminder if it lasts two more days; every urgent email lists what is still ongoing, and your summary shows whether it was resolved.'
-    : 'لن تصلك رسالة أخرى عن هذا التنبيه وحده إلا تذكيراً واحداً إذا استمر يومين؛ وكل رسالة عاجلة تذكر ما زال قائماً منها، ويبيّن ملخصك هل حُلّ.');
-  lines.push(en ? 'To stop the summary and alerts: <a href="' + stop + '">Stop</a>' : 'لإيقاف الملخص والتنبيهات: <a href="' + stop + '">إيقاف</a>');
+    : 'ما توصلك رسالة ثانية عن هذا التنبيه لوحده إلا تذكير واحد إذا استمر يومين؛ وكل رسالة عاجلة تذكر اللي ما زال قائم منها، وملخصك يبيّن إذا انحلّ.');
+  lines.push(en ? 'To stop the summary and alerts: <a href="' + stop + '">Stop</a>' : 'عشان توقف الملخص والتنبيهات: <a href="' + stop + '">إيقاف</a>');
   return { subject, html: mailHtml(esc(subject), lines, en ? 'en' : 'ar'), text: plain(subject, lines) + '\n' + stop, stop };
 }
 export function connectionMail(platform: string, account: string, name: string, en: boolean, stop: string) {
   const n = esc(name), app = appLink(platform, account), p = PLAT_NAME[platform] || platform;
-  const subject = en ? 'We lost access to ' + name + ' — open Ads Center to restore it' : 'توقف وصولنا إلى حساب ' + name + ' — افتح Ads Center لإعادته';
+  const subject = en ? 'We lost access to ' + name + ' — open Ads Center to restore it' : 'توقف وصولنا لحساب ' + name + ' — افتح Ads Center عشان ترجّعه';
   const lines = en ? [
     'Hello,',
     'We can no longer read the figures of <strong>' + n + '</strong> on ' + p + ', most likely because the access expired or was removed. The summary and urgent alerts are paused until then.',
@@ -769,9 +769,9 @@ export function connectionMail(platform: string, account: string, name: string, 
     'To stop the summary and alerts instead: <a href="' + stop + '">Stop</a>'
   ] : [
     'مرحباً،',
-    'لم نعد نستطيع قراءة أرقام حساب <strong>' + n + '</strong> لدى ' + p + '، غالباً لأن صلاحية الدخول انتهت أو أُلغيت. لذلك توقّف الملخص والتنبيهات العاجلة مؤقتاً.',
-    'لإعادتها: افتح ' + app + ' وسجّل الدخول بحساب ' + p + ' مرة واحدة، وسنجدد الصلاحية تلقائياً.',
-    'وإذا أردت إيقافها نهائياً: <a href="' + stop + '">إيقاف الملخص والتنبيهات</a>'
+    'ما عدنا نقدر نقرأ أرقام حساب <strong>' + n + '</strong> على ' + p + '، غالباً لأن صلاحية الدخول انتهت أو تم إلغاؤها. فالملخص والتنبيهات العاجلة توقفت مؤقتاً.',
+    'عشان ترجّعها: افتح ' + app + ' وسجّل الدخول بحساب ' + p + ' مرة وحدة، ونجدد الصلاحية تلقائياً.',
+    'وإذا تريد توقفها نهائياً: <a href="' + stop + '">إيقاف الملخص والتنبيهات</a>'
   ];
   return { subject, html: mailHtml(esc(subject), lines, en ? 'en' : 'ar'), text: plain(subject, lines) + '\n' + stop, stop };
 }
@@ -781,8 +781,8 @@ export function storeLinkMail(platform: string, account: string, name: string, e
   // Google باسمه في الأداة («ربط المتجر بـ Google Ads» — زرار «المتجر وفريقه»)
   const n = esc(name), app = appLink(platform, account), p = platform === 'google' ? 'Google Ads' : PLAT_NAME[platform] || platform;
   const subject = owner
-    ? (en ? 'Your store\'s connection to ' + p + ' stopped — reconnect it to keep the summary' : 'انقطع ربط متجرك بـ ' + p + ' — أعد ربطه ليستمر الملخص')
-    : (en ? 'We lost access to ' + name + ' — the store\'s connection to ' + p + ' stopped' : 'توقف وصولنا إلى حساب ' + name + ' — انقطع ربط المتجر بـ ' + p);
+    ? (en ? 'Your store\'s connection to ' + p + ' stopped — reconnect it to keep the summary' : 'ربط متجرك بـ ' + p + ' انقطع — أعد ربطه عشان يستمر الملخص')
+    : (en ? 'We lost access to ' + name + ' — the store\'s connection to ' + p + ' stopped' : 'توقف وصولنا لحساب ' + name + ' — انقطع ربط المتجر بـ ' + p);
   const lines = en ? [
     'Hello,',
     owner
@@ -795,19 +795,19 @@ export function storeLinkMail(platform: string, account: string, name: string, e
   ] : [
     'مرحباً،',
     owner
-      ? 'لم نعد نستطيع قراءة أرقام حساب <strong>' + n + '</strong> عن طريق ربط متجرك بـ ' + p + '، غالباً لأن الصلاحية أُلغيت أو انتهت. لذلك توقّف الملخص والتنبيهات العاجلة لهذا الحساب مؤقتاً، لك ولفريقك.'
-      : 'لم نعد نستطيع قراءة أرقام حساب <strong>' + n + '</strong>، لأن ربط المتجر بـ ' + p + ' انقطع. لذلك توقّف ملخصك وتنبيهاتك العاجلة لهذا الحساب مؤقتاً.',
+      ? 'ما عدنا نقدر نقرأ أرقام حساب <strong>' + n + '</strong> عن طريق ربط متجرك بـ ' + p + '، غالباً لأن الصلاحية تم إلغاؤها أو انتهت. فالملخص والتنبيهات العاجلة لهذا الحساب توقفت مؤقتاً، لك ولفريقك.'
+      : 'ما عدنا نقدر نقرأ أرقام حساب <strong>' + n + '</strong>، لأن ربط المتجر بـ ' + p + ' انقطع. فملخصك وتنبيهاتك العاجلة لهذا الحساب توقفت مؤقتاً.',
     owner
-      ? 'لإعادتها: افتح ' + app + '، ثم «الإعدادات» ← «المتجر وفريقه»، واضغط «ربط المتجر بـ ' + p + '». يعود الملخص بعدها تلقائياً.'
-      : 'يستطيع مالك المتجر إعادة الربط من Ads Center، وسيعود ملخصك بعدها تلقائياً دون أن تفعل شيئاً.',
-    'وإذا أردت إيقاف ملخصك نهائياً: <a href="' + stop + '">إيقاف الملخص والتنبيهات</a>'
+      ? 'عشان ترجّعها: افتح ' + app + '، وبعدها «الإعدادات» ← «المتجر وفريقه»، واضغط «ربط المتجر بـ ' + p + '». والملخص يرجع بعدها تلقائياً.'
+      : 'مالك المتجر يقدر يعيد الربط من Ads Center، وملخصك يرجع بعدها تلقائياً بدون أي إجراء منك.',
+    'وإذا تريد توقف ملخصك نهائياً: <a href="' + stop + '">إيقاف الملخص والتنبيهات</a>'
   ];
   return { subject, html: mailHtml(esc(subject), lines, en ? 'en' : 'ar'), text: plain(subject, lines) + '\n' + stop, stop };
 }
 // Meta بتحدد مدة الصلاحية (نحو ٦٠ يوم). Snapchat: إحنا اللي بنحددها — ٦٠ يوم من آخر مرة العميل فتح الحساب ده في الأداة (digest.ts)
 export function expiryMail(platform: string, account: string, name: string, expiresAt: string, tz: string, en: boolean, stop: string) {
   const n = esc(name), app = appLink(platform, account), meta = platform === 'meta';
-  const subject = en ? 'Open Ads Center to keep alerts for ' + name + ' running' : 'افتح Ads Center ليستمر الملخص والتنبيهات لحساب ' + name;
+  const subject = en ? 'Open Ads Center to keep alerts for ' + name + ' running' : 'افتح Ads Center عشان يستمر الملخص والتنبيهات لحساب ' + name;
   const lines = en ? [
     'Hello,',
     'Our read access to <strong>' + n + '</strong> ends on ' + dateText(expiresAt, tz, true) +
@@ -817,11 +817,11 @@ export function expiryMail(platform: string, account: string, name: string, expi
     'To stop the summary and alerts instead: <a href="' + stop + '">Stop</a>'
   ] : [
     'مرحباً،',
-    'تنتهي صلاحية قراءة حساب <strong>' + n + '</strong> يوم ' + dateText(expiresAt, tz, false) +
-      (meta ? ' (تحددها Meta بنحو ٦٠ يوماً)' : ' (نحتفظ بها ٦٠ يوماً من آخر مرة تفتح فيها هذا الحساب في Ads Center)') + '، وبعدها يتوقف الملخص والتنبيهات.',
-    meta ? 'لتجديدها يكفي أن تفتح ' + app + ' وتسجّل الدخول بحساب Meta مرة واحدة، دون أي إجراء آخر.'
-      : 'لتجديدها يكفي أن تفتح هذا الحساب في ' + app + ' مرة واحدة، دون أي إجراء آخر.',
-    'وإذا أردت إيقافها نهائياً: <a href="' + stop + '">إيقاف الملخص والتنبيهات</a>'
+    'صلاحية قراءة حساب <strong>' + n + '</strong> تنتهي يوم ' + dateText(expiresAt, tz, false) +
+      (meta ? ' (Meta تحددها بحوالي ٦٠ يوماً)' : ' (نحتفظ بها ٦٠ يوماً من آخر مرة تفتح فيها هذا الحساب في Ads Center)') + '، وبعدها يتوقف الملخص والتنبيهات.',
+    meta ? 'عشان تجددها يكفي تفتح ' + app + ' وتسجّل الدخول بحساب Meta مرة وحدة، بدون أي إجراء ثاني.'
+      : 'عشان تجددها يكفي تفتح هذا الحساب في ' + app + ' مرة وحدة، بدون أي إجراء ثاني.',
+    'وإذا تريد توقفها نهائياً: <a href="' + stop + '">إيقاف الملخص والتنبيهات</a>'
   ];
   return { subject, html: mailHtml(esc(subject), lines, en ? 'en' : 'ar'), text: plain(subject, lines) + '\n' + stop, stop };
 }
@@ -977,19 +977,19 @@ export function alertStatusHtml(marks: Record<string, Mark>, cands: any[], since
     const camp = m.object_id.indexOf('c:') === 0 ? cands.find((x) => x.campaignId === m.object_id.slice(2)) : null;
     const c = m.object_id && !camp && m.object_id.indexOf('u:') !== 0 ? cands.find((x) => x.id === m.object_id) : null;
     const key = (c && c.resultKey) || 'purchase', code = m.last_code || m.kind;
-    const title = m.kind === 'connection' ? (en ? 'We lost access to the account' : 'توقف وصولنا إلى الحساب')
+    const title = m.kind === 'connection' ? (en ? 'We lost access to the account' : 'توقف وصولنا للحساب')
       : t(KIND_TITLE[code] || 'al.stopped.t', { label: g.I18N.resultAny(key), one1: t('res1.' + key) });   // تنبيه العائد = «أقل من المستهدف» (حد الخسارة اتشال ٨ نوفمبر ٢٠٢٦)
     const name = !m.object_id || m.object_id.indexOf('u:') === 0 ? ''
       : (camp ? t('al.topStopped.camp', { name: camp.campaignName || '' })
-        : (c ? (c.offer || c.headline || '') : (en ? 'an ad that is no longer running' : 'إعلان لم يعد يعمل')));
+        : (c ? (c.offer || c.headline || '') : (en ? 'an ad that is no longer running' : 'إعلان ما عاد يشتغل')));
     const ok = !!m.resolved_at;
     const status = '<span style="font-weight:700;color:' + (ok ? '#15803d' : '#b91c1c') + '">' + (ok ? (en ? 'resolved' : 'حُلّت') : (en ? 'ongoing' : 'مستمرة')) + '</span>';
-    const sent = en ? 'sent ' + dateText(m.first_at, tz, true) : 'أُرسل ' + dateText(m.first_at, tz, false);
+    const sent = en ? 'sent ' + dateText(m.first_at, tz, true) : 'أرسلناه ' + dateText(m.first_at, tz, false);
     return P('<strong>' + esc(title) + '</strong>' + (name ? ' — ' + esc(name) : '') + ': ' + status + ' <span style="' + MUTED + '">(' + esc(sent) + ')</span>');
   });
   if (picked.more) rows.push(P(esc(en ? 'And ' + picked.more + ' more resolved.' : 'وحُلّ' + (picked.more >= 3 && picked.more <= 10 ? 'ت ' : ' ') + alertsCountAr(picked.more) + '.'), MUTED));
   return '<div style="border-inline-start:4px solid #b91c1c;padding:2px 12px;margin:0 0 20px">' +
-    P(esc(en ? 'Urgent alerts since the previous summary' : 'التنبيهات العاجلة منذ الملخص السابق'), 'font-weight:700') + rows.join('') + '</div>';
+    P(esc(en ? 'Urgent alerts since the previous summary' : 'التنبيهات العاجلة من الملخص اللي قبله'), 'font-weight:700') + rows.join('') + '</div>';
 }
 // محتوى ملخص حساب واحد (بيتحط في الرسالة كقسم — رسالة واحدة لكل حسابات المستخدم من ٣١ أكتوبر)
 type SumSection = { platform: string; account: string; name: string; sum: { composed: any; actions: any }; alerts: string | null };
@@ -1041,7 +1041,7 @@ function summaryMail(secs: SumSection[], since: string, until: string, s: Settin
     parts.push('<div style="margin:0 0 18px">' + P('<strong>' + esc(en ? 'All your accounts at a glance:' : 'كل حساباتك باختصار:') + '</strong>') +
       secs.map((sec) => P('<strong>' + esc(sec.name) + '</strong>: <span style="color:' + (TONE_COLOR[sec.sum.composed.tone] || TONE_COLOR.neutral) + '">' +
         esc(sec.sum.composed.title) + '</span>' + (needsAttention(sec) ? '' : ' — ' + appLink(sec.platform, sec.account)))).join('') + '</div>');
-    if (secs.some(needsAttention)) parts.push(P('<strong>' + esc(en ? 'The accounts that need your attention:' : 'الحسابات التي تحتاج إلى انتباهك:') + '</strong>'));
+    if (secs.some(needsAttention)) parts.push(P('<strong>' + esc(en ? 'The accounts that need your attention:' : 'الحسابات اللي تحتاج انتباهك:') + '</strong>'));
   }
   secs.forEach((sec) => {
     if (compact && !needsAttention(sec)) return;
@@ -1051,19 +1051,19 @@ function summaryMail(secs: SumSection[], since: string, until: string, s: Settin
     if (!one) parts.push('<div>' + P((en ? 'Details: ' : 'التفاصيل: ') + appLink(sec.platform, sec.account), MUTED) + '</div>');
   });
   if (missing.length) {
-    parts.push('<div>' + P(esc(en ? 'We could not read the figures of: ' + missing.join(', ') + ' — open Ads Center and log in to the platform again.'
-      : 'لم نستطع قراءة أرقام: ' + missing.join('، ') + '، فافتح Ads Center وسجّل الدخول إلى المنصة مرة أخرى.'), MUTED) + '</div>');
+    parts.push('<div>' + P(esc(en ? 'We could not read the figures of: ' + missing.join(', ') + '; we will try again in the next summary.'
+      : 'ما قدرنا نقرأ أرقام: ' + missing.join('، ') + '، ونحاول مرة ثانية في الملخص الجاي.'), MUTED) + '</div>');
   }
   const days = daysText(s.summary_days || [0, 3], en ? 'en' : 'ar'), hour = hourText(s.summary_hour == null ? 9 : s.summary_hour, en ? 'en' : 'ar');
   const target = one ? '<strong>' + esc(one.name) + '</strong>' : (en ? 'your accounts' : 'حساباتك');
   const tz = esc(s.timezone || 'UTC'), app = one ? appLink(one.platform, one.account) : appLink('', '');
   parts.push(monthly
     ? (en ? 'You receive this monthly summary for ' + target + ' on the first Sunday of each month, alongside your summary on ' + days + '. Full details are in ' + app + '.'
-      : 'يصلك هذا الملخص الشهري لـ' + target + ' في أول أحد من كل شهر، إلى جانب ملخصك ' + days + '. التفاصيل الكاملة في ' + app + '.')
+      : 'يوصلك هذا الملخص الشهري لـ' + target + ' في أول أحد من كل شهر، مع ملخصك ' + days + '. التفاصيل الكاملة في ' + app + '.')
     : (en
       ? 'You receive this summary for ' + target + ' on ' + days + ' at ' + hour + ' (' + tz + '). Full details are in ' + app + '; to add accounts or change the schedule open Ads Center, then "Settings", then "Automatic summary by email".'
-      : 'يصلك هذا الملخص لـ' + target + ' ' + days + ' الساعة ' + hour + ' (' + tz + '). التفاصيل الكاملة في ' + app + '، ولإضافة حسابات أو تعديل المواعيد: افتح Ads Center، ثم «الإعدادات»، ثم «الملخص التلقائي بالبريد».'));
-  parts.push(en ? 'To stop the summary and alerts: <a href="' + stop + '">Stop</a>' : 'لإيقاف الملخص والتنبيهات: <a href="' + stop + '">إيقاف</a>');
+      : 'يوصلك هذا الملخص لـ' + target + ' ' + days + ' الساعة ' + hour + ' (' + tz + '). التفاصيل الكاملة في ' + app + '، وعشان تضيف حسابات أو تعدّل المواعيد: افتح Ads Center، وبعدها «الإعدادات»، وبعدها «الملخص التلقائي بالبريد».'));
+  parts.push(en ? 'To stop the summary and alerts: <a href="' + stop + '">Stop</a>' : 'عشان توقف الملخص والتنبيهات: <a href="' + stop + '">إيقاف</a>');
   const heading = esc(monthly ? (en ? 'Monthly summary — ' + (one ? one.name : 'your accounts') + ', ' + monthName : 'الملخص الشهري — ' + who + '، ' + monthName)
     : (en ? 'Store summary — ' + (one ? one.name : 'your accounts') : (one ? 'ملخص المتجر — ' + one.name : 'ملخص حساباتك')));
   const glance = compact ? secs.map((sec) => sec.name + ': ' + sec.sum.composed.title).join('\n') + '\n\n' : '';

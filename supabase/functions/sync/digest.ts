@@ -284,7 +284,7 @@ function namesText(names: string[], en: boolean): string {
 }
 async function mailEnabled(user: string, names: string[], s: any): Promise<void> {
   const en = s.lang === 'en', stop = await stopUrl(user), tz = esc(s.timezone || '');
-  const subject = en ? 'Automatic summary turned on' : 'تم تفعيل الملخص التلقائي';
+  const subject = en ? 'Automatic summary turned on' : 'فعّلنا الملخص التلقائي';
   const lines = en ? [
     'Hello,',
     'You will receive a performance summary for ' + namesText(names, true) + ' on ' + daysText(s.summary_days, 'en') + ' at ' + hourText(s.summary_hour, 'en') +
@@ -293,10 +293,10 @@ async function mailEnabled(user: string, names: string[], s: any): Promise<void>
     'If you did not ask for this, turn it off right away: <a href="' + stop + '">Stop the automatic summary</a>'
   ] : [
     'مرحباً،',
-    'سيصلك ملخص أداء إعلانات ' + namesText(names, false) + ' ' + daysText(s.summary_days, 'ar') + ' الساعة ' + hourText(s.summary_hour, 'ar') +
-      ' (' + tz + ')، وملخصاً للشهر السابق في أول أحد من كل شهر، إلى جانب تنبيه فوري كلما ظهر أمر عاجل يحتاج إلى إجراء، وكلها بإعدادات التنبيهات الخاصة بك.',
-    'لإضافة حسابات أو تعديل المواعيد أو الإيقاف: افتح Ads Center، ثم «الإعدادات»، ثم «الملخص التلقائي بالبريد».',
-    'إذا لم تطلب هذا التفعيل، أوقفه فوراً من هذا الرابط: <a href="' + stop + '">إيقاف الملخص التلقائي</a>'
+    'يوصلك ملخص أداء إعلانات ' + namesText(names, false) + ' ' + daysText(s.summary_days, 'ar') + ' الساعة ' + hourText(s.summary_hour, 'ar') +
+      ' (' + tz + ')، وملخص للشهر اللي قبله في أول أحد من كل شهر، مع تنبيه فوري كل ما ظهر أمر عاجل يحتاج تدخّلك، وكلها بإعدادات التنبيهات اللي تشوفها لكل حساب في Ads Center.',
+    'عشان تضيف حسابات أو تعدّل المواعيد أو توقفه: افتح Ads Center، وبعدها «الإعدادات»، وبعدها «الملخص التلقائي بالبريد».',
+    'إذا ما طلبت هذا التفعيل، أوقفه فوراً من هذا الرابط: <a href="' + stop + '">إيقاف الملخص التلقائي</a>'
   ];
   const text = subject + '\n\n' + lines.map((l) => l.replace(/<[^>]+>/g, '')).join('\n') + '\n' + stop;
   try {
@@ -310,15 +310,15 @@ async function mailEnabled(user: string, names: string[], s: any): Promise<void>
 // بريد الملخص اتغيّر: سطرين للعنوان القديم — من غير العنوان الجديد ولا أي بيانات حساب
 async function mailMoved(user: string, s: any): Promise<void> {
   const en = s.lang === 'en';
-  const subject = en ? 'Your summary email address was changed' : 'تم تغيير بريد الملخص التلقائي';
+  const subject = en ? 'Your summary email address was changed' : 'تغيّر بريد الملخص التلقائي';
   const lines = en ? [
     'Hello,',
     'The automatic summary and urgent alerts of your Ads Center account will now be sent to another email address, so you will no longer receive them here.',
     'If you did not make this change: open Ads Center, then "Settings", then "Automatic summary by email" to review it, and change your sign-in password from the sign-in page with "Forgot your password?".'
   ] : [
     'مرحباً،',
-    'سيُرسَل الملخص التلقائي والتنبيهات العاجلة لحسابك في Ads Center إلى بريد آخر من الآن، ولن تصلك على هذا العنوان.',
-    'إذا لم تُجرِ هذا التغيير بنفسك: افتح Ads Center، ثم «الإعدادات»، ثم «الملخص التلقائي بالبريد» لمراجعته، وغيّر كلمة مرور الدخول من صفحة الدخول عبر «نسيت كلمة المرور؟».'
+    'من الآن نرسل الملخص التلقائي والتنبيهات العاجلة لحسابك في Ads Center على بريد ثاني، وما توصلك على هذا العنوان.',
+    'إذا ما غيّرته أنت: افتح Ads Center، وبعدها «الإعدادات»، وبعدها «الملخص التلقائي بالبريد» عشان تراجعه، وغيّر كلمة مرور الدخول من صفحة الدخول عن طريق «نسيت كلمة المرور؟».'
   ];
   try {
     const id = await sendEmail(s.email, subject, mailHtml(esc(subject), lines, en ? 'en' : 'ar'), subject + '\n\n' + lines.join('\n'));
@@ -329,15 +329,15 @@ async function mailMoved(user: string, s: any): Promise<void> {
 }
 async function mailDisabled(user: string, s: any): Promise<void> {
   const en = s.lang === 'en';
-  const subject = en ? 'Automatic summary turned off' : 'تم إيقاف الملخص التلقائي';
+  const subject = en ? 'Automatic summary turned off' : 'أوقفنا الملخص التلقائي';
   const lines = en ? [
     'Hello,',
     'We turned off your automatic summary and alerts, and deleted the read access we had stored for them.',
     'You can turn it on again at any time inside Ads Center.'
   ] : [
     'مرحباً،',
-    'أوقفنا الملخص والتنبيهات التلقائية الخاصة بك، وحذفنا صلاحية القراءة التي كنا نحفظها لها.',
-    'يمكنك تفعيله مجدداً في أي وقت من داخل Ads Center.'
+    'أوقفنا ملخصك وتنبيهاتك التلقائية، وحذفنا صلاحية القراءة اللي كنا نحفظها لها.',
+    'وتقدر تفعّله من جديد في أي وقت من داخل Ads Center.'
   ];
   const text = subject + '\n\n' + lines.map((l) => l.replace(/<[^>]+>/g, '')).join('\n');
   try {

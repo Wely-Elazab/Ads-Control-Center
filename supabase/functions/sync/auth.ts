@@ -118,8 +118,8 @@ function codeMail(code: string, en: boolean) {
   ] : [
     'مرحباً،', 'رمز الدخول إلى حسابك في Ads Center:', box,
     'الرمز صالح لمرة واحدة خلال ١٠ دقائق.',
-    'إن لم تكن أنت من يحاول الدخول الآن، فهذا يعني أن أحداً يعرف كلمة مرورك: غيّرها فوراً من صفحة الدخول عبر «نسيت كلمة المرور؟».',
-    'لن نطلب منك هذا الرمز أبداً، لا بالبريد ولا بالهاتف.'
+    'إذا ما كنت أنت اللي يحاول يدخل الآن، فمعناها إن أحد يعرف كلمة مرورك: غيّرها فوراً من صفحة الدخول عن طريق «نسيت كلمة المرور؟».',
+    'وما نطلب منك هذا الرمز أبداً، لا بالبريد ولا بالجوال.'
   ];
   return { subject, html: mailHtml(esc(subject), lines, en ? 'en' : 'ar'), text: subject + '\n\n' + lines.map((l) => l.replace(/<[^>]+>/g, '')).join('\n') };
 }
@@ -131,9 +131,9 @@ function passwordMail(url: string, en: boolean) {
     'The link works once, for the next hour.',
     'If you didn\'t ask for this, ignore this email — nothing changes in your account.'
   ] : [
-    'مرحباً،', 'طلبتَ إنشاء كلمة مرور لحسابك في Ads Center أو تغييرها. اضغط الزر لاختيارها:', btn,
+    'مرحباً،', 'طلبت تنشئ كلمة مرور لحسابك في Ads Center أو تغيّرها. اضغط الزر عشان تختارها:', btn,
     'الرابط صالح لمرة واحدة خلال ساعة.',
-    'إن لم تطلب ذلك، فتجاهل هذه الرسالة؛ لن يتغيّر شيء في حسابك.'
+    'إذا ما طلبت هذا، تجاهل الرسالة؛ وما يتغيّر أي شيء في حسابك.'
   ];
   return { subject, html: mailHtml(esc(subject), lines, en ? 'en' : 'ar'), text: subject + '\n\n' + lines.map((l) => l.replace(/<[^>]+>/g, '')).join('\n') + '\n\n' + url };
 }

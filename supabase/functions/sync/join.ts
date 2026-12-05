@@ -184,30 +184,30 @@ export async function adminMail(r: Req, repeat: boolean, remind?: { elapsed: num
 export function activationMail(r: Req) {
   const en = r.lang === 'en', has = (p: string) => r.platforms.indexOf(p) > -1;
   const app = link(SITE + '/app', 'adscenter.online/app');
-  const subject = en ? 'Your Ads Center pilot access is ready — one last step' : 'تم تفعيل حسابك في تجربة Ads Center — بقيت خطوة أخيرة';
+  const subject = en ? 'Your Ads Center pilot access is ready — one last step' : 'فعّلنا حسابك في تجربة Ads Center — باقي خطوة أخيرة';
   const h = (s: string) => '<div style="margin:22px 0 8px;font-weight:700;font-size:16px">' + s + '</div>';
   const box = (s: string) => '<div style="' + BOX + '">' + s + '</div>';
   const lines: string[] = [
     en ? 'Hello ' + esc(r.name) + ',' : 'مرحباً ' + esc(r.name) + '،',
     en ? 'We\'ve activated your access to the Ads Center pilot for <strong>' + esc(r.business) + '</strong>. Here\'s how to sign in and connect your ad accounts:'
-      : 'فعّلنا وصولك إلى تجربة Ads Center لنشاط <strong>' + esc(r.business) + '</strong>. إليك خطوات الدخول وربط حساباتك الإعلانية:'
+      : 'فعّلنا وصولك إلى تجربة Ads Center لنشاط <strong>' + esc(r.business) + '</strong>. هذه خطوات الدخول وربط حساباتك الإعلانية:'
   ];
   // الأول: كلمة مرور الدخول للأداة (auth.ts login.forgot) — البريد ده نفسه بقى في app_access مع التفعيل
   const login = link(SITE + '/login?first=1', 'adscenter.online/login');
   lines.push(h(en ? 'First: set your password' : 'أولاً: أنشئ كلمة مرور الدخول'));
   lines.push(en
     ? 'Open ' + login + ', press <strong>"First time? Set your password"</strong>, and enter this same email (<span dir="ltr">' + esc(r.email) + '</span>). You\'ll get a link to choose your password. From then on, each sign-in asks for your password and then a code we email you.'
-    : 'افتح ' + login + '، واضغط <strong>«أول دخول؟ أنشئ كلمة المرور»</strong>، واكتب بريدك هذا نفسه (<span dir="ltr">' + esc(r.email) + '</span>). سيصلك رابط لاختيار كلمة المرور، وبعدها يطلب منك كل دخول جديد كلمة المرور ثم رمزاً نرسله إلى بريدك.');
+    : 'افتح ' + login + '، واضغط <strong>«أول دخول؟ أنشئ كلمة المرور»</strong>، واكتب نفس بريدك هذا (<span dir="ltr">' + esc(r.email) + '</span>). يوصلك رابط عشان تختار كلمة المرور، وبعدها كل دخول جديد يطلب منك كلمة المرور وبعدها رمز نرسله على بريدك.');
   if (has('meta')) {
     lines.push(h(en ? 'Meta (Facebook &amp; Instagram)' : 'Meta (فيسبوك وإنستغرام)'));
     lines.push(en ? 'We\'ve added your Facebook account as a "Tester" of the Ads Center app. Facebook doesn\'t send a notification for this — the invitation waits for you in your settings, so accept it first:'
-      : 'أضفنا حسابك على فيسبوك بصفة «مختبِر» (Tester) لتطبيق Ads Center. لن يصلك إشعار من فيسبوك بذلك، فالدعوة تنتظرك في الإعدادات، لذا اقبلها أولاً:');
+      : 'أضفنا حسابك على فيسبوك بصفة «مختبِر» (Tester) لتطبيق Ads Center. فيسبوك ما يرسل لك إشعار بهذا، والدعوة تنتظرك في الإعدادات، فاقبلها أولاً:');
     lines.push(box(en
       ? '<strong>On your phone (Facebook app):</strong> menu ☰ → Settings &amp; privacy → Settings → type "Apps" in the search box → Apps and websites → Requests → <strong>Accept</strong>.'
-      : '<strong>من الهاتف (تطبيق فيسبوك):</strong> القائمة ☰ ← «الإعدادات والخصوصية» (Settings &amp; privacy) ← «الإعدادات» (Settings) ← اكتب في خانة البحث «التطبيقات» (Apps) ← «التطبيقات ومواقع الويب» (Apps and websites) ← قسم «الطلبات» (Requests) ← <strong>«قبول» (Accept)</strong>.'));
+      : '<strong>من الجوال (تطبيق فيسبوك):</strong> القائمة ☰ ← «الإعدادات والخصوصية» (Settings &amp; privacy) ← «الإعدادات» (Settings) ← اكتب في خانة البحث «التطبيقات» (Apps) ← «التطبيقات ومواقع الويب» (Apps and websites) ← قسم «الطلبات» (Requests) ← <strong>«قبول» (Accept)</strong>.'));
     lines.push(box(en
       ? '<strong>On a computer:</strong> open ' + link(FB_REQUESTS, 'facebook.com/settings/?tab=applications') + ' — the invitation is under "Requests" — then press <strong>Accept</strong>.'
-      : '<strong>من الكمبيوتر:</strong> افتح ' + link(FB_REQUESTS, 'facebook.com/settings/?tab=applications') + '، وستجد الدعوة في قسم «الطلبات» (Requests)، ثم اضغط <strong>«قبول» (Accept)</strong>.'));
+      : '<strong>من الكمبيوتر:</strong> افتح ' + link(FB_REQUESTS, 'facebook.com/settings/?tab=applications') + '، وتلقى الدعوة في قسم «الطلبات» (Requests)، وبعدها اضغط <strong>«قبول» (Accept)</strong>.'));
     lines.push('<div style="margin:0 0 12px"><table role="presentation" dir="ltr" style="border:1px dashed #c9cdd3;border-radius:8px;border-collapse:separate;width:100%;max-width:440px"><tr>' +
       '<td style="padding:10px 12px;font-family:Arial,sans-serif;font-size:14px;color:#1c1e21"><strong>Ads Center</strong><br><span style="color:#65676b;font-size:12px">Requests</span></td>' +
       '<td style="padding:10px 12px;text-align:right;white-space:nowrap;font-family:Arial,sans-serif;font-size:13px"><span style="display:inline-block;background:#e7f3ff;color:#1b6ac9;font-weight:700;padding:6px 14px;border-radius:6px">Accept</span> ' +
@@ -215,15 +215,15 @@ export function activationMail(r: Req) {
       '<div style="' + MUTED + ';margin-top:4px">' + (en ? 'Illustration: this is how the invitation looks.' : 'صورة توضيحية لشكل الدعوة.') + '</div></div>');
     lines.push('<span style="' + MUTED + '">' + (en
       ? 'When you accept, Facebook shows a sentence saying you work for the app owner or have an agreement with them to test it: that\'s the pilot agreement you accepted when you signed up (the ' + link(SITE + '/terms#pilot-en', '"Pilot program"') + ' section). Accepting gives Ads Center no access to your account; access is requested later when you connect, and it\'s read-only.'
-      : 'عند القبول يعرض فيسبوك جملة تفيد بأنك تعمل لدى صاحب التطبيق أو بينكما اتفاق لاختباره، وهذا هو اتفاق التجربة الذي وافقت عليه عند التسجيل (بند ' + link(SITE + '/terms#pilot', '«برنامج التجربة»') + '). والقبول لا يمنح Ads Center أي صلاحية على حسابك؛ فالصلاحية تُطلب منك لاحقاً عند الربط، وهي للقراءة فقط.') + '</span>');
+      : 'لما تقبل، فيسبوك يعرض جملة معناها إنك تشتغل عند صاحب التطبيق أو بينكم اتفاق لاختباره، وهذا هو اتفاق التجربة اللي وافقت عليه عند التسجيل (بند ' + link(SITE + '/terms#pilot', '«برنامج التجربة»') + '). والقبول ما يعطي Ads Center أي صلاحية على حسابك؛ الصلاحية نطلبها منك لاحقاً لما تربط، وهي للقراءة بس.') + '</span>');
     lines.push(en ? 'Then open ' + app + ' → "Connect your ad account" → <strong>Meta</strong>, and log in with <strong>the same Facebook account</strong> you sent us.'
-      : 'بعد القبول: افتح ' + app + ' ← «اربط حسابك الإعلاني» ← <strong>Meta</strong>، وسجّل الدخول <strong>بحساب فيسبوك نفسه</strong> الذي أرسلته إلينا.');
+      : 'بعد ما تقبل: افتح ' + app + ' ← «اربط حسابك الإعلاني» ← <strong>Meta</strong>، وسجّل الدخول <strong>بنفس حساب فيسبوك</strong> اللي أرسلته لنا.');
   }
   if (has('google')) {
     lines.push(h('Google Ads'));
     lines.push(en
       ? 'Open ' + app + ' → "Connect your ad account" → <strong>Google Ads</strong> and choose the email you use to sign in to Google Ads. You\'ll see "Google hasn\'t verified this app" — that\'s expected during the pilot: press "Continue", or "Advanced" then "Go to …" if there\'s no such button.'
-      : 'افتح ' + app + ' ← «اربط حسابك الإعلاني» ← <strong>Google Ads</strong>، واختر البريد الذي تدخل به إلى Google Ads. ستظهر رسالة «Google hasn\'t verified this app»، وهي طبيعية خلال التجربة: اضغط «Continue» (متابعة)، وإن لم يظهر فاضغط «Advanced» ثم «Go to …».');
+      : 'افتح ' + app + ' ← «اربط حسابك الإعلاني» ← <strong>Google Ads</strong>، واختر البريد اللي تدخل به على Google Ads. تظهر رسالة «Google hasn\'t verified this app»، وهي طبيعية خلال التجربة: اضغط «Continue» (متابعة)، وإذا ما ظهر اضغط «Advanced» وبعدها «Go to …».');
   }
   if (has('snapchat')) {
     lines.push(h('Snapchat'));
@@ -232,7 +232,7 @@ export function activationMail(r: Req) {
   }
   if (has('tiktok')) {
     lines.push(h('TikTok'));
-    lines.push(en ? 'TikTok isn\'t available yet. We\'ll let you know as soon as it is.' : 'ربط TikTok غير متاح بعد، وسنبلغك فور إتاحته.');
+    lines.push(en ? 'TikTok isn\'t available yet. We\'ll let you know as soon as it is.' : 'ربط TikTok ما هو متاح بعد، ونبلغك أول ما يتوفر.');
   }
   // آخر خطوة: الملخص والتنبيهات على البريد (لحسابات Meta وSnapchat — digest.ts؛ Snapchat من ٣١ أكتوبر ٢٠٢٦). من غيرها العميل ميعرفش
   // اللي بيحصل غير لما يفتح الأداة
@@ -240,12 +240,12 @@ export function activationMail(r: Req) {
     lines.push(h(en ? 'Last step: get alerts by email' : 'الخطوة الأخيرة: التنبيهات على بريدك'));
     lines.push(en
       ? 'Once your Meta or Snapchat account is connected, open "Settings" and the <strong>"Automatic summary by email"</strong> card, choose the days and time, then press "Turn on the automatic summary". From then on you\'ll get an immediate email if what brings you sales stops or an ad spends without orders, plus a summary of what you spent and what came back on the days you choose — without opening Ads Center.'
-      : 'بعد ربط حساب Meta أو Snapchat، افتح «الإعدادات» ثم بطاقة <strong>«الملخص التلقائي بالبريد»</strong>، واختر الأيام والساعة، ثم اضغط «تفعيل الملخص التلقائي». بعدها يصلك بريد فوري إذا توقف ما يجلب لك المبيعات أو صرف إعلان دون طلبات، وملخص لما صرفته وما عاد عليك في الأيام التي تختارها، دون أن تفتح Ads Center.');
+      : 'بعد ما تربط حساب Meta أو Snapchat، افتح «الإعدادات» وبعدها بطاقة <strong>«الملخص التلقائي بالبريد»</strong>، واختر الأيام والساعة، وبعدها اضغط «تفعيل الملخص التلقائي». بعدها يوصلك بريد فوري إذا توقف اللي يجيب لك المبيعات أو صرف إعلان بدون طلبات، وملخص للي صرفته واللي رجع لك في الأيام اللي تختارها، بدون ما تفتح Ads Center.');
   }
   lines.push('<div style="margin:22px 0 14px;line-height:1.8">' + (en
     ? 'Every step is explained in the ' + link(SITE + '/help', 'getting-started guide') + '. Your password and sign-in code are typed only on the sign-in page at adscenter.online/login — we will never ask you for them by email or by phone.'
-    : 'الخطوات مشروحة بالتفصيل في ' + link(SITE + '/help', 'دليل البدء') + '. وكلمة المرور ورمز الدخول تكتبهما في صفحة الدخول على adscenter.online/login فقط؛ ولن نطلبهما منك أبداً، لا بالبريد ولا بالهاتف.') + '</div>');
-  lines.push(en ? 'If you get stuck at any step, just reply to this email and we\'ll help.' : 'إن توقفت عند أي خطوة، فرُدّ على هذه الرسالة وسنساعدك.');
+    : 'الخطوات مشروحة بالتفصيل في ' + link(SITE + '/help', 'دليل البدء') + '. وكلمة المرور ورمز الدخول تكتبهم في صفحة الدخول على adscenter.online/login بس؛ وما نطلبهم منك أبداً، لا بالبريد ولا بالجوال.') + '</div>');
+  lines.push(en ? 'If you get stuck at any step, just reply to this email and we\'ll help.' : 'إذا وقفت عند أي خطوة، رُدّ على هذه الرسالة ونساعدك.');
   return { subject, html: mailHtml(esc(subject), lines, en ? 'en' : 'ar'), text: text(subject, lines) };
 }
 

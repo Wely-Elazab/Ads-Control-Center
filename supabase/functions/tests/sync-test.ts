@@ -2392,7 +2392,7 @@ Deno.test('الملخص: تغيير البريد بيبلّغ العنوان ا�
     assertEquals((await handleDigest('digest.update', { email: 'new@store.com' }, null, A)).status, 200);
     const sent = store.mails.slice(before);
     assertEquals(sent.map((m: any) => m.to[0]), ['old@store.com', 'new@store.com']);
-    assertEquals(sent[0].subject, 'تم تغيير بريد الملخص التلقائي');
+    assertEquals(sent[0].subject, 'تغيّر بريد الملخص التلقائي');
     assert(String(sent[0].html).indexOf('new@store.com') < 0, 'the new address is not disclosed to the old one');
     // إلغاء الاشتراك بنقرة (٦٩): العنوان القديم خرج من الملخص فمفيش ترويسة إلغاء، وتأكيد الجديد فيه رابط إيقاف فبياخدها
     assertEquals([sent[0].headers, typeof sent[1].headers], [undefined, 'object'], 'one-click headers only where a stop link is');
@@ -2538,9 +2538,9 @@ Deno.test('الطابور — العاجل: رسالة واحدة بحسابات
     assertEquals(await assemble([qUser()], noEngine, { stop: {}, us: {} }), { 'urgent-sent': 1 });
     assertEquals(out.mails.length, 1);
     const m = out.mails[0];
-    assertEquals(m.subject, 'عاجل: أمران يحتاجان إلى إجراء — في حسابين');
+    assertEquals(m.subject, 'عاجل: أمران يحتاجان تدخّلك — في حسابين');
     // الصياغة اللي وافق عليها صاحب المنتج ١٣ نوفمبر ٢٠٢٦ (القديمة كانت بتنفي وبعدين توعد بتذكير)
-    assert(String(m.text).indexOf('لن تصلك رسالة أخرى عن هذا التنبيه وحده إلا تذكيراً واحداً إذا استمر يومين') > -1, 'the approved wording');
+    assert(String(m.text).indexOf('ما توصلك رسالة ثانية عن هذا التنبيه لوحده إلا تذكير واحد إذا استمر يومين') > -1, 'the approved wording');
     // إلغاء الاشتراك بنقرة (٦٩): الترويستان برابط الإيقاف نفسه اللي في آخر الرسالة
     const stopLine = String(m.text).split('\n').pop() as string;
     assertEquals(stopLine.indexOf('https://adscenter.online/stop?u=' + QA + '&s='), 0);
@@ -2583,7 +2583,7 @@ Deno.test('الطابور — العاجل: الرسالة بتقول العاج
     const html = String(out.mails[0].html);
     assertEquals(out.mails[0].subject, 'عاجل: TITLE-Meta one — Meta one', 'the subject is about the new alert only');
     assert(html.indexOf('TITLE-Meta one') > -1, 'the new alert in full');
-    assert(html.indexOf('وتنبيهات عاجلة أخرى ما زالت قائمة منذ فترة:') > -1, 'a still-ongoing section');
+    assert(html.indexOf('وتنبيهات عاجلة ثانية ما زالت قائمة من فترة:') > -1, 'a still-ongoing section');
     assert(html.indexOf('OLD-COST') > -1 && html.indexOf('OLD-WASTE') > -1, 'ongoing alerts of this account and of the other account');
     assert(html.indexOf('Snap S1') > -1, 'the other account is named');
     assert(html.indexOf('STALE') < 0, 'a context older than 2 hours is not read (its account stopped being checked)');
@@ -2616,8 +2616,8 @@ Deno.test('الطابور — التذكير: «تذكير — ما زال قا�
   const restoreEngine = fakeEngine();
   try {
     const want = {
-      ar: { subject: 'تذكير: «REMIND-T» ما زال قائماً — Meta one', remind: 'تذكير — ما زال قائماً بعد يومين من إبلاغك به:', first: 'أبلغناك به أول مرة يوم 10 نوفمبر.',
-        still: 'وتنبيهات عاجلة أخرى ما زالت قائمة منذ فترة:' },
+      ar: { subject: 'تذكير: «REMIND-T» ما زال قائم — Meta one', remind: 'تذكير — ما زال قائم بعد يومين من تنبيهنا لك:', first: 'نبّهناك عليه أول مرة يوم 10 نوفمبر.',
+        still: 'وتنبيهات عاجلة ثانية ما زالت قائمة من فترة:' },
       en: { subject: 'Reminder: REMIND-T is still ongoing — Meta one', remind: 'Reminder — still ongoing two days after we alerted you:', first: 'We first alerted you on ',
         still: 'Other urgent alerts that have been ongoing for a while:' }
     };
@@ -2879,8 +2879,8 @@ Deno.test('الطابور — ملخص بحسابات كتير: سطر لكل ح
     assertEquals(out.mails[0].subject.indexOf('ملخص حساباتك'), 0);
     // النسخة النصية: سطر المواعيد وسطر الإيقاف زي HTML — كانت بتنتهي برابط من غير ما تقول إنه للإيقاف (التدقيق الشامل ١٣ نوفمبر ٢٠٢٦)
     const text = String(out.mails[0].text);
-    assert(text.indexOf('يصلك هذا الملخص') > -1, 'the plain text says when it comes');
-    assert(/لإيقاف الملخص والتنبيهات: إيقاف\nhttps?:\/\//.test(text), 'and names the stop link');
+    assert(text.indexOf('يوصلك هذا الملخص') > -1, 'the plain text says when it comes');
+    assert(/عشان توقف الملخص والتنبيهات: إيقاف\nhttps?:\/\//.test(text), 'and names the stop link');
     const sumStop = text.split('\n').pop() as string;
     assertEquals(sumStop.indexOf('https://adscenter.online/stop?u=' + QA + '&s='), 0);
     assertEquals(out.mails[0].headers, { 'List-Unsubscribe': '<' + sumStop + '>', 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' }, 'one-click unsubscribe (69)');
@@ -2896,6 +2896,25 @@ Deno.test('الطابور — ملخص بحسابين: العنوان بينته
     const out = fakeQueueDb(st);
     assertEquals(await assemble([qUser({ summary_pending: QKEY, summary_pending_at: st.digest.summary_pending_at })], noEngine, { stop: {}, us: {} }), { summary: 1 });
     assertMatch(String(out.mails[0].subject), /^ملخص حساباتك \(.*\): حسابان$/);
+  } finally { restoreFetch(); restoreEngine(); Deno.env.delete('RESEND_API_KEY'); }
+});
+
+// الدفعة ٩ (٥ ديسمبر ٢٠٢٦): سطر الحسابات اللي ما انقرت في الملخص كان «فافتح Ads Center وسجّل الدخول إلى المنصة مرة أخرى» — غلط لحسابات
+// ربط المتجر (اللي يصلّحها إن المالك يعيد الربط) وللعطل المؤقت (الحسابات المنتظرة). صاحب الحساب اللي وصولنا ليه وقف بتوصله رسالة لوحدها
+// بالخطوات الصح (شخصي أو ربط المتجر)، فالسطر هنا محايد
+Deno.test('الطابور — ملخص فيه حساب ما انقرأ: سطر محايد «ما قدرنا نقرأ أرقام… ونحاول مرة ثانية» من غير «سجّل الدخول»', async () => {
+  const restoreEngine = fakeEngine();
+  try {
+    const at = new Date().toISOString();
+    const st = { outbox: [qSum('snapchat', 'S0', 'Acct0', 'bad'),
+      { user_id: QA, platform: 'snapchat', account_id: 'S9', kind: 'summary', period: QKEY, created_at: at, payload: { missing: true, name: 'Lost' } }],
+      accounts: [qAcct('snapchat', 'S0'), qAcct('snapchat', 'S9')],
+      digest: { summary_pending: QKEY, summary_pending_at: at, sending_until: null } as QRow };
+    const out = fakeQueueDb(st);
+    assertEquals(await assemble([qUser({ summary_pending: QKEY, summary_pending_at: at })], noEngine, { stop: {}, us: {} }), { summary: 1 });
+    const html = String(out.mails[0].html);
+    assert(html.indexOf('ما قدرنا نقرأ أرقام: Lost، ونحاول مرة ثانية في الملخص الجاي.') > -1, html);
+    assert(html.indexOf('سجّل الدخول') < 0, 'no login advice: wrong for store-link accounts and for temporary failures');
   } finally { restoreFetch(); restoreEngine(); Deno.env.delete('RESEND_API_KEY'); }
 });
 
@@ -2927,11 +2946,11 @@ Deno.test('join: Google من غير Test users ولا «فعّلنا البري�
   for (const lang of ['ar', 'en']) {
     const g = activationMail({ ...base, lang, platforms: ['google'] } as any);
     assert(!/فعّلنا البريد|activated <strong>[^<]*@|g@example\.com/.test(g.html + g.text), lang + ': no "we activated your email", and the Google email is not quoted');
-    assertMatch(g.html, lang === 'en' ? /the email you use to sign in to Google Ads/ : /البريد الذي تدخل به إلى Google Ads/);
+    assertMatch(g.html, lang === 'en' ? /the email you use to sign in to Google Ads/ : /البريد اللي تدخل به على Google Ads/);
     assert(!/Automatic summary by email|الملخص التلقائي بالبريد/.test(g.html), lang + ': Google alone has no email-summary step');
     for (const p of ['snapchat', 'meta']) {
       const s = activationMail({ ...base, lang, platforms: [p] } as any);
-      assertMatch(s.html, lang === 'en' ? /Once your Meta or Snapchat account is connected/ : /بعد ربط حساب Meta أو Snapchat/, lang + ' ' + p + ': the email-summary step');
+      assertMatch(s.html, lang === 'en' ? /Once your Meta or Snapchat account is connected/ : /بعد ما تربط حساب Meta أو Snapchat/, lang + ' ' + p + ': the email-summary step');
     }
   }
   const admin = await adminMail({ ...base, lang: 'ar', platforms: ['meta', 'google'], fb_profile: 'https://facebook.com/x' } as any, false);
@@ -3569,7 +3588,7 @@ Deno.test('المُشغّل بربط المتجر لحساب Meta: بيقرا ب
     w.claim();
     const r3 = await runAll('runner-key');
     assertEquals(r3.outcomes, { 'meta:lost': 1 });
-    const m = w.mails.slice(before).find((x) => /انقطع ربط متجرك بـ Meta/.test(String(x.subject)));
+    const m = w.mails.slice(before).find((x) => /ربط متجرك بـ Meta انقطع/.test(String(x.subject)));
     assert(!!m, 'the owner gets the store-link mail: ' + w.mails.slice(before).map((x) => x.subject).join(' | '));
     assert(/«المتجر وفريقه»/.test(String(m.html)) && /ربط المتجر بـ Meta/.test(String(m.html)) && !/سجّل الدخول/.test(String(m.html)), 'reconnect the store in Settings');
     // ٤) عضو (مش المالك): «يستطيع مالك المتجر إعادة الربط»
@@ -3579,7 +3598,7 @@ Deno.test('المُشغّل بربط المتجر لحساب Meta: بيقرا ب
     w.claim();
     await runAll('runner-key');
     const m2 = w.mails.slice(b2).find((x) => /انقطع ربط المتجر بـ Meta/.test(String(x.subject)));
-    assert(!!m2 && /يستطيع مالك المتجر إعادة الربط/.test(String(m2.html)), 'the member is told the owner reconnects: ' + w.mails.slice(b2).map((x) => x.subject).join(' | '));
+    assert(!!m2 && /مالك المتجر يقدر يعيد الربط/.test(String(m2.html)), 'the member is told the owner reconnects: ' + w.mails.slice(b2).map((x) => x.subject).join(' | '));
     // ٥) عضو اتشال: مفيش ربط ليه (العضوية بتتأكد كل فحص) — والربط نفسه شغّال للفريق
     w.st.store_connections = [await linkRow('meta', RUN_TOKEN, RUN_OTHER)];
     w.st.store_members = [];
@@ -3635,7 +3654,7 @@ Deno.test('المُشغّل بربط المتجر لحساب Snapchat: بربط 
     w.claim();
     const r3 = await runAll('runner-key');
     assertEquals(r3.outcomes, { 'snapchat:lost': 1 });
-    assert(w.mails.slice(before).some((x) => /انقطع ربط متجرك بـ Snapchat/.test(String(x.subject))), w.mails.slice(before).map((x) => x.subject).join(' | '));
+    assert(w.mails.slice(before).some((x) => /ربط متجرك بـ Snapchat انقطع/.test(String(x.subject))), w.mails.slice(before).map((x) => x.subject).join(' | '));
     // كان عنده صلاحية شخصية (انتهت) ومفيش ربط: الرسالة العادية «افتح الأداة» — مش «ربط المتجر انقطع» (هو مكانش بيقرا بالربط)
     w.ctl.noPersonal = false;
     w.ctl.expired = true;
@@ -3644,7 +3663,7 @@ Deno.test('المُشغّل بربط المتجر لحساب Snapchat: بربط 
     w.claim();
     await runAll('runner-key');
     const subj = w.mails.slice(b4).map((x) => String(x.subject));
-    assert(subj.some((x) => /توقف وصولنا إلى حساب/.test(x)) && !subj.some((x) => /ربط المتجر|ربط متجرك/.test(x)), 'the usual lost-access mail: ' + subj.join(' | '));
+    assert(subj.some((x) => /توقف وصولنا لحساب/.test(x)) && !subj.some((x) => /ربط المتجر|ربط متجرك/.test(x)), 'the usual lost-access mail: ' + subj.join(' | '));
   });
 });
 // ---------- المُشغّل لحساب Google بربط المتجر (المرحلة ٤ب — ٢٩ نوفمبر ٢٠٢٦) ----------
@@ -3791,7 +3810,7 @@ Deno.test('المُشغّل لحساب Google بربط المتجر (٤ب): بن
     w.claim();
     const r4 = await runAll('runner-key');
     assertEquals(r4.outcomes, { 'google:lost': 1 });
-    const m4 = w.mails.slice(b4).find((x) => /انقطع ربط متجرك بـ Google Ads/.test(String(x.subject)));
+    const m4 = w.mails.slice(b4).find((x) => /ربط متجرك بـ Google Ads انقطع/.test(String(x.subject)));
     assert(!!m4 && /ربط المتجر بـ Google Ads/.test(String(m4.html)), 'named like the tool\'s button: ' + w.mails.slice(b4).map((x) => x.subject).join(' | '));
     // ٤) مفيش ربط خالص: نفس الرسالة (Google في الملخص بالربط بس — مفيش صلاحية شخصية نرجع لها)
     w.ctl.hidden = false;
@@ -3801,7 +3820,7 @@ Deno.test('المُشغّل لحساب Google بربط المتجر (٤ب): بن
     w.claim();
     const r5 = await runAll('runner-key');
     assertEquals(r5.outcomes, { 'google:lost': 1 });
-    assert(w.mails.slice(b5).some((x) => /انقطع ربط متجرك بـ Google Ads/.test(String(x.subject))), w.mails.slice(b5).map((x) => x.subject).join(' | '));
+    assert(w.mails.slice(b5).some((x) => /ربط متجرك بـ Google Ads انقطع/.test(String(x.subject))), w.mails.slice(b5).map((x) => x.subject).join(' | '));
     // ٥) عطل في قاعدة البيانات وقت البحث عن المتجر: نعيد بعدين
     w.st.store_connections = [await linkRow('google', 'g-sealed-1', RUN_U, { login_customer_id: G_MCC })];
     w.st.user_alert_marks = [];
@@ -3850,7 +3869,7 @@ Deno.test('المُشغّل لحساب Google (٤ب): مقفول على Google A
       const r = await runAll('runner-key');
       return { outcomes: r.outcomes, mails: w.mails.slice(b).map((x) => String(x.subject)) };
     };
-    const lostMail = (m: string[]) => m.some((x) => /انقطع ربط متجرك بـ Google Ads/.test(x));
+    const lostMail = (m: string[]) => m.some((x) => /ربط متجرك بـ Google Ads انقطع/.test(x));
     // ١) جزء من القائمة فشل عند Google وحساب المتجر مش فيها (ممكن يكون في الجزء ده): عطل مؤقت — نعيد بعد ١٠ دقايق ومن غير رسالة
     w.ctl.list = 'errors';
     let r = await run();
@@ -4673,7 +4692,7 @@ Deno.test('حواف الانضمام: الحقول الفاضية، ورسالة
     s.reqs.push(req({ platforms: ['meta', 'tiktok'] }));
     const sig = await linkSig('ads-center/join-invited/v1:', 'join:' + JOIN_ID);
     assertEquals((await handleJoin('join.activate', { id: JOIN_ID, sig }, null)).status, 200);
-    assert(String(s.mails[0].text).indexOf('ربط TikTok غير متاح بعد') > -1, 'the TikTok line');
+    assert(String(s.mails[0].text).indexOf('ربط TikTok ما هو متاح بعد') > -1, 'the TikTok line');
     restoreDigestEnv();
     // ٦) التذكير قبل الموعد بساعة: «ساعة واحدة»
     s = fakeJoinDb();
