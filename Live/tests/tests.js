@@ -3340,7 +3340,7 @@
       });
       withLang('ar', function () {
         eq(['account', 'budget', 'ended', 'issue', 'pending', 'scheduled'].map(function (k) { return statusLabelOf(ad('s', { active: false, pausedLevel: k })); }),
-          ['متوقف (مشكلة في الحساب)', 'نفدت ميزانية المجموعة', 'انتهت مدة الحملة', 'لا يظهر — سبب من المنصة', 'قيد المراجعة', 'مجدول — لم يبدأ بعد']);
+          ['متوقف (مشكلة في الحساب)', 'خلصت ميزانية المجموعة', 'انتهت مدة الحملة', 'ما يظهر — سبب من المنصة', 'قيد المراجعة', 'مجدول — ما بدأ بعد']);
       });
     });
     test('فلتر "متوقف" = الإعلانات المتوقفة كلها', function () {
@@ -3874,9 +3874,9 @@
     // التدقيق الشامل ١٤ نوفمبر ٢٠٢٦ (٧٤): السبب جوه قوسين وبعده نقطة القالب — سبب بينتهي بنقطة كان بيطلع «… مرة أخرى.).»
     test('رسائل الفشل: السبب جوه القوسين من غير نقطته الأخيرة، فالجملة بنقطة واحدة بعد القوس — وفي الملاحظات كمان', function () {
       withLang('ar', function () {
-        eq(msg('s.adsFailed', { platform: 'Meta', msg: 'انتظر ٥ دقائق ثم حاول مرة أخرى.' })(), 'تعذّر تحميل إعلانات Meta (انتظر ٥ دقائق ثم حاول مرة أخرى).');
-        eq(msg('s.adsFailed', { platform: 'Meta', msg: function () { return 'Bad request. '; } })(), 'تعذّر تحميل إعلانات Meta (Bad request).', 'a deferred reason, with a space after its period');
-        eq(msg('s.adsFailed', { platform: 'Meta', msg: 'HTTP 500' })(), 'تعذّر تحميل إعلانات Meta (HTTP 500).', 'no period: as is');
+        eq(msg('s.adsFailed', { platform: 'Meta', msg: 'انتظر ٥ دقائق ثم حاول مرة أخرى.' })(), 'ما قدرنا نحمّل إعلانات Meta (انتظر ٥ دقائق ثم حاول مرة أخرى).');
+        eq(msg('s.adsFailed', { platform: 'Meta', msg: function () { return 'Bad request. '; } })(), 'ما قدرنا نحمّل إعلانات Meta (Bad request).', 'a deferred reason, with a space after its period');
+        eq(msg('s.adsFailed', { platform: 'Meta', msg: 'HTTP 500' })(), 'ما قدرنا نحمّل إعلانات Meta (HTTP 500).', 'no period: as is');
         eq(msg('note.pmaxFailed', { msg: 'Timed out.' })(), 'تعذّر تحميل حملات Performance Max: Timed out', 'a note (shown later inside brackets) ends without one too');
       });
       withLang('en', function () { eq(msg('s.backendFailed', { msg: 'Failed to fetch.' })(), 'Couldn\'t reach the server (Failed to fetch).'); });
@@ -3997,10 +3997,10 @@
         viewMode = 'campaigns'; render();
         eq(gc.textContent, '٣ حملات — تضم ٤ إعلانات', 'three and more: the singular feminine verb');
         candidates = [ad('g1', { cid: 'c1', aid: 's1' })];
-        eq(connectedText([])(), 'متصل — تم تحميل إعلان واحد من جميع المنصات المتصلة.', 'connected, one ad');
+        eq(connectedText([])(), 'متصل — حمّلنا إعلان واحد من كل المنصات المتصلة.', 'connected, one ad');
         candidates = [ad('g1'), ad('g2')];
-        eq(connectedText([])(), 'متصل — تم تحميل إعلانين من جميع المنصات المتصلة.', 'connected, two ads');
-        eq(t('s.metaShown', { ads: countNoun(1, 'n.ad') }), 'تم عرض إعلان واحد — جارٍ تحميل أرقام الإنفاق…');
+        eq(connectedText([])(), 'متصل — حمّلنا إعلانين من كل المنصات المتصلة.', 'connected, two ads');
+        eq(t('s.metaShown', { ads: countNoun(1, 'n.ad') }), 'عرضنا إعلان واحد — نحمّل أرقام الإنفاق…');
         eq([basisLineOf(candidates[0], { days: 1 }), basisLineOf(candidates[0], { days: 2 }), basisLineOf(candidates[0], { days: 5 })].map(function (s) { return (/\(([^)]*)\)/.exec(s) || [])[1]; }),
           ['يوم واحد', 'يومين', '٥ أيام'], 'the days since the last edit');
       });
@@ -8156,7 +8156,7 @@
         eq(status(), t('s.accountsFound', { accounts: countNoun(2, 'n.account'), platform: 'Google Ads' }) + ' ' + t('s.googleSkippedInactive', { ids: '777-888-9999' }),
           'found, and the closed account by its number');
         // التدقيق الشامل ١٤ نوفمبر ٢٠٢٦ (٧٤): «حسابين» مش «٢ حساب»
-        ok(!isAr() || status().indexOf('تم العثور على حسابين على Google Ads — اختر حساباً من القائمة.') === 0, 'the dual, not «٢ حساب»: ' + status());
+        ok(!isAr() || status().indexOf('لقينا حسابين على Google Ads — اختر حساب من القائمة.') === 0, 'the dual, not «٢ حساب»: ' + status());
         eq(platformOptions.google.map(function (o) { return o.label; }), ['Google Ads — Store A (1112223333)', 'Google Ads — 4445556666'], 'name and number (the number once when there is no name)');
         eq([loaded, accountInfo['google:1112223333'].name], [['google:1112223333'], 'Store A'], 'the first account loads');
         loaded.length = 0;
@@ -8175,7 +8175,7 @@
         return tick().then(tick);
       }).then(function () {
         eq([status(), loaded], [t('s.accountFound1', { platform: 'Snapchat' }), ['snapchat:s7']], 'one account: no «pick one from the list»');
-        ok(!isAr() || status() === 'تم العثور على حساب واحد على Snapchat.', status());
+        ok(!isAr() || status() === 'لقينا حساب واحد على Snapchat.', status());
       }).then(restore, function (e) { restore(); throw e; });
     });
     testAsync('Google وSnapchat: فشل تحميل الإعلانات (مش انتهاء الربط) = كارت خطأ بسببه، والربط بيفضل، ورد 200 فيه error زيه', function () {
@@ -9881,7 +9881,7 @@
         ok(/ما سجّلنا تنبيهات عاجلة في هذه الفترة/.test(h) && !/نبدأ العدّ/.test(h) && /من بدايتك مع Ads Center/.test(h), h);
         // الفترة فيها كل المشكلات: مفيش سطر «منذ بدأت» (نفس الأرقام)
         valueEpisodes[src] = [];
-        ok(!/منذ بدأت/.test(html()), 'nothing since the start beyond the period');
+        ok(!/من بدايتك/.test(html()), 'nothing since the start beyond the period');
         eq(html(['snapchat']), '', 'Snapchat only and not connected: nothing to show');
         // بالإنجليزي
         valueEpisodes[src] = [{ id: 102, ad: 'a2', kind: 'waste', firstAt: at(t3), decided: false, handledAt: null, action: null }];
@@ -11710,7 +11710,7 @@
           search.value = 'second'; search.dispatchEvent(new Event('input'));
           eq(Array.prototype.map.call(list.querySelectorAll('[data-acct-id]'), function (b) { return b.getAttribute('data-acct-id'); }), ['act_2'], 'search by name');
           search.value = 'zzz'; search.dispatchEvent(new Event('input'));
-          ok(/لا توجد حسابات بهذا الاسم/.test(list.textContent), 'no match');
+          ok(/ما فيه حسابات بهذا الاسم/.test(list.textContent), 'no match');
           search.value = 'act_2'; search.dispatchEvent(new Event('input'));
           list.querySelector('[data-acct-id="act_2"]').click();
           eq(asked, [['meta', 'act_2']], 'picking loads the account');
@@ -16146,7 +16146,7 @@
         renderTeamCard();
         b = team();
         ok(!b.querySelector('[data-team-email]') && !b.querySelector('[data-team-invite]') && !/دعوة عضو/.test(b.textContent), 'no invite form while invites are closed');
-        ok(!/أضف عضواً إلى الفريق أولاً/.test(b.textContent) && !b.querySelector('[data-team-transfer-to]'), 'no transfer hint either');
+        ok(!/أضف عضو للفريق أولاً/.test(b.textContent) && !b.querySelector('[data-team-transfer-to]'), 'no transfer hint either');
         ok(b.querySelector('.team-log') && b.querySelector('[data-team-rename]') && b.querySelector('[data-team-delete]'), 'the log, the name and delete stay');
         // ولو الخادم القديم مبعتش invitesOpen: مقفولة كمان
         delete teamData.invitesOpen;
@@ -16177,13 +16177,13 @@
         // من غير متجر: داخل بدعوة واتشال، أو مفعّل يعمل متجره
         activeStore = null; storeList = []; storeCanCreate = false;
         renderTeamCard();
-        ok(/لست عضواً في فريق أي متجر/.test(team().textContent) && !team().querySelector('[data-team-create]'), team().textContent);
+        ok(/ما عندك عضوية في أي متجر/.test(team().textContent) && !team().querySelector('[data-team-create]'), team().textContent);
         storeCanCreate = true;
         renderTeamCard();
         ok(/أنشئ متجرك/.test(team().textContent) && !!team().querySelector('[data-team-create]'));
         storeState = 'loading';
         renderTeamCard();
-        ok(/جارٍ تحميل المتجر/.test(team().textContent));
+        ok(/نحمّل المتجر/.test(team().textContent));
       } finally { AuthLogin.read = prevRead; }
     });
 
@@ -16334,8 +16334,8 @@
         var b = team();
         var pick = b.querySelector('[data-team-acct-pick="meta"]');
         ok(pick && pick.value === 'act_1' && pick.options.length === 2, 'the owner picks among his Meta accounts, the store one selected');
-        ok(/اربط Google Ads من «حساباتك» لتختار حسابها/.test(b.textContent) && /اربط Snapchat من «حساباتك»/.test(b.textContent), 'a platform not connected asks to connect it');
-        ok(/لا تجد حساب متجرك؟/.test(b.textContent), 'the owner hint');
+        ok(/اربط Google Ads من «حساباتك» عشان تختار حسابها/.test(b.textContent) && /اربط Snapchat من «حساباتك»/.test(b.textContent), 'a platform not connected asks to connect it');
+        ok(/ما تلقى حساب متجرك؟/.test(b.textContent), 'the owner hint');
         ok(/غيّر حساب Meta للمتجر/.test(b.querySelector('.team-log').textContent), 'the log names the platform, not the account');
         pick.value = 'act_2';
         b.querySelector('[data-team-acct-save="meta"]').click();
@@ -16350,8 +16350,8 @@
           var t2 = team();
           ok(!t2.querySelector('[data-team-acct-pick]') && !t2.querySelector('[data-team-acct-save]'), 'a manager does not choose');
           ok(/Two/.test(t2.querySelector('.team-acct-name').textContent), 'the store account by name');
-          ok(/ليس لديك صلاحية على حساب المتجر في Snapchat/.test(t2.textContent), 'why it is missing');
-          ok(/لم يُختر بعد/.test(t2.textContent), 'Google Ads not chosen yet');
+          ok(/ما عندك صلاحية على حساب المتجر في Snapchat/.test(t2.textContent), 'why it is missing');
+          ok(/ما تحدد بعد/.test(t2.textContent), 'Google Ads not chosen yet');
           // متجر جديد للمفعّل
           storeCanCreate = true;
           renderTeamCard();
@@ -16486,7 +16486,7 @@
           eq([pick.value, pick.options.length], ['1111111111', 2], 'the owner picks from the store link\'s accounts');
           ok(/ربط المتجر بـ Google Ads/.test(b.querySelector('.team-log').textContent), 'the log');
           // Meta (المرحلة ٣): زرار الربط، ومعاه إيه اللي المالك هيختاره في شاشة Meta
-          ok(!!b.querySelector('[data-team-link="meta"]') && /في شاشة Meta اختر نشاطك التجاري، ثم اختر حساب المتجر الإعلاني من القائمة، ولا تختر «إنشاء حساب إعلاني جديد»/.test(b.textContent),
+          ok(!!b.querySelector('[data-team-link="meta"]') && /في شاشة Meta اختر نشاطك التجاري، وبعدها اختر حساب المتجر الإعلاني من القائمة، ولا تختار «إنشاء حساب إعلاني جديد»/.test(b.textContent),
             'Meta: the button and what to pick (the existing account, not Meta\'s default «Create a new Ad Account»)');
           b.querySelector('[data-team-link="snapchat"]').click();
           b.querySelector('[data-team-link="google"]').click();
@@ -16500,20 +16500,20 @@
           var c = calls.filter(function (x) { return x.action === 'store.account'; })[0];
           eq([c.store, c.platform, c.accountId, 'platformToken' in c], [S1, 'google', '2222222222', false], 'chosen through the link, no device token');
           // الإلغاء بضغطتين
-          linkNote = 'رُبط المتجر بـ Google Ads.';
+          linkNote = 'ربطنا المتجر بـ Google Ads.';
           team().querySelector('[data-team-unlink="google"]').click();
-          ok(/اضغط مرة أخرى لإلغاء الربط/.test(team().textContent), 'armed first');
+          ok(/اضغط مرة ثانية عشان تلغي الربط/.test(team().textContent), 'armed first');
           team().querySelector('[data-team-unlink="google"]').click();
           return tick().then(tick);
         }).then(function () {
           var d = calls.filter(function (x) { return x.action === 'store.disconnect'; })[0];
           eq([d.store, d.platform, storeHasLink('google'), linkNote], [S1, 'google', false, ''], 'and the old link result is gone');
-          ok(/أُلغي ربط المتجر بـ Google Ads/.test(team().textContent), team().textContent);
+          ok(/ألغينا ربط المتجر بـ Google Ads/.test(team().textContent), team().textContent);
           // العضو جوّه متجر مربوط: بيقرا عن طريق الربط، ومن غير أزرار
           activeStore.role = 'viewer'; activeStore.links = { google: { at: 'x' } }; teamNote = '';
           renderTeamCard();
           var t2 = team();
-          ok(/يقرأ الفريق هذا الحساب عن طريق ربط المتجر/.test(t2.textContent) && !t2.querySelector('[data-team-link]') && !t2.querySelector('[data-team-unlink]'), t2.textContent);
+          ok(/الفريق يقرأ هذا الحساب عن طريق ربط المتجر/.test(t2.textContent) && !t2.querySelector('[data-team-link]') && !t2.querySelector('[data-team-unlink]'), t2.textContent);
         });
       }).then(restore, function (e) { restore(); throw e; });
     });
@@ -17015,23 +17015,23 @@
         // بريد غلط: رسالة ومفيش طلب
         team().querySelector('[data-team-email]').value = 'not an email';
         click('[data-team-invite]');
-        ok(/اكتب بريداً إلكترونياً صحيحاً/.test(team().textContent) && calls.length === 0, team().textContent);
+        ok(/اكتب بريد إلكتروني صحيح/.test(team().textContent) && calls.length === 0, team().textContent);
         team().querySelector('[data-team-email]').value = ' new2@x.example ';
         team().querySelector('[data-team-invite-role]').value = 'manager';
         click('[data-team-invite]');
         eq(calls[0], { store: S1, action: 'store.invite', email: 'new2@x.example', role: 'manager', lang: 'ar' });
         return settle().then(function () {
-          ok(/أُرسلت الدعوة إلى new2@x\.example/.test(team().textContent), 'sent: ' + team().textContent);
+          ok(/أرسلنا الدعوة إلى new2@x\.example/.test(team().textContent), 'sent: ' + team().textContent);
           eq(actions(calls).slice(-1), ['store.team'], 'the team is read again');
           team().querySelector('[data-team-email]').value = 'man@x.example';
           click('[data-team-invite]');
           return settle();
         }).then(function () {
-          ok(/هذا البريد في الفريق بالفعل/.test(team().textContent), 'already in the team: ' + team().textContent);
+          ok(/هذا البريد موجود في الفريق/.test(team().textContent), 'already in the team: ' + team().textContent);
           // الإزالة: الضغطة الأولى بتسلّح الزرار (من غير طلب)، والتانية بتشيل
           calls.length = 0;
           click('[data-team-remove="' + MAN + '"]');
-          ok(calls.length === 0 && /اضغط مرة أخرى للإزالة/.test(team().querySelector('[data-team-remove="' + MAN + '"]').textContent), 'armed first');
+          ok(calls.length === 0 && /اضغط مرة ثانية عشان تزيله/.test(team().querySelector('[data-team-remove="' + MAN + '"]').textContent), 'armed first');
           click('[data-team-remove="' + MAN + '"]');
           eq(calls[0], { store: S1, action: 'store.remove', user: MAN });
           return settle();
@@ -17048,7 +17048,7 @@
           calls.length = 0;
           team().querySelector('[data-team-delete-name]').value = 'اسم تاني';
           click('[data-team-delete]');
-          ok(calls.length === 0 && /غير مطابق/.test(team().textContent), 'the name must match');
+          ok(calls.length === 0 && /ما يطابق اسم المتجر/.test(team().textContent), 'the name must match');
           team().querySelector('[data-team-delete-name]').value = 'متجر أ';
           click('[data-team-delete]');
           eq(calls[0], { store: S1, action: 'store.delete', name: 'متجر أ' });
