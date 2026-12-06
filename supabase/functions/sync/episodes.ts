@@ -107,7 +107,7 @@ const PATCH = (body: unknown) => ({ method: 'PATCH', headers: { 'prefer': 'retur
 // السجل للمتجر كله من ٢٧ نوفمبر ٢٠٢٦ (المتجر وفريقه — stores.ts): اللي يفتح الأداة من الفريق (أي دور) بيسجّل في سجل المتجر اللي فاتحه، فصاحب
 // المتجر بيشوف اللي عمله فريقه بعد التنبيه. user_id = مين سجّلها. body.store = المتجر (من غيره: أول متجر ليه — الصفحات القديمة).
 // ومن ٥ ديسمبر ٢٠٢٦ («كل حساب بمتجره» — المنتقي بيعرض كل الحسابات): body.personal = حساب مش تبع أي متجر من متاجر المستخدم، سجله باسمه هو
-// (store_id فاضي) — بنفس إثبات الوصول من المنصة. محتاج ترحيل 20261205… (المشغّل اللي كان بيربط أي صف من غير متجر بأقدم متجر للمستخدم اتشال)
+// (store_id فاضي) — بنفس إثبات الوصول من المنصة. محتاج ترحيل 20261206191729_personal_episodes (المشغّل اللي كان بيربط أي صف من غير متجر بأقدم متجر للمستخدم اتشال)
 export async function handleEpisodes(action: string, body: any, userId: string, origin: string | null): Promise<Response> {
   if (typeof userId !== 'string' || !USER_ID.test(userId)) return reply(401, { error: 'login', code: 'LOGIN' }, origin);
   const personal = !!body && body.personal === true;
