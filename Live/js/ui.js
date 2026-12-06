@@ -280,8 +280,6 @@
     if (platform === 'meta' || platform === 'snapchat') digestDisconnect(platform);
     // الربط المحفوظ على الجهاز بيتمسح. Google: الخادم بيلغي الصلاحية عند Google نفسها كمان (لو حد نسخ
     // النسخة المقفولة قبل كده، متنفعش). Snapchat ملهاش إلغاء من عندنا — العميل يقدر يشيل الأداة من إعدادات حسابه
-    // إلا لو هو مالك متجر مربوط بـ Google (ربط المتجر — المرحلة ٢): الإلغاء عند Google بيشيل موافقة الأداة كلها لحسابه، فربط المتجر كان هيقف
-    // معاه — بيلغي ربط المتجر من «حسابات المتجر»، أو من حساب Google نفسه
     var sealed = sealedFor(platform);
     if (sealed) {
       keepSealed(platform, null);
@@ -890,7 +888,7 @@
       }
       if (el.hasAttribute('data-team-transfer')) {
         var to = card.querySelector('[data-team-transfer-to]');
-        // ربط المتجر بالمنصات بمفتاح المالك اللي بينقل بيتشال مع النقل (stores.ts): المالك الجديد بيربط بنفسه
+        // نقل الملكية: المالك القديم بيبقى مدير في الفريق (stores.ts — store_transfer)
         if (to && teamArm('transfer')) teamAction({ action: 'store.transfer', user: to.value }, t('team.transferred'), true);
         return;
       }
@@ -2116,7 +2114,7 @@
   // ٢٠٢٦ — «واجعل الملخص لكل المنصات») = النسخة المقفولة من مفتاح التجديد اللي على الجهاز (core.js sealedFor) — بتتحفظ مشفّرة تاني على
   // الخادم ومتتفتحش غير في الـ Worker (api/digest-fetch.js). Meta الأول: التفعيل بأول حساب مفتوح، والباقي بزرار «أضف»
   // Snapchat: شكل UUID بالظبط زي الخادم (supabase/functions/sync/lib.ts UUID_SHAPE وapi/_input.js UUID) — المتساهل كان بيقبل ٣٦ شرطة
-  // Google (المرحلة ٤ب — ٢٩ نوفمبر ٢٠٢٦): بربط المتجر بس — مفيش صلاحية Google شخصية على الخادم (رقم الحساب ١٠ أرقام زي digest.ts GOOGLE_ID)
+  // Google: مش في الملخص لحد ما مساره الشخصي يتبني (كان بربط المتجر بس، واتشال ٥ ديسمبر ٢٠٢٦) — رقم الحساب ١٠ أرقام زي digest.ts GOOGLE_ID
   var DIGEST_ID = { meta: /^act_\d{1,30}$/, snapchat: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, google: /^\d{10}$/ };
   function digestOpen() {
     return ['meta', 'snapchat', 'google'].map(function (p) { return { platform: p, accountId: activeSources[p] }; }).filter(function (o) {
@@ -2138,7 +2136,7 @@
     if (!DIGEST_ID[platform] || !DIGEST_ID[platform].test(id || '')) return null;
     var o = (platformOptions[platform] || []).filter(function (x) { return x.value === id; })[0];
     if (platform === 'meta') { var token = metaAccessToken(); return token ? { token: token, accountId: id } : null; }
-    if (platform !== 'snapchat') return null;   // Google بربط المتجر بس
+    if (platform !== 'snapchat') return null;   // Google: مساره الشخصي لسه (الخطوة الجاية)
     var sealed = sealedFor(platform);
     return sealed ? { platform: platform, accountId: id, sealed: sealed, name: o ? acctName(o.label) : null, timezone: digestTz(platform, id) || null } : null;
   }
@@ -2526,7 +2524,7 @@
   });
   // ---------- المنصات: كل منصة ليها تحميلها، وبعدين بنكوّن العروض ----------
   // مصدر (منصة) بيبدأ: لو نفس الحساب ونفس الفترة جاهزين، أو جاريين في نفس تحميل المنصة → مفيش تحميل تاني. جاري من تحميل أقدم للمنصة
-  // (اتعاد تحميلها — مثلاً متجر مربوط: أول تحميل بمفتاح الجهاز قبل ما قائمة المتاجر توصل، وبعده عن طريق ربط المتجر) = رده هيتشال
+  // (اتعاد تحميلها وهو جاري — مثلاً الحساب اتبدّل وهو بيتحمّل) = رده هيتشال
   // (isCurrentLoad)، فبنبدأ من جديد بدل ما الملخص يفضل «جارٍ» على طول (حساب حقيقي ٢٨ نوفمبر ٢٠٢٦)
   function dxBegin(platform, key, account, accountId) {
     var s = dxState.sources[platform], load = loadSeq[platform];
