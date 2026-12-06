@@ -236,10 +236,13 @@
   function saveLastAccounts() { try { localStorage.setItem(LAST_ACCOUNT_KEY, JSON.stringify(lastAccounts)); } catch (e) { /* مش مهم */ } }
   function rememberAccount(platform, id) { if (id && lastAccounts[platform] !== id) { lastAccounts[platform] = id; saveLastAccounts(); } }
   function forgetAccount(platform) { if (platform in lastAccounts) { delete lastAccounts[platform]; saveLastAccounts(); } }
-  // الحساب اللي يتفتح: المحفوظ لو لسه موجود ← أول حساب شغّال (isActive) ← أول حساب
+  // الحساب اللي يتفتح: المحفوظ لو لسه موجود (آخر اختيار، أو الرابط المفتوح) ← حساب المتجر المفتوح لو ظاهر (ui.js storeAccountOf — جهاز جديد بيفتح
+  // على متجرك؛ ٥ ديسمبر ٢٠٢٦، بعد ما المنتقي بقى حر) ← أول حساب شغّال (isActive) ← أول حساب
   function pickAccount(platform, accounts, isActive) {
     var ids = accounts.map(function (a) { return a.id; });
     if (lastAccounts[platform] && ids.indexOf(lastAccounts[platform]) !== -1) return lastAccounts[platform];
+    var store = typeof storeAccountOf === 'function' ? storeAccountOf(platform) : null;
+    if (store && ids.indexOf(store) !== -1) return store;
     var active = isActive ? accounts.filter(isActive)[0] : null;
     return (active || accounts[0]).id;
   }

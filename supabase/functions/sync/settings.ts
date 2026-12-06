@@ -8,9 +8,10 @@
 // all = «كل الحسابات المتصلة» (الافتراضي)، plat = منصة اتخصّصت (بتاخد مكان all في حساباتها كلها)، asked = نافذة أول مرة اتعرضت.
 // أقصى تكلفة لكل نوع نتيجة متسجّلة بعملتها (maxCostCur) وبتتحوّل لعملة كل حساب وقت الاستخدام (alerts.js settingsForAccount).
 //
-//   usettings.get ← {}            → { settings | null }
-//   usettings.set ← { changes?, goals?, asked?, base? } → { ok, settings }   (المجموعات اللي اتغيّرت بس، والرد = السجل كله بعد الدمج —
-//                   cleanUserWrite تحت، من ٣١ أكتوبر)
+//   usettings.get ← { store? }    → { settings, store, others: [{ store, settings }], personal }   (others = متاجر المستخدم التانية، وpersonal =
+//                   سجله الشخصي للحسابات اللي مش تبع أي متجر منهم — «كل حساب بمتجره»، ٥ ديسمبر ٢٠٢٦)
+//   usettings.set ← { changes?, goals?, asked?, base?, store? | personal: true } → { ok, settings }   (المجموعات اللي اتغيّرت بس، والرد = السجل
+//                   كله بعد الدمج — cleanUserWrite تحت، من ٣١ أكتوبر)
 //
 // الشرط: دخول الأداة (handler.ts requireLogin قبل الدالة دي) — السجل بتاع صاحب الدخول نفسه بس، فمفيش رقم مستخدم في الطلب أصلاً.
 // أرقام بس، من غير أي أرقام إعلانات.
@@ -20,7 +21,7 @@
 //   settings.get ← { platform, accountId, platformToken }  → { settings | null }
 import { META_ID, UUID_SHAPE, USER_ID, db, rpc, reply, metaAccount } from './lib.ts';
 import { VALUE_CONSENT_FROM } from './join.ts';
-import { storeFor, canManage, storeAccounts, roleIn, audit, LINK_PLATFORMS } from './stores.ts';
+import { storeFor, storesOf, canManage, storeAccounts, accountsOfStores, roleIn, audit, LINK_PLATFORMS } from './stores.ts';
 import { linkAccounts, setLinkLogin } from './connect.ts';
 
 const SNAP_API = 'https://adsapi.snapchat.com/v1';
@@ -232,6 +233,11 @@ export function settingsView(storeSet: unknown, userSet: unknown, accounts: Reco
   if (u.asked === true) out.asked = true;
   return out;
 }
+// السجل الشخصي (٥ ديسمبر ٢٠٢٦ — «كل حساب بمتجره»): إعدادات الحسابات اللي مش تبع أي متجر من متاجر المستخدم بتتحفظ في سجله هو (user_settings)
+// — نفس اللي البريد بيقراه لها (runner.ts userSettingsOf). نفس الشكل، بكل حساباته
+export function personalView(userSet: unknown): Record<string, unknown> {
+  return settingsView(userSet, userSet, null);
+}
 async function firstSettings(path: string): Promise<{ settings: unknown; updated_at?: string; used_at?: string } | null> {
   const r = await db(path, { method: 'GET' });
   const rows = await r.json().catch(() => null);
@@ -264,8 +270,19 @@ export async function handleUserSettings(action: string, body: any, userId: stri
     }
     const srow = store ? await firstSettings('store_settings?store_id=eq.' + store.id + '&select=settings,updated_at') : null;
     const accounts = store ? await storeAccounts(store.id) : null;
+    // «كل حساب بمتجره» (قرار صاحب المنتج ٥ ديسمبر ٢٠٢٦): المنتقي بيعرض كل الحسابات، فالحساب اللي اختاره متجر تاني من متاجر المستخدم بيتحكم
+    // بإعدادات متجره، واللي مش تبع أي متجر منهم بسجله الشخصي — فالأداة بتاخد الاتنين مع المتجر المفتوح في نفس الطلب
+    const others: { store: { id: string; role: string; accounts: Record<string, string> }; settings: Record<string, unknown> }[] = [];
+    const rest = (await storesOf(userId)).filter((s) => !store || s.id !== store.id);
+    if (rest.length) {
+      const ids = rest.map((s) => s.id), accs = await accountsOfStores(ids);
+      const r2 = await db('store_settings?store_id=in.(' + ids.join(',') + ')&select=store_id,settings', { method: 'GET' });
+      const found = await r2.json().catch(() => null), byId: Record<string, unknown> = {};
+      (Array.isArray(found) ? found : []).forEach((x: any) => { if (x && typeof x.store_id === 'string') byId[x.store_id] = x.settings; });
+      rest.forEach((s) => { others.push({ store: { id: s.id, role: s.role, accounts: accs[s.id] || {} }, settings: settingsView(byId[s.id], userRec, accs[s.id] || {}) }); });
+    }
     return reply(200, { settings: settingsView(srow ? srow.settings : null, userRec, accounts), updatedAt: srow ? srow.updated_at : (row ? row.updated_at : null),
-      store: store ? { id: store.id, role: store.role, accounts } : null }, origin);
+      store: store ? { id: store.id, role: store.role, accounts } : null, others, personal: personalView(userRec) }, origin);
   }
   if (action === 'usettings.set') {
     let req = body;
@@ -282,6 +299,13 @@ export async function handleUserSettings(action: string, body: any, userId: stri
     const w = cleanUserWrite(req);
     if (w === 'too many') return reply(400, { error: 'too many' }, origin);
     if (!w) return reply(400, { error: 'settings' }, origin);
+    // السجل الشخصي (٥ ديسمبر ٢٠٢٦): حساب مش تبع أي متجر من متاجر المستخدم — كله في سجله هو، من غير دور ولا متجر. النقل القديم (base)
+    // للمتجر بس
+    if (body && body.personal === true) {
+      if (storeArg != null) return reply(400, { error: 'store' }, origin);
+      const rec = await rpc('user_settings_apply', { p_user: userId, p_base: null, p_changes: w.changes, p_goals: w.goals, p_asked: w.asked });
+      return reply(200, { ok: true, settings: personalView(rec), store: null, personal: true }, origin);
+    }
     // التفضيلات و«شاف نافذة أول مرة» لسجل المستخدم؛ وكل الباقي (الإعدادات لكل حساب، و«كل الحسابات»، والعائد المستهدف، والنقل) للمتجر —
     // للمالك والمدير بس (المشاهد بيشوف من غير ما يغيّر)
     const storeChanges: Record<string, unknown> = { ...w.changes };
@@ -358,6 +382,24 @@ export async function verifyAccount(body: any, origin: string | null): Promise<{
   return { platform, id };
 }
 
+// الإعدادات بتتبع الحساب لما المالك يغيّر حساب المتجر (٥ ديسمبر ٢٠٢٦ — «كل حساب بمتجره»): الحساب الجديد كان بيتحكم بسجل المالك الشخصي،
+// فلو المتجر مالوش سجل له بياخد نسخة منه؛ والقديم بيرجع لسجل المالك الشخصي، فلو مالوش سجل هناك بياخد نسخة من المتجر — عشان الأحكام
+// (والبريد — runner.ts userSettingsOf) متتغيّرش في صمت مع التبديل. اللي له سجل في المكان التاني بيفضل زي ما هو
+function acctMap(v: unknown): Record<string, unknown> {
+  const a = v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, any>).acct : null;
+  return a && typeof a === 'object' && !Array.isArray(a) ? a as Record<string, unknown> : {};
+}
+export async function carrySettings(store: string, userId: string, platform: string, id: string, old: string | null): Promise<void> {
+  const s = await firstSettings('store_settings?store_id=eq.' + store + '&select=settings');
+  const u = await firstSettings('user_settings?user_id=eq.' + userId + '&select=settings');
+  const sAcct = acctMap(s && s.settings), uAcct = acctMap(u && u.settings);
+  const key = platform + ':' + id, oldKey = old ? platform + ':' + old : null;
+  if (!sAcct[key] && uAcct[key]) await rpc('store_settings_apply', { p_store: store, p_base: null, p_changes: { acct: { [key]: uAcct[key] } }, p_goals: null });
+  if (oldKey && sAcct[oldKey] && !uAcct[oldKey]) {
+    await rpc('user_settings_apply', { p_user: userId, p_base: null, p_changes: { acct: { [oldKey]: sAcct[oldKey] } }, p_goals: null, p_asked: false });
+  }
+}
+
 // حساب المتجر في المنصة (store.account — قرار صاحب المنتج ٢٨ نوفمبر ٢٠٢٦، «مثل ثندر»): واحد لكل منصة، المالك بس اللي بيختاره ويغيّره
 // («اليس من المفترض المالك فقط؟»). الإثبات من المنصة نفسها زي settings.get: صاحب المفتاح شايف الحساب، فمحدش يحط حساب ملوش صلاحية عليه.
 // التغيير بيبدّل القديم وبيتسجّل في سجل تغييرات الفريق بالمنصة بس (من غير رقم الحساب)؛ ونفس الحساب تاني = مفيش تغيير ولا سطر في السجل
@@ -384,10 +426,12 @@ export async function handleStoreAccount(body: any, userId: string, origin: stri
   }
   const accounts = await storeAccounts(store);
   if (accounts[acc.platform] !== acc.id) {
+    const old = accounts[acc.platform] || null;
     await db('store_accounts?on_conflict=store_id,platform', { method: 'POST', headers: { 'prefer': 'resolution=merge-duplicates,return=minimal' },
       body: JSON.stringify({ store_id: store, platform: acc.platform, account_id: acc.id, chosen_by: userId, chosen_at: new Date().toISOString() }) });
     await audit(store, userId, 'account', acc.platform);
     accounts[acc.platform] = acc.id;
+    await carrySettings(store, userId, acc.platform, acc.id, old).catch((e) => console.error('carry settings failed', String((e as Error).message || e).slice(0, 160)));
     // Google والمتجر مربوط: رقم المدير (MCC) اللي الربط بيوصل منه لحساب المتجر الجديد
     if (acc.platform === 'google') {
       const list = await linkAccounts(store, 'google');

@@ -573,8 +573,10 @@
   /* المختار بلون منصته — بعد قواعد .acct-opt عشان تسود عليها */
   .acct-opt.on { background: color-mix(in srgb, var(--brand, var(--verified)) 10%, transparent); font-weight: 700; }
   .acct-opt.on .acct-box { background: var(--brand, var(--verified)); border-color: var(--brand, var(--verified)); color: var(--on-brand, #fff); }
-  /* حساب المتجر المفتوح جوّه المتجر ثابت (الملاحظة ١٣٥ — ui.js acctFixed): من غير مؤشر الضغط */
-  .acct-opt[aria-disabled="true"] { cursor: default; }
+  /* علامة «حساب المتجر» آخر الصف (٥ ديسمبر ٢٠٢٦ — المنتقي بيعرض كل الحسابات، وحساب المتجر المفتوح أولها وبيتلغي زي أي حساب).
+     --ink-soft زي عدّاد المجموعة: مقروء على لون المنصة ١٠٪ في الصف المختار بالوضعين */
+  .acct-store-mark { flex: 0 0 auto; font-size: 11px; font-weight: 800; color: var(--ink-soft); border: 1px solid var(--line);
+    border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
   .acct-empty { margin: 10px 6px; font-size: 13px; color: var(--ink-soft); }
   /* المتجر المفتوح (مع أكتر من متجر): أول الزرار، واختياره أول اللوحة */
   .acct-pick-store { font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; padding-inline-end: 8px;
@@ -1189,14 +1191,13 @@
       <div class="acct-picker" id="acctPicker" hidden>
         <button type="button" class="acct-pick-btn" id="acctPickBtn" aria-haspopup="true" aria-expanded="false" aria-controls="acctPanel" aria-label="الحسابات الإعلانية المختارة" data-i18n-aria="acct.pick.aria"></button>
         <div class="acct-panel" id="acctPanel" hidden>
-          <!-- اختيار المتجر مع أكتر من متجر (حسابات المتجر — ٢٨ نوفمبر ٢٠٢٦): الحسابات تحته بتاعته هو بس (ui.js renderAccountPicker) -->
+          <!-- اختيار المتجر مع أكتر من متجر (حسابات المتجر — ٢٨ نوفمبر ٢٠٢٦): من ٥ ديسمبر الحسابات تحته كلها، وحساب المتجر أولها بعلامة
+               (ui.js renderAccountPicker) -->
           <div id="acctStore" class="acct-store" hidden></div>
           <input type="search" id="acctSearch" class="acct-search" autocomplete="off" placeholder="ابحث باسم الحساب" data-i18n-placeholder="acct.search" aria-label="ابحث باسم الحساب" data-i18n-aria="acct.search">
           <!-- group مش listbox: كل صف مربع اختيار مستقل بيتفتح ويتقفل (٢ نوفمبر ٢٠٢٦) -->
           <div id="acctList" class="acct-list" role="group" aria-label="الحسابات الإعلانية" data-i18n-aria="acct.list"></div>
           <p class="acct-tip" data-i18n="acct.tip">اضغط على الحساب لاختياره، واضغط عليه مرة أخرى لإلغاء اختياره — ويظل مربوطاً بالمنصة.</p>
-          <!-- جوّه المتجر حساب المتجر ثابت (الملاحظة ١٣٥): التلميح ده مكان اللي فوق (ui.js renderAccountList) -->
-          <p class="acct-tip acct-tip-store" data-i18n="acct.tip.store" hidden>هذه حسابات متجرك، ويغيّرها المالك من «المتجر وفريقه» في الإعدادات.</p>
           <button type="button" class="acct-done" id="acctDone" data-i18n="acct.done">تم</button>
         </div>
       </div>

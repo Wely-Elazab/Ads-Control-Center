@@ -2048,6 +2048,193 @@ Deno.test('حسابات المتجر: الإعدادات لكل حساب لحس�
   assertEquals([acctOfStoreOk({ 'meta:act_1': 1 }, { meta: 'act_1' }), acctOfStoreOk({ 'meta:act_1': 1 }, {}), acctOfStoreOk({ 'google:act_1': 1 }, { meta: 'act_1' })],
     [true, false, false]);
 });
+// «كل حساب بمتجره» (قرار صاحب المنتج ٥ ديسمبر ٢٠٢٦ — المنتقي بقى بيعرض كل الحسابات): متجرين للمستخدم (بيملك الأول، ومشاهد في التاني) وسجله الشخصي.
+// القراءة بترجّع الاتنين مع المتجر المفتوح، والحفظ الشخصي في سجله هو، وسجل «ما حققته» الشخصي من غير متجر وباسمه، والبريد بيلاقي نفس الصاحب، والإعدادات
+// بتتبع الحساب لما المالك يغيّر حساب المتجر. قاعدة وهمية بنفس فلاتر PostgREST اللي الدوال بتستخدمها
+const OS1 = '0a0a0a0a-0000-4000-8000-000000000001', OS2 = '0a0a0a0a-0000-4000-8000-000000000002', OSOWNER = '0f0f0f0f-0000-4000-8000-00000000000f';
+function ownerWorld(U: string) {
+  const w = {
+    stores: [{ id: OS1, name: 'أ', owner_id: U }, { id: OS2, name: 'ب', owner_id: OSOWNER }],
+    members: [{ store_id: OS2, user_id: U, role: 'viewer' }],
+    accounts: { [OS1]: { meta: 'act_1' }, [OS2]: { meta: 'act_2', snapchat: 'sn2' } } as Record<string, Record<string, string>>,
+    settings: { [OS1]: { all: { roasTarget: 3 }, acct: { 'meta:act_1': { roasTarget: 4 }, 'meta:act_9': { roasTarget: 1 } } }, [OS2]: { all: { roasTarget: 5 } } } as Record<string, any>,
+    user: { all: { roasTarget: 7 }, acct: { 'meta:act_3': { roasTarget: 8 } }, prefs: { currency: 'SAR' }, asked: true } as any,
+    episodes: [] as any[], userApplied: [] as any[], storeApplied: [] as any[], nextId: 1, failApply: false
+  };
+  const q = (url: string) => new URLSearchParams(url.split('?')[1] || '');
+  const eqv = (p: URLSearchParams, k: string) => { const v = p.get(k); return v && v.indexOf('eq.') === 0 ? decodeURIComponent(v.slice(3)) : null; };
+  const inList = (p: URLSearchParams, k: string) => { const v = p.get(k); return v && v.indexOf('in.(') === 0 ? v.slice(4, -1).split(',') : null; };
+  // نفس user_settings_merge (٨ نوفمبر): all مكان القديمة، والحسابات بالمفتاح (null = مسح)، والتفضيلات بتتدمج، والمنصات مكان القديمة، والهدف جوّه all
+  const merge = (cur: any, ch: any, goals: any, asked: boolean) => {
+    const out = JSON.parse(JSON.stringify(cur || { all: {} }));
+    Object.keys(ch || {}).forEach((k) => {
+      const v = ch[k];
+      if (k === 'all') out.all = v;
+      else if (k === 'prefs') out.prefs = { ...(out.prefs || {}), ...v };
+      else if (k === 'acct') { out.acct = { ...(out.acct || {}) }; Object.keys(v).forEach((a) => { if (v[a] === null) delete out.acct[a]; else out.acct[a] = v[a]; }); }
+      else if (v === null) { if (out.plat) delete out.plat[k]; } else out.plat = { ...(out.plat || {}), [k]: v };
+    });
+    if (goals) out.all = { ...(out.all || {}), ...goals };
+    if (asked) out.asked = true;
+    return out;
+  };
+  const epMatch = (e: any, p: URLSearchParams) => {
+    const sid = p.get('store_id');
+    if (sid === 'is.null' ? e.store_id !== null : (sid && e.store_id !== sid.slice(3))) return false;
+    const uid = eqv(p, 'user_id'); if (uid && e.user_id !== uid) return false;
+    const pl = eqv(p, 'platform'); if (pl && e.platform !== pl) return false;
+    const ac = eqv(p, 'account_id'); if (ac && e.account_id !== ac) return false;
+    if (p.get('ended_at') === 'is.null' && e.ended_at) return false;
+    const ids = inList(p, 'id'); if (ids && ids.indexOf(String(e.id)) < 0) return false;
+    const one = eqv(p, 'id'); if (one && String(e.id) !== one) return false;
+    return true;
+  };
+  stubFetch((url, init) => {
+    const method = (init && init.method) || 'GET', body = init && init.body ? JSON.parse(String(init.body)) : null, p = q(url);
+    if (url.indexOf('graph.facebook.com') > -1) {
+      const m = /\/(act_\d+)\?/.exec(url);
+      return m && ['act_1', 'act_2', 'act_3', 'act_4'].indexOf(m[1]) > -1 ? json({ id: m[1], name: 'N', currency: 'SAR', timezone_name: 'Asia/Riyadh' }) : json({ error: { code: 100 } }, 400);
+    }
+    if (url.indexOf('/rest/v1/stores?') > -1) {
+      const id = eqv(p, 'id'), own = eqv(p, 'owner_id'), ids = inList(p, 'id');
+      return json(w.stores.filter((s) => (!id || s.id === id) && (!own || s.owner_id === own) && (!ids || ids.indexOf(s.id) > -1)));
+    }
+    if (url.indexOf('/rest/v1/store_members?') > -1) {
+      const sid = eqv(p, 'store_id'), uid = eqv(p, 'user_id'), ids = inList(p, 'store_id');
+      const rows = w.members.filter((m) => (!sid || m.store_id === sid) && (!uid || m.user_id === uid) && (!ids || ids.indexOf(m.store_id) > -1));
+      if (url.indexOf('stores(') > -1) return json(rows.map((m) => ({ role: m.role, stores: { id: m.store_id, name: w.stores.filter((s) => s.id === m.store_id)[0].name } })));
+      return json(rows.map((m) => ({ role: m.role, store_id: m.store_id })));
+    }
+    if (url.indexOf('/rest/v1/store_accounts') > -1) {
+      if (method === 'POST') { w.accounts[body.store_id] = { ...(w.accounts[body.store_id] || {}), [body.platform]: body.account_id }; return new Response(null, { status: 201 }); }
+      const sid = eqv(p, 'store_id'), ids = inList(p, 'store_id'), pl = eqv(p, 'platform'), ac = eqv(p, 'account_id');
+      const rows: any[] = [];
+      Object.keys(w.accounts).forEach((s) => Object.keys(w.accounts[s]).forEach((k) => rows.push({ store_id: s, platform: k, account_id: w.accounts[s][k] })));
+      return json(rows.filter((r) => (!sid || r.store_id === sid) && (!ids || ids.indexOf(r.store_id) > -1) && (!pl || r.platform === pl) && (!ac || r.account_id === ac)));
+    }
+    if (url.indexOf('/rest/v1/store_settings?') > -1) {
+      const sid = eqv(p, 'store_id'), ids = inList(p, 'store_id');
+      return json(Object.keys(w.settings).filter((s) => (!sid || s === sid) && (!ids || ids.indexOf(s) > -1)).map((s) => ({ store_id: s, settings: w.settings[s], updated_at: '2026-12-05T00:00:00Z' })));
+    }
+    if (url.indexOf('/rest/v1/user_settings?') > -1) return method === 'PATCH' ? new Response(null, { status: 204 }) : json(w.user ? [{ settings: w.user, updated_at: '2026-12-05T00:00:00Z', used_at: new Date().toISOString() }] : []);
+    if (url.indexOf('/rest/v1/rpc/user_settings_apply') > -1) {
+      w.userApplied.push(body);
+      if (w.failApply) return json({ message: 'down' }, 500);
+      w.user = merge(w.user, body.p_changes, body.p_goals, body.p_asked);
+      return json(w.user);
+    }
+    if (url.indexOf('/rest/v1/rpc/store_settings_apply') > -1) {
+      w.storeApplied.push(body);
+      if (w.failApply) return json({ message: 'down' }, 500);
+      w.settings[body.p_store] = merge(w.settings[body.p_store], body.p_changes, body.p_goals, false);
+      return json(w.settings[body.p_store]);
+    }
+    if (url.indexOf('/rest/v1/store_audit') > -1) return new Response(null, { status: 201 });
+    if (url.indexOf('/rest/v1/alert_episodes') > -1) {
+      if (method === 'POST') {
+        (Array.isArray(body) ? body : [body]).forEach((r: any) => w.episodes.push({ id: w.nextId++, first_at: new Date().toISOString(), ended_at: null, ...r }));
+        return new Response(null, { status: 201 });
+      }
+      const rows = w.episodes.filter((e) => epMatch(e, p));
+      if (method === 'PATCH') { rows.forEach((e) => Object.assign(e, body)); return new Response(null, { status: 204 }); }
+      return json(rows);
+    }
+    throw new Error('unexpected fetch ' + method + ' ' + url);
+  });
+  return w;
+}
+Deno.test('كل حساب بمتجره: القراءة بترجّع مع المتجر المفتوح متاجرك التانية بدورك وحساباتها، وسجلك الشخصي بكل حساباته — والبريد بيلاقي نفس الصاحب', async () => {
+  const U = '11111111-2222-3333-4444-555555555555';
+  ownerWorld(U);
+  try {
+    const g = await (await handleUserSettings('usettings.get', { store: OS1 }, U, null)).json();
+    assertEquals(g.settings.acct, { 'meta:act_1': { roasTarget: 4 } }, 'the open store: its account only (act_9 from before the store accounts never shows)');
+    assertEquals(g.store, { id: OS1, role: 'owner', accounts: { meta: 'act_1' } });
+    assertEquals(g.others, [{ store: { id: OS2, role: 'viewer', accounts: { meta: 'act_2', snapchat: 'sn2' } }, settings: { all: { roasTarget: 5 }, prefs: { currency: 'SAR' }, asked: true } }],
+      'your other store, with your role and its accounts');
+    assertEquals(g.personal, { all: { roasTarget: 7 }, acct: { 'meta:act_3': { roasTarget: 8 } }, prefs: { currency: 'SAR' }, asked: true }, 'your own record, with all its accounts');
+    // من غير متجر مبعوت: أول متجر ليك، والتاني في others
+    const g2 = await (await handleUserSettings('usettings.get', {}, U, null)).json();
+    assertEquals([g2.store.id, g2.others.map((o: any) => o.store.id)], [OS1, [OS2]]);
+    // المتجر التاني مفتوح: الأول في others، وكل متجر متفلتر على حساباته
+    const g3 = await (await handleUserSettings('usettings.get', { store: OS2 }, U, null)).json();
+    assertEquals([g3.store.id, g3.store.role, g3.others.map((o: any) => [o.store.id, o.store.role])], [OS2, 'viewer', [[OS1, 'owner']]]);
+    assertEquals(g3.others[0].settings.acct, { 'meta:act_1': { roasTarget: 4 } }, 'each store filtered to its own accounts');
+    // البريد (runner.ts userSettingsOf) بيلاقي نفس الصاحب اللي الأداة بتلاقيه
+    assertEquals((await userSettingsOf(U, 'meta', 'act_1', null))!.all, { roasTarget: 3 }, 'your store\'s account: that store');
+    assertEquals((await userSettingsOf(U, 'meta', 'act_2', null))!.all, { roasTarget: 5 }, 'a store you are a member of chose it: that store');
+    assertEquals((await userSettingsOf(U, 'meta', 'act_3', null))!.acct, { 'meta:act_3': { roasTarget: 8 } }, 'in none of your stores: your own record');
+  } finally { restoreFetch(); }
+});
+Deno.test('كل حساب بمتجره: الحفظ الشخصي في سجلك انت (أي حساب، من غير دور ولا متجر)، ومعاه متجر = ٤٠٠، والمتجر اللي انت فيه «مشاهد» لسه مقفول', async () => {
+  const U = '11111111-2222-3333-4444-555555555555';
+  const w = ownerWorld(U);
+  try {
+    const r = await handleUserSettings('usettings.set', { personal: true, changes: { acct: { 'meta:act_3': { roasTarget: 6 }, 'snapchat:sn5': { roasTarget: 2 } } }, asked: true }, U, null);
+    const out = await r.json();
+    assertEquals([r.status, out.store, out.personal], [200, null, true]);
+    assertEquals(out.settings.acct, { 'meta:act_3': { roasTarget: 6 }, 'snapchat:sn5': { roasTarget: 2 } }, 'merged into your own record');
+    assertEquals(out.settings.prefs, { currency: 'SAR' }, 'your preferences come back too');
+    assertEquals([w.userApplied.length, w.storeApplied.length, w.userApplied[0].p_base, w.userApplied[0].p_asked], [1, 0, null, true], 'nothing in any store, no old copy');
+    await handleUserSettings('usettings.set', { personal: true, goals: { roasTarget: 2.5 } }, U, null);
+    assertEquals(w.user.all.roasTarget, 2.5, 'the first-time target as your own starting value');
+    const both = await handleUserSettings('usettings.set', { personal: true, store: OS1, changes: { acct: { 'meta:act_3': { roasTarget: 1 } } } }, U, null);
+    assertEquals([both.status, await both.json()], [400, { error: 'store' }], 'personal and a store at once: refused');
+    assertEquals((await handleUserSettings('usettings.set', { personal: true, changes: { acct: { 'bad key': { roasTarget: 1 } } } }, U, null)).status, 400, 'the same cleaning');
+    assertEquals((await handleUserSettings('usettings.set', { personal: true }, U, null)).status, 400, 'nothing to save');
+    const view = await handleUserSettings('usettings.set', { store: OS2, changes: { acct: { 'meta:act_2': { roasTarget: 1 } } } }, U, null);
+    assertEquals(view.status, 403, 'a store you only view stays read only');
+    assertEquals(w.userApplied.length, 2, 'only the two good personal saves');
+  } finally { restoreFetch(); }
+});
+Deno.test('كل حساب بمتجره: سجل «ما حققته» الشخصي — من غير متجر وباسمك، بإثبات المنصة، ولأي حساب؛ ومعاه متجر = ٤٠٠، ومبيقراش سجل حد تاني ولا سجل متجر', async () => {
+  const U = '11111111-2222-3333-4444-555555555555', OTHER = '22222222-3333-4444-5555-666666666666';
+  const w = ownerWorld(U);
+  try {
+    const T = 'TOKEN_abcdefghijklmnopqrstuvwxyz';
+    const sync = (b: any, account = 'act_3') => handleEpisodes('episodes.sync', { platform: 'meta', accountId: account, platformToken: T, ...b }, U, null);
+    const r = await sync({ personal: true, open: [{ ad: '111', kind: 'waste', cur: 'SAR' }] });
+    assertEquals(r.status, 200);
+    assertEquals(w.episodes.map((e) => [e.store_id, e.user_id, e.account_id, e.ad_id, e.kind, e.amount_currency]), [[null, U, 'act_3', '111', 'waste', 'SAR']], 'no store, yours');
+    assertEquals((await r.json()).episodes.map((e: any) => [e.ad, e.kind]), [['111', 'waste']]);
+    assertEquals((await sync({ store: OS1, open: null })).status, 409, 'the store path still takes the store\'s account only');
+    assertEquals((await sync({ personal: true, store: OS1, open: null })).status, 400, 'personal and a store at once: refused');
+    assertEquals((await sync({ personal: true, open: null }, 'act_7')).status, 403, 'the platform must confirm you see the account');
+    // سجل مستخدم تاني وسجل متجر لنفس الحساب مبيدخلوش في سجلك
+    w.episodes.push({ id: 90, store_id: null, user_id: OTHER, platform: 'meta', account_id: 'act_3', ad_id: '222', kind: 'loss', first_at: '2026-12-01T00:00:00Z', ended_at: null });
+    w.episodes.push({ id: 91, store_id: OS1, user_id: U, platform: 'meta', account_id: 'act_3', ad_id: '333', kind: 'loss', first_at: '2026-12-01T00:00:00Z', ended_at: null });
+    const mine = await (await sync({ personal: true, open: null })).json();
+    assertEquals(mine.episodes.map((e: any) => e.ad), ['111'], 'only your own record');
+    // المشكلة اختفت: بتخلص في سجلك بس
+    await sync({ personal: true, open: [] });
+    assertEquals(w.episodes.map((e) => [e.id, !!e.ended_at]), [[1, true], [90, false], [91, false]], 'ended in your record, the others untouched');
+  } finally { restoreFetch(); }
+});
+Deno.test('كل حساب بمتجره: المالك يغيّر حساب المتجر — الجديد بياخد إعداداته الشخصية للمتجر، والقديم بياخد إعدادات المتجر لسجله الشخصي (اللي مالوش بس)، وفشل النسخ مبيوقفش الاختيار', async () => {
+  const U = '11111111-2222-3333-4444-555555555555';
+  const w = ownerWorld(U);
+  try {
+    const T = 'TOKEN_abcdefghijklmnopqrstuvwxyz', pick = (id: string) => handleStoreAccount({ store: OS1, platform: 'meta', accountId: id, platformToken: T }, U, null);
+    const r = await pick('act_3');
+    assertEquals([r.status, (await r.json()).accounts], [200, { meta: 'act_3' }]);
+    assertEquals(w.settings[OS1].acct['meta:act_3'], { roasTarget: 8 }, 'the new store account keeps your numbers');
+    assertEquals(w.user.acct['meta:act_1'], { roasTarget: 4 }, 'the old one keeps the store\'s numbers in your own record');
+    // الاتنين ليهم سجل في المكانين: مفيش نسخ
+    w.storeApplied.length = 0; w.userApplied.length = 0;
+    w.settings[OS1].acct['meta:act_4'] = { roasTarget: 2 }; w.user.acct['meta:act_4'] = { roasTarget: 9 };
+    await pick('act_4');
+    assertEquals([w.storeApplied.length, w.userApplied.length, w.settings[OS1].acct['meta:act_4'], w.user.acct['meta:act_3']], [0, 0, { roasTarget: 2 }, { roasTarget: 8 }],
+      'records in both places stay as they are');
+    // نفس الحساب تاني: مفيش نسخ ولا تغيير
+    await pick('act_4');
+    assertEquals([w.storeApplied.length, w.userApplied.length], [0, 0]);
+    // النسخ فشل (قاعدة البيانات): الاختيار نفسه بيتحفظ
+    w.failApply = true;
+    w.user.acct['meta:act_2'] = { roasTarget: 6 };
+    const f = await pick('act_2');
+    assertEquals([f.status, (await f.json()).accounts, w.accounts[OS1].meta], [200, { meta: 'act_2' }, 'act_2'], 'a failed copy does not stop the choice');
+  } finally { restoreFetch(); }
+});
 // البريد بسجل الحساب بس: من غيره حكم الربح بيستنى زي الأداة (النسخة القديمة اللي كانت مع الملخص كانت ×٣/×١ غلط — اتشاف حياً)
 Deno.test('البريد بيقرا سجل الحساب بس — من غيره أو من غير مستهدف فيه حكم الربح بيستنى زي الأداة', () => {
   assertEquals(settingsChoice(null), { target: null, sens: null });
@@ -5465,12 +5652,15 @@ Deno.test('دعوة المتجر: الرابط هو الإثبات — حساب 
 Deno.test('رسالة الدعوة ورمزها: اسم المتجر والبريد مترمّزين، والدور باللغتين، والرمز ٤٣ حرف عشوائي وبصمته SHA-256', async () => {
   const ar = inviteMail('<b>متجر</b>', 'viewer', 'a&b@x.example', 'https://adscenter.online/invite?t=T', false);
   assert(ar.html.indexOf('<b>متجر</b>') < 0 && ar.html.indexOf('&lt;b&gt;متجر&lt;/b&gt;') > -1, 'the store name is escaped');
-  // باللهجة البيضاء من ٣٠ نوفمبر ٢٠٢٦ (المرحلة ٥ الدفعة ٢)، والأرقام عن طريق ربط المتجر أو صلاحية العضو في المنصات اللي مش مربوطة
+  // باللهجة البيضاء من ٣٠ نوفمبر ٢٠٢٦ (المرحلة ٥ الدفعة ٢). ومن ٥ ديسمبر ٢٠٢٦ (ربط المتجر اتشال): الأرقام بصلاحية العضو نفسه على المنصة، وحسابات
+  // المتجر أول قايمته
   assert(ar.html.indexOf('a&amp;b@x.example') > -1 && /بدور مشاهد/.test(ar.html) && /بدون ما تغيّر شيء/.test(ar.text), ar.text);
-  assert(/وتشوف أرقام إعلاناته مباشرة في المنصات المربوط فيها المتجر/.test(ar.text) && ar.text.indexOf('اربط في الأداة حسابات المنصات التي لديك') < 0, 'figures through the store connection: ' + ar.text);
+  assert(/وتشوف أرقام إعلاناته بصلاحيتك أنت على المنصة: اربط في Ads Center حسابات المنصات اللي عندك صلاحية عليها، وحسابات المتجر تظهر لك أول القائمة/.test(ar.text) &&
+    ar.text.indexOf('المربوط فيها') < 0 && ar.text.indexOf('اربط في الأداة حسابات المنصات التي لديك') < 0, 'figures through the member\x27s own access: ' + ar.text);
   const en = inviteMail('Rose', 'manager', 'a@x.example', 'https://adscenter.online/invite?t=T&lang=en', true);
   assert(/as a manager/.test(en.text) && /manage its team/.test(en.text) && en.text.indexOf('https://adscenter.online/invite?t=T&lang=en') > -1, en.text);
-  assert(/directly on the platforms the store is connected to/.test(en.text), en.text);
+  assert(/through your own access on the platform: connect in Ads Center the platform accounts you have access to, and the store's accounts show first in your list/.test(en.text) &&
+    en.text.indexOf('connected to') < 0, en.text);
   const a = newInviteToken(), b = newInviteToken();
   assert(/^[A-Za-z0-9_-]{43}$/.test(a) && a !== b, a);
   assertMatch(await tokenHash(a), /^[0-9a-f]{64}$/);

@@ -86,11 +86,11 @@
   // بحث بالاسم أو الرقم، ومجموعة لكل منصة، و✓ جنب المختار. اختيار حساب = نفس «change» القديم (loadSource)
   var acctPicker = document.getElementById('acctPicker'), acctPickBtn = document.getElementById('acctPickBtn');
   var acctPanel = document.getElementById('acctPanel'), acctSearch = document.getElementById('acctSearch'), acctList = document.getElementById('acctList');
-  var acctDone = document.getElementById('acctDone'), acctTip = acctPanel ? acctPanel.querySelector('.acct-tip:not(.acct-tip-store)') : null;
-  var acctTipStore = acctPanel ? acctPanel.querySelector('.acct-tip-store') : null;
+  var acctDone = document.getElementById('acctDone');
   // «Meta — اسم الحساب» ← «اسم الحساب» (الشعار بيقول المنصة)
   function acctName(label) { return String(label || '').replace(/^[^—]*—\s*/, ''); }
-  // جوّه المتجر: حسابات المتجر بس (storeOptions — «مثل ثندر»)، ومع أكتر من متجر الزرار بيبدأ باسم المتجر واللوحة فيها اختياره
+  // كل حسابات كل منصة، وحساب المتجر المفتوح أولها بعلامة (storeOptions — قرار صاحب المنتج ٥ ديسمبر ٢٠٢٦)، ومع أكتر من متجر الزرار بيبدأ
+  // باسم المتجر واللوحة فيها اختياره
   function acctPlats() { return PLAT_ORDER.filter(function (p) { return storeOptions(p).length; }); }
   function manyStores() { return !!activeStore && storeList.length > 1; }
   function renderAccountPicker() {
@@ -111,8 +111,10 @@
         }).join('') + '</select>' : '';
     }
     if (!acctPanel.hidden) renderAccountList();
-    // قائمة حسابات منصة لسه واصلة، أو المتجر اتغيّر: الحساب المفتوح بيتبع حساب المتجر (بعد الرسم — مش جوّاه)
+    // قائمة حسابات منصة لسه واصلة، أو المتجر اتغيّر: التبديل الصريح للمتجر بيكمل، ومتجر المالك الأول بياخد حسابه (بعد الرسم — مش جوّاه)
     scheduleStoreSync();
+    // وبطاقة «حسابات المتجر» كانت بتفضل على «اربط المنصة» لو اترسمت قبل ما القوائم توصل (اتشافت حياً ٥ ديسمبر ٢٠٢٦)
+    refreshStoreAccounts();
   }
   function renderAccountList() {
     var q = String(acctSearch.value || '').trim().toLowerCase(), html = '', any = false;
@@ -132,26 +134,19 @@
         // مربع اختيار: الضغط في أي مكان على الصف بيختار أو بيلغي الاختيار (role=checkbox — الصف كله هو المربع)
         // الاسم الصريح للمربع: قارئ الشاشة كان بيقول «مربع اختيار، غير محدد» من غير اسم الحساب (شجرة الإتاحة على
         // الموقع ٣ نوفمبر ٢٠٢٦). والمنصة جوه الاسم عشان حساب بنفس الاسم على منصتين ميتلخبطش.
-        // حساب المتجر المفتوح جوّه المتجر ثابت (الملاحظة ١٣٥): مختار ومش بيتلغي (aria-disabled — acctFixed)
+        // حساب المتجر المفتوح عليه «حساب المتجر» (في الاسم المقروء كمان)، وبيتلغي اختياره زي أي حساب (٥ ديسمبر ٢٠٢٦ — كان ثابت، الملاحظة ١٣٥)
+        var mark = o.value === storeAccountOf(p);
         html += '<button type="button" class="acct-opt plat-' + esc(p) + (on ? ' on' : '') + '" role="checkbox" aria-checked="' + on + '"' +
-          (on && acctFixed(p, o.value) ? ' aria-disabled="true"' : '') +
-          ' aria-label="' + esc(PLATFORM_NAMES[p] + ' — ' + acctName(o.label)) + '"' +
+          ' aria-label="' + esc(PLATFORM_NAMES[p] + ' — ' + acctName(o.label) + (mark ? ' — ' + t('acct.storeMark') : '')) + '"' +
           ' data-acct-plat="' + esc(p) + '" data-acct-id="' + esc(o.value) + '">' +
           '<span class="acct-box" aria-hidden="true">' + (on ? '✓' : '') + '</span>' +
           platLogo(p) +
-          '<span class="acct-opt-name" dir="auto">' + esc(acctName(o.label)) + '</span></button>';
+          '<span class="acct-opt-name" dir="auto">' + esc(acctName(o.label)) + '</span>' +
+          (mark ? '<span class="acct-store-mark" aria-hidden="true">' + esc(t('acct.storeMark')) + '</span>' : '') + '</button>';
       });
     });
-    // جوّه متجر مفيهوش حسابات تتعرض: المالك يختار (منصة لسه مالهاش حساب بتتعرض حساباته كلها — فده لما مفيش منصات مربوطة)، وغيره مستني المالك
-    acctList.innerHTML = any ? html : '<p class="acct-empty">' + esc(t(activeStore && !q ? (storeOwner() ? 'acct.storeOwnerNone' : 'acct.storeNone') : 'acct.none')) + '</p>';
-    // التلميح «اضغط عليه مرة أخرى لإلغاء اختياره» مش صح جوّه المتجر (الحساب المفتوح هو حساب المتجر — الملاحظة ١٣٥): مكانه هناك
-    // «هذه حسابات متجرك، ويغيّرها المالك…» (اعتمده صاحب المنتج ٥ ديسمبر ٢٠٢٦)
-    if (acctTip) acctTip.hidden = !!activeStore;
-    if (acctTipStore) acctTipStore.hidden = !activeStore;
+    acctList.innerHTML = any ? html : '<p class="acct-empty">' + esc(t('acct.none')) + '</p>';
   }
-  // جوّه المتجر حساب المتجر في المنصة هو الحساب المفتوح دايماً (قرار ٢٨ نوفمبر ٢٠٢٦ — syncStoreAccounts). إلغاء اختياره كان بيمسح أرقامه، وبعد
-  // لحظة المزامنة بترجّعه وبتحمّله كله من الأول (وميض وطلب ضايع — الملاحظة ١٣٥، اتشافت حياً ٣٠ نوفمبر)، فالضغط عليه مبيعملش حاجة
-  function acctFixed(p, id) { return storeAccountOf(p) === id; }   // من غير متجر storeAccountOf = null
   function openAccountPanel(open) {
     acctPanel.hidden = !open;
     acctPickBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
@@ -179,12 +174,10 @@
       var b = e.target.closest('[data-acct-id]');
       if (!b) return;
       var p = b.getAttribute('data-acct-plat'), id = b.getAttribute('data-acct-id');
-      if (activeSources[p] === id) {
-        if (acctFixed(p, id)) return;   // حساب المتجر المفتوح ثابت (الملاحظة ١٣٥)
-        deselectAccount(p);
-      } else {
+      if (activeSources[p] === id) deselectAccount(p);
+      else {
         accountSelect.value = id; loadSource(p, id);
-        // منصة لسه مالهاش حساب في المتجر (المالك بس بيشوف حساباته كلها فيها): اختياره بيبقى حساب المتجر
+        // المالك في منصة لسه مالهاش حساب في المتجر: اختياره بيبقى حساب المتجر (قرار ٢٨ نوفمبر ٢٠٢٦ — وبيبان بعلامة «حساب المتجر»)
         if (storeOwner() && !storeAccountOf(p) && p !== 'tiktok') chooseStoreAccount(p, id);
       }
       renderAccountPicker();
@@ -501,51 +494,61 @@
   function storeReadOnly() { return !!activeStore && activeStore.role === 'viewer'; }
   function storeManages() { return !!activeStore && (activeStore.role === 'owner' || activeStore.role === 'manager'); }
 
-  // ---------- حسابات المتجر («مثل ثندر» — قرارات صاحب المنتج ٢٨ نوفمبر ٢٠٢٦) ----------
-  // لكل متجر حساب إعلاني واحد في كل منصة، المالك بس بيختاره (من «حسابات المتجر» في البطاقة، أو من منتقي الحسابات لمنصة لسه مالهاش حساب)،
-  // وجوّه المتجر الكل — والمالك نفسه — بيشتغلوا عليه بس: المنتقي بيعرضه هو، والإعدادات لكل حساب وسجل «ما حققته» الخادم مبيقبلش غيره
-  // (settings.ts / episodes.ts). متجر المالك الأول اللي لسه مالوش حساب في منصة بياخد الحساب المفتوح عنده فيها لوحده («المتاجر الحالية تملأ
-  // تلقائياً»)؛ المتجر الإضافي مفيهوش حساب يتعرض لحد ما المالك يختار — فحسابات متجره الأول مبتتحسبش بإعدادات متجر تاني
+  // ---------- حسابات المتجر («مثل ثندر» — قرارات صاحب المنتج ٢٨ نوفمبر ٢٠٢٦، ومنتقي حر من ٥ ديسمبر) ----------
+  // لكل متجر حساب إعلاني واحد في كل منصة، المالك بس بيختاره (من «حسابات المتجر» في البطاقة، أو من منتقي الحسابات لمنصة لسه مالهاش حساب).
+  // من ٥ ديسمبر ٢٠٢٦ (صاحب المنتج: «لا تمنع ظهور باقي الحسابات الاعلانية من قائمة الحسابات الاعلانية لكل منصة او حتى النقر عليها لاختيار
+  // حساب او ايقاف عرضه») المنتقي بيعرض كل الحسابات وحساب المتجر أولها بعلامة، و«كل حساب بمتجره»: إعدادات الحساب وسجل «ما حققته» بتاعه
+  // من متجره هو (ownerStoreOf)، أو من سجل المستخدم الشخصي لو مش تبع أي متجر من متاجره — نفس ترتيب البريد (runner.ts userSettingsOf).
+  // متجر المالك الأول اللي لسه مالوش حساب في منصة بياخد الحساب المفتوح عنده فيها لوحده («المتاجر الحالية تملأ تلقائياً»)
   var storeFilling = {}, storeSyncQueued = false;
   function storeAccountOf(p) { return activeStore && activeStore.accounts ? activeStore.accounts[p] || null : null; }
   function firstOwnedStore() { return storeList.filter(function (s) { return s.role === 'owner'; })[0] || null; }
   function storeOwner() { return !!activeStore && activeStore.role === 'owner'; }
-  // الحسابات اللي تتعرض في المنتقي للمنصة: من غير متجر معروف = كلها (زي قبل). حساب المتجر = هو بس لو صاحب الدخول شايفه (غير كده مفيش).
-  // منصة لسه مالهاش حساب في المتجر: المالك يختار من حساباته كلها، وغيره مفيش
+  // حسابات المنصة في المنتقي: كلها، وحساب المتجر المفتوح أولها (كانت حساب المتجر بس — ٢٨ نوفمبر)
   function storeOptions(p) {
-    var all = platformOptions[p] || [];
-    if (!activeStore) return all;
-    var want = storeAccountOf(p);
-    if (want) return all.filter(function (o) { return o.value === want; });
-    return storeOwner() ? all : [];
+    var all = platformOptions[p] || [], want = storeAccountOf(p);
+    if (!want) return all;
+    return all.filter(function (o) { return o.value === want; }).concat(all.filter(function (o) { return o.value !== want; }));
+  }
+  // صاحب الحساب («كل حساب بمتجره» — ٥ ديسمبر ٢٠٢٦): المتجر المفتوح لو اختاره، وإلا أول متجر من متاجر المستخدم اختاره (اللي بيملكها الأقدم
+  // الأول، وبعدها اللي هو عضو فيها — ترتيب store.list، زي runner.ts userSettingsOf بالظبط)، وإلا null = سجله الشخصي. TikTok مالوش حسابات متجر
+  function ownerStoreOf(p, id) {
+    if (!id || (p !== 'meta' && p !== 'google' && p !== 'snapchat')) return null;   // نفس STORE_ACCT_PLATS (متعرّفة تحت)
+    if (activeStore && activeStore.accounts && activeStore.accounts[p] === id) return activeStore;
+    return storeList.filter(function (s) { return s.accounts && s.accounts[p] === id; })[0] || null;
+  }
+  // مفتاح سجل الحساب: رقم متجره، أو 'me' للشخصي
+  function ownerKeyOf(source) {
+    var p = platformOfSource(source || ''), s = source ? ownerStoreOf(p, source.slice(p.length + 1)) : null;
+    return s ? s.id : 'me';
   }
   function scheduleStoreSync() {
     if (storeSyncQueued || !activeStore) return;
     storeSyncQueued = true;
     setTimeout(function () { storeSyncQueued = false; syncStoreAccounts(); }, 0);
   }
-  // الحساب المفتوح في كل منصة مربوطة = حساب المتجر. المنصة اللي قائمة حساباتها لسه موصلتش بتستنى (المنتقي بيتعاد رسمه أول ما توصل)
+  // الحساب المفتوح بيتغيّر لوحده في حالتين بس (٥ ديسمبر ٢٠٢٦ — قبلها حساب المتجر كان مفروض دايماً):
+  //  - التبديل الصريح لمتجر (switchStore ← storeOpening): كل منصة قائمتها واصلة بتفتح حساب المتجر الجديد لو ظاهر لصاحب الدخول، وإلا
+  //    اختيارها بيتلغي — مرة واحدة، وبعدها الاختيار حر
+  //  - متجر المالك الأول من غير حساب في المنصة: الحساب المفتوح عنده بيبقى حساب المتجر (مرة واحدة — بإثبات من المنصة على الخادم)
+  // وأول فتح من غير حساب محفوظ للمنصة: core.js pickAccount بيفضّل حساب المتجر المفتوح. غير كده مفيش فرض ولا إلغاء
+  var storeOpening = {};
   function syncStoreAccounts() {
     if (!activeStore) return;
     var changed = false;
     PLAT_ORDER.forEach(function (p) {
       var opts = platformOptions[p] || [];
       var want = storeAccountOf(p), cur = activeSources[p] || null;
-      // الحساب المحفوظ للمنصة = حساب المتجر: أول ما قائمة حساباتها توصل بيتفتح هو (core.js pickAccount) بدل ما حساب تاني يتحمّل الأول
-      if (want && p !== 'tiktok') rememberAccount(p, want);
-      if (!opts.length || p === 'tiktok') return;
-      if (want) {
-        // حساب المتجر مش ظاهر لصاحب الدخول (مالوش صلاحية عليه في المنصة): مفيش حساب يتعرض في المنصة دي جوّه المتجر
-        if (!opts.some(function (o) { return o.value === want; })) { if (cur) { deselectAccount(p); changed = true; } return; }
-        if (cur !== want) { accountSelect.value = want; loadSource(p, want); changed = true; }
+      if (p === 'tiktok' || !opts.length) return;
+      if (storeOpening[p]) {
+        delete storeOpening[p];
+        var target = want && opts.some(function (o) { return o.value === want; }) ? want : null;
+        if (target && cur !== target) { accountSelect.value = target; loadSource(p, target); changed = true; }
+        else if (!target && cur) { deselectAccount(p); changed = true; }
         return;
       }
-      if (!cur || storeFilling[p]) return;
-      // متجر المالك الأول: الحساب المفتوح عنده بيبقى حساب المتجر (مرة واحدة — بإثبات من المنصة على الخادم)
-      if (storeOwner() && firstOwnedStore() && firstOwnedStore().id === activeStore.id) { chooseStoreAccount(p, cur); return; }
-      // متجر تاني للمالك، أو عضو: مفيش حساب يتعرض لحد ما المالك يختار
-      deselectAccount(p);
-      changed = true;
+      if (want || !cur || storeFilling[p]) return;
+      if (storeOwner() && firstOwnedStore() && firstOwnedStore().id === activeStore.id) chooseStoreAccount(p, cur);
     });
     if (changed) renderAccountPicker();
   }
@@ -688,8 +691,9 @@
       }).join('') + '</select>'
       : '<b class="team-store-name">' + esc(activeStore.name || '—') + '</b>') + '</div>';
     html += '<p class="set-card-text">' + esc(t('team.yourRole', { role: roleName(activeStore.role) })) + '</p>';
-    // حسابات المتجر (من store.list — مش محتاجة الفريق)
-    html += storeAccountsHtml();
+    // حسابات المتجر (من store.list — مش محتاجة الفريق). في صندوق لوحده: بيترسم تاني لما قوائم الحسابات توصل (refreshStoreAccounts)
+    html += '<div id="teamAccts">' + storeAccountsHtml() + '</div>';
+    storeAcctSig = storeAcctSigNow();
     // الفريق بيتقري لما صفحة الإعدادات تبقى ظاهرة بس (showView بيرسم البطاقة) — مش مع كل فتح للأداة
     if (!teamData) {
       var shown = document.getElementById('viewSettings');
@@ -789,6 +793,21 @@
     });
     return '<h4 class="team-sub">' + esc(t('team.accounts.title')) + '</h4><p class="set-card-text">' + esc(t(owner ? 'team.accounts.help' : 'team.accounts.helpMember')) + '</p>' +
       '<ul class="team-list">' + rows + '</ul>' + (owner ? '<p class="set-card-text">' + esc(t('team.accounts.missing')) + '</p>' : '');
+  }
+  // البطاقة بتترسم مرة لما الصفحة تتفتح، وقوائم الحسابات ممكن توصل بعدها — فكانت بتفضل تقول «اربط المنصة» وهي مربوطة (اتشافت حياً
+  // ٥ ديسمبر ٢٠٢٦). مع كل تغيير في القوائم أو حسابات المتجر أو دورك: «حسابات المتجر» بس بتترسم تاني (مش البطاقة كلها — فيها خانات بتتكتب)،
+  // إلا لو انت بتختار فيها دلوقتي
+  var storeAcctSig = '';
+  function storeAcctSigNow() {
+    return canonText([storeOwner(), STORE_ACCT_PLATS.map(function (p) {
+      return [storeAccountOf(p), (platformOptions[p] || []).map(function (o) { return o.value + '|' + o.label; })];
+    })]);
+  }
+  function refreshStoreAccounts() {
+    var box = document.getElementById('teamAccts');
+    if (!box || !activeStore || box.contains(document.activeElement) || storeAcctSigNow() === storeAcctSig) return;
+    storeAcctSig = storeAcctSigNow();
+    box.innerHTML = storeAccountsHtml();
   }
   function teamSay(note, err) { teamNote = note; teamNoteErr = !!err; renderTeamCard(); }
   function teamErr(e) { return t(TEAM_ERR_KEYS[e && e.code] || 'team.err.action'); }
@@ -890,13 +909,16 @@
     activeStore = s;
     rememberStore(id);
     userSet = null;
+    ownerSets = null;
     userSetState = 'none';
     userSetFails = 0;
     valueEpisodes = {};
     valueState = {};
     teamData = null;
     storeFilling = {};
-    // الحسابات المفتوحة بتتبع المتجر الجديد (حساب كل منصة فيه، أو مفيش لحد ما المالك يختار)
+    // التبديل الصريح بيفتح حسابات المتجر الجديد مرة واحدة (حساب كل منصة فيه لو ظاهر لك، وإلا المنصة من غير اختيار) — وبعدها الاختيار حر
+    storeOpening = {};
+    PLAT_ORDER.forEach(function (p) { if (p !== 'tiktok' && (platformOptions[p] || []).length) storeOpening[p] = true; });
     syncStoreAccounts();
     pullUserSettings();
     renderTeamCard();
@@ -908,10 +930,21 @@
     for (var i = 0; i < candidates.length; i++) if (candidates[i].source === source && candidates[i].currency) return candidates[i].currency;
     return null;
   }
+  // سجلات الإعدادات حسب صاحب الحساب («كل حساب بمتجره» — ٥ ديسمبر ٢٠٢٦): userSet = المتجر المفتوح (زي ما كان)، وownerSets = متاجر المستخدم
+  // التانية برقمها وسجله الشخصي ('me') — بيوصلوا مع نفس القراءة (settings.ts usettings.get: others / personal). null = الرد من غيرهم (خادم قبل
+  // التحديث — دقايق النشر): كل الحسابات بسجل المتجر المفتوح زي ما كان، والحفظ وسجل المشكلات كمان (routed)
+  var ownerSets = null;
+  function routed() { return !!ownerSets; }
+  function setOf(source) {
+    if (!source || !routed()) return userSet;
+    var k = ownerKeyOf(source);
+    if (activeStore && k === activeStore.id) return userSet;
+    return ownerSets[k] || null;
+  }
   function settingsFor(source) {
     if (!settingsKnown()) return {};
     var p = platformOfSource(source || '');
-    return PauseProofAlerts.settingsForAccount(userSet, p, sourceCurrency(source), DX.pegRate, source ? source.slice(p.length + 1) : '');
+    return PauseProofAlerts.settingsForAccount(setOf(source) || {}, p, sourceCurrency(source), DX.pegRate, source ? source.slice(p.length + 1) : '');
   }
   function sourceOf(platform) { return activeSources[platform] ? platform + ':' + activeSources[platform] : null; }
   function platformTokenOf(platform) {
@@ -926,8 +959,10 @@
     var platform = platformOfSource(source), token = platformTokenOf(platform);
     if (!token) { var e = new Error('no session'); e.code = 'session'; return Promise.reject(e); }
     var body = Object.assign({ action: action, platform: platform, accountId: source.slice(platform.length + 1) }, token ? { platformToken: token } : {}, extra || {});
-    // سجل المشكلات للمتجر المفتوح (٢٧ نوفمبر ٢٠٢٦ — stores.ts)
-    if (storeId()) body.store = storeId();
+    // سجل المشكلات لمتجر الحساب نفسه، وإلا سجل المستخدم الشخصي («كل حساب بمتجره» — ٥ ديسمبر ٢٠٢٦؛ كان للمتجر المفتوح من ٢٧ نوفمبر — وزي
+    // ما كان لو الخادم لسه قبل التحديث: routed)
+    var owner = routed() ? ownerStoreOf(platform, body.accountId) : activeStore;
+    if (owner) body.store = owner.id; else if (routed()) body.personal = true;
     // حساب Google تحت حساب مدير (MCC): رقم المدير لازم يتبعت عشان الخادم يقدر يوصل للحساب (زي طلبات الإعلانات) — بمفتاح الجهاز بس
     var login = platform === 'google' && token ? (accountInfo[source] || {}).loginCustomerId : null;
     if (login) body.loginCustomerId = String(login);
@@ -955,6 +990,25 @@
     userSetFetchedAt = Date.now();
     userSetFails = 0;
   }
+  // سجلات متاجر المستخدم التانية وسجله الشخصي من رد القراءة (settings.ts usettings.get — ٥ ديسمبر ٢٠٢٦). دوره وحسابات كل متجر تاني الأحدث
+  // بيتحطوا في قائمة المتاجر كمان: منها بنعرف صاحب كل حساب (ownerStoreOf)
+  function ownerSetsFrom(res) {
+    if (!res || (!Array.isArray(res.others) && !plainObject(res.personal))) return null;   // خادم قبل التحديث (routed)
+    var out = {};
+    (Array.isArray(res.others) ? res.others : []).forEach(function (o) {
+      var s = o && o.store, rec = plainObject(o && o.settings);
+      if (!s || typeof s.id !== 'string' || !rec) return;
+      out[s.id] = normUserSet(rec);
+      var known = storeList.filter(function (x) { return x.id === s.id; })[0];
+      if (!known) return;
+      if (s.role) known.role = s.role;
+      if (plainObject(s.accounts)) known.accounts = s.accounts;
+    });
+    var me = plainObject(res && res.personal);
+    if (me) out.me = normUserSet(me);
+    return out;
+  }
+  function storesSig() { return canonText(storeList.map(function (s) { return [s.id, s.role, s.accounts || {}]; })); }
   // أول ما الأداة تتفتح في الجلسة: نجيب سجل المستخدم (بالتوازي مع تحميل الإعلانات)
   function pullUserSettings() {
     if (userSetState === 'migrate') { migrateUserSettings(); return; }
@@ -963,12 +1017,14 @@
     // المتجر الأول (إعداداته هي اللي بتتقري) — القراءة بتكمّل بعده
     if (storeState === 'none' || storeState === 'loading') { pullStores(pullUserSettings); return; }
     userSetState = 'loading';
-    var req = { action: 'usettings.get' };
-    if (storeId()) req.store = storeId();
+    var req = { action: 'usettings.get' }, sid = storeId();
+    if (sid) req.store = sid;
     syncCall(req).then(function (res) {
+      // المتجر اتبدّل والقراءة ماشية: قراءة المتجر الجديد ماشية وراها (switchStore) — الرد ده لمتجر تاني
+      if (sid !== storeId()) return;
       adoptStoreFrom(res);
       var rec = plainObject(res && res.settings);
-      if (rec) { adoptUserSet(rec); settingsArrived(); render(); return; }
+      if (rec) { adoptUserSet(rec); ownerSets = ownerSetsFrom(res); settingsArrived(); render(); return; }
       // مالوش سجل: قيم البداية لحد ما النقل يخلص (النافذة من غير حساب متصل بتعرضها، والحفظ منها بيعمل السجل ويلغي النقل)
       userSet = normUserSet({});
       userSetState = 'migrate';
@@ -1007,12 +1063,15 @@
       var rec = plainObject(res && res.settings);
       // حفظ حصل وهي ماشية (رده هو الأحدث)، أو المتجر اتغيّر وهي ماشية (الرد لمتجر تاني)
       if (!rec || gen !== userSetGen || userSetInFlight || sid !== storeId()) return;
-      var role = activeStore && activeStore.role;
+      var role = activeStore && activeStore.role, stores = storesSig();
       adoptStoreFrom(res);
+      var others = ownerSetsFrom(res);
       userSetFetchedAt = Date.now();
       // الدور اتغيّر (المالك غيّره من جهازه): الإعدادات والفريق بيترسموا بالدور الجديد
       if (activeStore && activeStore.role !== role) { renderTeamCard(); settingsRefreshed(); }
-      if (canonText(normUserSet(rec)) === canonText(userSet)) return;
+      // ولا سجل اتغيّر، ولا دورك وحسابات متاجرك (صاحب كل حساب) — مفيش حاجة تترسم
+      if (canonText(normUserSet(rec)) === canonText(userSet) && canonText(others) === canonText(ownerSets) && storesSig() === stores) return;
+      ownerSets = others;
       adoptUserSet(rec);
       settingsRefreshed();
       render();
@@ -1090,11 +1149,17 @@
   // السجل الحالي وهو مقفول، ويرجّع السجل كله (settings.ts cleanUserWrite). قبل ٣١ أكتوبر الحفظ كان بالسجل كله من نسخة الجهاز، فجهاز
   // فاتح من بدري كان بيمسح تعديل جهاز تاني من غير ما حد يعرف («التحديث المفقود»)
   // المتجر المفتوح بيتبعت (الإعدادات لكل حساب للمتجر كله — ٢٧ نوفمبر ٢٠٢٦)؛ ٤٠٣ role = دوره «مشاهد» (اتغيّر من جهاز تاني مثلاً):
-  // الدور بيتصحّح والإعدادات بتترسم للقراءة بس
-  function writeUserSettings(body) {
+  // الدور بيتصحّح والإعدادات بتترسم للقراءة بس.
+  // owner = السجل اللي بيتحفظ فيه («كل حساب بمتجره» — ٥ ديسمبر ٢٠٢٦): من غيره (أو رقم المتجر المفتوح) المتجر المفتوح زي ما كان، ورقم متجر تاني
+  // من متاجر المستخدم = إعدادات المتجر ده، و'me' = سجله الشخصي
+  function writeUserSettings(body, owner) {
+    var active = !owner || owner === storeId();
     var req = Object.assign({ action: 'usettings.set' }, body);
-    if (userSetBase) req.base = userSetBase;
-    if (storeId()) req.store = storeId();
+    if (active) {
+      if (userSetBase) req.base = userSetBase;
+      if (storeId()) req.store = storeId();
+    } else if (owner === 'me') req.personal = true;
+    else req.store = owner;
     userSetGen++;
     userSetInFlight++;
     return syncCall(req).then(function (r) {
@@ -1102,16 +1167,27 @@
       userSetGen++;
       var rec = plainObject(r && r.settings);
       if (!rec) throw new Error('bad reply');
-      userSetBase = null;
       adoptStoreFrom(r);
-      adoptUserSet(rec);
-      dropDeviceSettings();
-      return userSet;
+      if (active) { userSetBase = null; adoptUserSet(rec); dropDeviceSettings(); }
+      else (ownerSets = ownerSets || {})[owner] = normUserSet(rec);
+      shareUserLevel(rec);
+      return active ? userSet : ownerSets[owner];
     }, function (e) {
       userSetInFlight--;
       userSetGen++;
-      if (e && e.status === 403 && e.code === 'role' && activeStore) { activeStore.role = 'viewer'; renderTeamCard(); }
+      if (e && e.status === 403 && e.code === 'role') {
+        var st = active ? activeStore : storeList.filter(function (x) { return x.id === owner; })[0];
+        if (st) st.role = 'viewer';
+        if (active && st) renderTeamCard();
+      }
       throw e;
+    });
+  }
+  // التفضيلات و«شاف نافذة أول مرة» بتاعة المستخدم نفسه — نفس النسخة في كل سجل (settings.ts settingsView)، فحفظ في سجل بيوصل للباقي
+  function shareUserLevel(rec) {
+    var n = normUserSet(rec);
+    [userSet].concat(Object.keys(ownerSets || {}).map(function (k) { return ownerSets[k]; })).forEach(function (s) {
+      if (s) { s.prefs = n.prefs; s.asked = n.asked; }
     });
   }
 
@@ -2767,6 +2843,11 @@
       })).replace(/[0-9]+(\.[0-9]+)?/g, function (n) { return ar(n.replace('.', decSep())); }) }));
     }
     if (sel.tzs) out.push(t('dx.view.tz'));
+    // حساب من خارج المتجر المفتوح في أرقام الملخص («كل حساب بمتجره» — ٥ ديسمبر ٢٠٢٦: المنتقي بقى حر، والعنوان «ملخص المتجر» لوحده كان
+    // هيوحي إن كل الأرقام لمتجرك)
+    if (activeStore && dxShownPlats().some(function (p) { var s = sourceOf(p); return !!s && ownerKeyOf(s) !== activeStore.id; })) {
+      out.push(t('dx.view.outside', { store: activeStore.name || '—' }));
+    }
     return out;
   }
   function dxExcludedNote() { return dxMixNotes().join(' '); }
@@ -3514,11 +3595,12 @@
     var key = JSON.stringify(open && open.map(function (x) { return x.ad + '|' + x.kind; }));
     if (st.key === key && Date.now() - st.at < VALUE_RESYNC) return;
     st.busy = true; st.key = key; st.at = Date.now();
-    var sid = storeId();
+    // السجل اللي الطلب رايح له: صاحب الحساب («كل حساب بمتجره»)، أو المتجر المفتوح لو الخادم لسه قبل التحديث (accountCall)
+    var recordOf = function () { return routed() ? ownerKeyOf(source) : storeId(); }, owner = recordOf();
     accountCall('episodes.sync', source, { open: open }).then(function (res) {
       st.busy = false;
-      // الرد لمتجر تاني (اتبدّل وهو ماشي — switchStore) مبيتحطش في سجل المتجر الجديد
-      if (!res || !Array.isArray(res.episodes) || sourceOf(platformOfSource(source)) !== source || sid !== storeId()) return;
+      // السجل اتغيّر وهو ماشي (حساب المتجر اتغيّر، أو المتجر اتبدّل والخادم قديم): الرد ده لسجل تاني
+      if (!res || !Array.isArray(res.episodes) || sourceOf(platformOfSource(source)) !== source || recordOf() !== owner) return;
       valueEpisodes[source] = res.episodes;
       valueDecide(source);
       valueLoadMoney(source);
@@ -4774,14 +4856,24 @@
   var settingsScope = '', settingsPending = {}, settingsDirty = false, settingsFormState = 'loading', settingsSaving = false, settingsCostCur = null;
   var settingsSaveBtn = document.getElementById('settingsSave');
   function settingsSources() { return PLATFORMS.map(sourceOf).filter(Boolean); }
+  // سجل صاحب الحساب («كل حساب بمتجره» — ٥ ديسمبر ٢٠٢٦: متجره أو سجل المستخدم الشخصي — setOf). سجل لسه موصلش (متجر اتضاف في الجلسة) =
+  // فاضي: الخانات على قيم البداية، والحفظ بيروح لصاحبه برضه
+  var EMPTY_SET = { all: {}, plat: {}, acct: {}, asked: false, prefs: {} };
+  function scopeBase(scope) { return setOf(scope) || EMPTY_SET; }
   // سجل الحساب نفسه لو موجود (مفتاح الحساب = المصدر)
-  function ownAcct(scope) { return userSet && userSet.acct && userSet.acct[scope] ? userSet.acct[scope] : null; }
+  function ownAcct(scope) { var b = scopeBase(scope); return b.acct && b.acct[scope] ? b.acct[scope] : null; }
   // عنده أرقام قديمة بتتورّث للحساب ده (إعدادات منصته، وإلا «كل حساباته») — عشان نقول إنها قيم بداية
   function inheritedAny(scope) {
     if (!userSet || !scope) return false;
-    var plat = userSet.plat ? userSet.plat[platformOfSource(scope)] : null;
-    var set = plat || userSet.all;
+    var b = scopeBase(scope), plat = b.plat ? b.plat[platformOfSource(scope)] : null;
+    var set = plat || b.all;
     return !!(set && Object.keys(set).length);
+  }
+  // دورك «مشاهد» في متجر الحساب: إعداداته بتتشاف من غير ما تتغيّر (الحساب الشخصي بيتعدّل دايماً)
+  function scopeReadOnly(scope) {
+    if (!routed()) return storeReadOnly();   // خادم قبل التحديث: زي ما كان (دورك في المتجر المفتوح)
+    var p = platformOfSource(scope || ''), s = scope ? ownerStoreOf(p, scope.slice(p.length + 1)) : null;
+    return !!s && s.role === 'viewer';
   }
   // اسم الحساب في التبويب (الاسم اللي في قائمة الحسابات، وإلا رقمه)
   function scopeName(scope) {
@@ -4805,11 +4897,11 @@
       }
       return copy;
     }
-    var p = platformOfSource(scope), cur = sourceCurrency(scope);
-    var plat = userSet.plat ? userSet.plat[p] : null;
+    var p = platformOfSource(scope), cur = sourceCurrency(scope), base = scopeBase(scope);
+    var plat = base.plat ? base.plat[p] : null;
     var out = JSON.parse(JSON.stringify(cur
-      ? PauseProofAlerts.settingsForAccount(userSet, p, cur, DX.pegRate, scope.slice(p.length + 1))
-      : (plat || userSet.all || {})));
+      ? PauseProofAlerts.settingsForAccount(base, p, cur, DX.pegRate, scope.slice(p.length + 1))
+      : (plat || base.all || {})));
     if (cur && out.maxCost) {
       // الحد المحوَّل بخانتين زي ما الحفظ بيخزّنه بالظبط (readSettingsForm) — من غير كده الخانة بتعرض ٩٫٣٧٥ والحفظ بيخلّيها ٩٫٣٨
       var conv = {};
@@ -4844,9 +4936,12 @@
         return '<button type="button" class="chip' + (s === scope ? ' active' : '') + '" data-settings-scope="' + esc(s) + '" aria-pressed="' + (s === scope) + '"' + unsaved + '>' +
           esc(PLATFORM_NAMES[platformOfSource(s)] + ' — ' + scopeName(s)) + (settingsPending[s] ? ' •<span class="sr-only"> ' + esc(t('settings.scope.unsaved')) + '</span>' : '') + '</button>';
       }).join('') + '</div>' : '';
-    var note = t('settings.scope.acctNote', { account: scopeName(scope), platform: PLATFORM_NAMES[platformOfSource(scope)] });
+    // فين بتتحفظ: متجر الحساب باسمه (فريقه كله بيشتغل بيها)، أو سجلك الشخصي لو الحساب مش تبع أي متجر من متاجرك (٥ ديسمبر ٢٠٢٦)
+    var sp = platformOfSource(scope), owner = routed() ? ownerStoreOf(sp, scope.slice(sp.length + 1)) : activeStore;
+    var note = owner ? t('settings.scope.acctNote', { account: scopeName(scope), platform: PLATFORM_NAMES[sp], store: owner.name || '—' })
+      : t('settings.scope.acctNoteMe', { account: scopeName(scope), platform: PLATFORM_NAMES[sp] });
     // قيم بداية موروثة: بنقولها صريح عشان مايفتكرش إنها محفوظة للحساب ده
-    var start = !ownAcct(scope) && inheritedAny(scope) ? '<p class="settings-where">' + esc(t('settings.scope.start')) + '</p>' : '';
+    var start = !ownAcct(scope) && inheritedAny(scope) ? '<p class="settings-where">' + esc(t(owner ? 'settings.scope.start' : 'settings.scope.startMe')) + '</p>' : '';
     return '<div class="settings-account">' + tabs + '<p class="settings-where">' + esc(note) + '</p>' + start + '</div>';
   }
 
@@ -4968,12 +5063,13 @@
       Object.keys(groups).map(function (g) {
         return '<fieldset class="settings-group"><legend>' + esc(g) + '</legend>' + groups[g].map(function (m) { return settingRow(m, current[m.key]); }).join('') + '</fieldset>';
       }).join('') + '</details>';
-    // المشاهد في المتجر (٢٧ نوفمبر ٢٠٢٦): بيشوف إعدادات المتجر من غير ما يغيّرها — الخانات مقفولة والحفظ كمان، والتنقل بين الحسابات شغال
-    var readOnly = storeReadOnly();
+    // المشاهد في المتجر (٢٧ نوفمبر ٢٠٢٦): بيشوف إعدادات المتجر من غير ما يغيّرها — الخانات مقفولة، والتنقل بين الحسابات شغال. من ٥ ديسمبر
+    // لكل تبويب حسب متجر حسابه (الحساب الشخصي بيتعدّل دايماً)، و«حفظ» بيفضل شغال لو فيه تعديل في تبويب تاني
+    var readOnly = scopeReadOnly(settingsScope);
     settingsForm.innerHTML = (readOnly ? '<p class="settings-where" role="note" data-settings-readonly>' + esc(t('team.readonly')) + '</p>' : '') +
       scopeHtml(settingsScope) + settingsCoreHtml(current) + costSectionHtml(scopeSources(settingsScope), current, set.maxCostCur) + advancedHtml;
     if (readOnly) {
-      settingsSaveBtn.disabled = true;
+      settingsSaveBtn.disabled = settingsSaving || !Object.keys(settingsPending).length;
       Array.prototype.forEach.call(settingsForm.querySelectorAll('input, select, textarea'), function (el) { el.disabled = true; });
     }
   }
@@ -5128,28 +5224,39 @@
     btn.disabled = on;
     btn.textContent = t(on ? 'settings.saving' : idleKey);
   }
-  // «حفظ»: التبويب الظاهر (بعد التحقق) وكل تبويب اتعدّل قبله، في طلب واحد بالمجموعات اللي اتغيّرت بس
+  // «حفظ»: التبويب الظاهر (بعد التحقق) وكل تبويب اتعدّل قبله، بالمجموعات اللي اتغيّرت بس. من ٥ ديسمبر ٢٠٢٦ («كل حساب بمتجره») طلب لكل سجل
+  // ورا بعض — حسابات متجرين أو حساب شخصي كل واحد في سجل صاحبه. سجل فشل: اللي اتحفظ قبله بيفضل محفوظ، والباقي فاضل في النافذة بعلامته «•»
+  // ومعاه سبب الفشل. تبويب «مشاهد» ظاهر مبيتحفظش (خاناته مقفولة)
   settingsSaveBtn.addEventListener('click', function () {
     if (settingsSaving || settingsFormState !== 'ready') return;
-    if (scopeSet(settingsScope)) {
+    if (scopeSet(settingsScope) && !scopeReadOnly(settingsScope)) {
       var set = scopeFromForm();
       if (!set) return;
       settingsPending[settingsScope] = set;
     }
-    var scopes = Object.keys(settingsPending), acct = {};
+    var scopes = Object.keys(settingsPending), groups = {};
     if (!scopes.length) return;
-    scopes.forEach(function (s) { acct[s] = settingsPending[s]; });
+    scopes.forEach(function (s) { var o = routed() ? ownerKeyOf(s) : ''; (groups[o] = groups[o] || {})[s] = settingsPending[s]; });
+    var owners = Object.keys(groups);
     setSaving(settingsSaveBtn, true, 'settings.save');
-    // شاف سؤال المستهدف هنا وسابه فاضي بقصد — نافذة أول مرة متسألهوش تاني على أي جهاز
-    writeUserSettings({ changes: { acct: acct }, asked: true }).then(function () {
-      setSaving(settingsSaveBtn, false, 'settings.save');
-      settingsPending = {};
-      settingsOverlay.classList.add('hidden');
-      render();
-    }, function (e) {
-      setSaving(settingsSaveBtn, false, 'settings.save');
-      settingsErrorEl.textContent = saveErrText(e);
-    });
+    (function next(i) {
+      if (i >= owners.length) {
+        setSaving(settingsSaveBtn, false, 'settings.save');
+        settingsPending = {};
+        settingsOverlay.classList.add('hidden');
+        render();
+        return;
+      }
+      // شاف سؤال المستهدف هنا وسابه فاضي بقصد — نافذة أول مرة متسألهوش تاني على أي جهاز
+      writeUserSettings({ changes: { acct: groups[owners[i]] }, asked: true }, owners[i]).then(function () {
+        Object.keys(groups[owners[i]]).forEach(function (s) { delete settingsPending[s]; });
+        next(i + 1);
+      }, function (e) {
+        setSaving(settingsSaveBtn, false, 'settings.save');
+        if (i > 0) { renderSettingsForm(); render(); }
+        settingsErrorEl.textContent = saveErrText(e);
+      });
+    })(0);
   });
 
   // ---------- نافذة أول مرة: ضبط التنبيهات على أهداف المتجر ----------
@@ -5197,8 +5304,13 @@
     if (showSettingsErrors(r, welcomeErrorEl)) return;
     // الخانتين فاضيين = «لاحقاً» بس (حكم الربح بيستنى)
     var goals = r.values.roasTarget != null ? { roasTarget: r.values.roasTarget } : null;
+    // «لكل حساباتك الإعلانية كبداية» (welcome.scope): الهدف للمتجر المفتوح، ولسجلك الشخصي كمان — الحسابات اللي مش تبع أي متجر من متاجرك
+    // («كل حساب بمتجره» — ٥ ديسمبر ٢٠٢٦) — لو مالوش هدف. من غير متجر: الشخصي بس. فشل الشخصي بعد ما المتجر اتحفظ مبيوقفش النافذة
+    var toMe = !!goals && !!activeStore && routed() && (!ownerSets.me || PauseProofAlerts.mergeSettings(ownerSets.me.all).roasTarget == null);
     setSaving(welcomeSaveBtn, true, 'welcome.save');
-    writeUserSettings(goals ? { goals: goals, asked: true } : { asked: true }).then(function () {
+    writeUserSettings(goals ? { goals: goals, asked: true } : { asked: true }, activeStore || !routed() ? null : 'me').then(function () {
+      return toMe ? writeUserSettings({ goals: goals }, 'me').then(function () {}, function () {}) : null;
+    }).then(function () {
       setSaving(welcomeSaveBtn, false, 'welcome.save');
       closeWelcome();
       render();

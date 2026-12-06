@@ -105,15 +105,19 @@ const GET = { method: 'GET' };
 const PATCH = (body: unknown) => ({ method: 'PATCH', headers: { 'prefer': 'return=minimal' }, body: JSON.stringify(body) });
 
 // السجل للمتجر كله من ٢٧ نوفمبر ٢٠٢٦ (المتجر وفريقه — stores.ts): اللي يفتح الأداة من الفريق (أي دور) بيسجّل في سجل المتجر اللي فاتحه، فصاحب
-// المتجر بيشوف اللي عمله فريقه بعد التنبيه. user_id = مين سجّلها. body.store = المتجر (من غيره: أول متجر ليه — الصفحات القديمة)
+// المتجر بيشوف اللي عمله فريقه بعد التنبيه. user_id = مين سجّلها. body.store = المتجر (من غيره: أول متجر ليه — الصفحات القديمة).
+// ومن ٥ ديسمبر ٢٠٢٦ («كل حساب بمتجره» — المنتقي بيعرض كل الحسابات): body.personal = حساب مش تبع أي متجر من متاجر المستخدم، سجله باسمه هو
+// (store_id فاضي) — بنفس إثبات الوصول من المنصة. محتاج ترحيل 20261205… (المشغّل اللي كان بيربط أي صف من غير متجر بأقدم متجر للمستخدم اتشال)
 export async function handleEpisodes(action: string, body: any, userId: string, origin: string | null): Promise<Response> {
   if (typeof userId !== 'string' || !USER_ID.test(userId)) return reply(401, { error: 'login', code: 'LOGIN' }, origin);
-  const store = await storeFor(userId, body && body.store);
-  if (!store) return reply(404, { error: 'store' }, origin);
+  const personal = !!body && body.personal === true;
+  if (personal && body.store != null) return reply(400, { error: 'store' }, origin);
+  const store = personal ? null : await storeFor(userId, body && body.store);
+  if (!personal && !store) return reply(404, { error: 'store' }, origin);
   // الإثبات: مفتاح صاحب الطلب في المنصة بيوصل للحساب، أو — من غير مفتاح والمتجر مربوط في المنصة (connect.ts — المرحلة ٢) — العضو بيقرا
   // الحساب ده أصلاً عن طريق ربط المتجر، فسجله من حقه (الحساب لازم يكون حساب المتجر — تحت)
   let acc: { platform: string; id: string };
-  if (body && body.platformToken == null && LINK_PLATFORMS.indexOf(body.platform) > -1 && typeof body.accountId === 'string' &&
+  if (store && body && body.platformToken == null && LINK_PLATFORMS.indexOf(body.platform) > -1 && typeof body.accountId === 'string' &&
       /^[A-Za-z0-9_-]{1,64}$/.test(body.accountId) && (await hasLink(store.id, body.platform))) {
     acc = { platform: body.platform, id: body.accountId };
   } else {
@@ -122,8 +126,9 @@ export async function handleEpisodes(action: string, body: any, userId: string, 
     acc = v;
   }
   // حساب المتجر في المنصة بس («مثل ثندر» — ٢٨ نوفمبر ٢٠٢٦): حساب متجر تاني عند عضو مبيتسجّلش في سجل المتجر ده ولا بيتقري منه
-  if ((await storeAccounts(store.id))[acc.platform] !== acc.id) return reply(409, { error: 'account' }, origin);
-  const base = 'alert_episodes?store_id=eq.' + store.id + '&platform=eq.' + acc.platform + '&account_id=eq.' + encodeURIComponent(acc.id);
+  if (store && (await storeAccounts(store.id))[acc.platform] !== acc.id) return reply(409, { error: 'account' }, origin);
+  const base = 'alert_episodes?' + (store ? 'store_id=eq.' + store.id : 'store_id=is.null&user_id=eq.' + userId) +
+    '&platform=eq.' + acc.platform + '&account_id=eq.' + encodeURIComponent(acc.id);
   const now = new Date().toISOString();
 
   if (action === 'episodes.sync') {
@@ -139,7 +144,7 @@ export async function handleEpisodes(action: string, body: any, userId: string, 
       for (const ids of chunks(still)) await db(base + '&id=in.(' + ids.join(',') + ')', PATCH({ last_seen_at: now }));
       for (const ids of chunks(gone)) await db(base + '&id=in.(' + ids.join(',') + ')', PATCH({ ended_at: now }));
       const fresh = open.filter((x) => !have[x.ad + '|' + x.kind]).map((x) => {
-        const row: Record<string, unknown> = { store_id: store.id, user_id: userId, platform: acc.platform, account_id: acc.id, ad_id: x.ad, kind: x.kind };
+        const row: Record<string, unknown> = { store_id: store ? store.id : null, user_id: userId, platform: acc.platform, account_id: acc.id, ad_id: x.ad, kind: x.kind };
         if (x.cur) row.amount_currency = x.cur;
         return row;
       });

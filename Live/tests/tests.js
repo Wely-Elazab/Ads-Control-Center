@@ -5532,26 +5532,38 @@
         ok(help.indexOf('البريد الإلكتروني الذي تدخل به إلى Google Ads') === -1, 'the guide no longer lists the removed Google Ads email');
       });
     });
-    // الدفعة ٢ (٣٠ نوفمبر ٢٠٢٦ — Live/audit/2026-11-30-owner-texts-2-team.md): نصوص بقت غلط بعد المتجر وربطه — الإعدادات بتتحفظ للمتجر
-    // (settings.ts: المالك والمدير بيغيّروا، والمشاهد بيشوف)، والعضو بيشوف الأرقام بربط المتجر، والملخص بالبريد لـ Google كمان (٤ب)
-    testAsync('الفريق والإعدادات: الإعدادات للمتجر مش «لحسابك»، والعضو بيشوف الأرقام بربط المتجر، وGoogle في البريد — في الأداة والدعوة والدليل والشروط', function () {
+    // الدفعة ٢ (٣٠ نوفمبر ٢٠٢٦ — Live/audit/2026-11-30-owner-texts-2-team.md): نصوص بقت غلط بعد المتجر — الإعدادات بتتحفظ للمتجر (settings.ts:
+    // المالك والمدير بيغيّروا، والمشاهد بيشوف). ومن ٥ ديسمبر ٢٠٢٦ (ربط المتجر اتشال، و«كل حساب بمتجره» — Live/audit/2026-12-05-remove-store-link-plan.md):
+    // الإعدادات لمتجر الحساب باسمه أو للمستخدم وحده، والعضو بيشوف الأرقام بصلاحيته هو على المنصة، ومفيش ملخص Google بالبريد بربط المتجر
+    testAsync('الفريق والإعدادات: الإعدادات لمتجر الحساب باسمه أو لك وحدك، والعضو بصلاحيته على المنصة، ومفيش وعود بربط المتجر — في الأداة والدعوة والدليل والشروط والصفحة الرئيسية', function () {
       withLang('ar', function () {
-        ok(t('settings.scope.acctNote', { account: 'A', platform: 'Meta' }).indexOf('ونحفظها للمتجر') > -1 && t('settings.scope.acctNote', { account: 'A', platform: 'Meta' }).indexOf('لحسابك في الأداة') < 0, 'saved to the store');
-        ok(/المالك والمدير يغيّرونها/.test(t('settings.scope.acctNote', { account: 'A', platform: 'Meta' })), 'who changes them');
+        var note = t('settings.scope.acctNote', { account: 'A', platform: 'Meta', store: 'متجر أ' });
+        ok(note.indexOf('ونحفظها لمتجر «متجر أ»') > -1 && note.indexOf('لحسابك في الأداة') < 0, 'saved to the account\'s store, by name');
+        ok(/المالك والمدير يغيّرونها/.test(note), 'who changes them');
+        ok(/فنحفظها لك أنت بس/.test(t('settings.scope.acctNoteMe', { account: 'A', platform: 'Meta' })) && /إعداداتك السابقة/.test(t('settings.scope.startMe')), 'an account outside your stores: yours alone');
         ok(t('settings.advanced').indexOf('مسؤول الإعلانات') < 0, 'the advanced button is for everyone');
-        ok(/مباشرة في المنصات المربوط فيها المتجر/.test(t('team.invite.help')), 'figures through the store connection (tool)');
+        ok(/بصلاحيته هو على المنصة/.test(t('team.invite.help')) && t('team.invite.help').indexOf('المربوط') < 0, 'figures through the member\'s own access (tool)');
+        ok(t('team.accounts.help').indexOf('على هذه الحسابات بس') < 0 && /أول القائمة/.test(t('team.accounts.help')), 'the store accounts come first, not only');
+        ok(/ألغها من المنصة نفسها/.test(t('team.removed')), 'a removed member: platform access ends on the platform');
         ok(t('hero.pilot').indexOf('لعملاء') < 0 && /لأصحاب المتاجر/.test(t('hero.pilot')), 'pilot note for store owners');
       });
       withLang('en', function () {
-        ok(/saved to the store/.test(t('settings.scope.acctNote', { account: 'A', platform: 'Meta' })) && !/ad manager/.test(t('settings.advanced')), 'English too');
+        ok(/saved to the "S" store/.test(t('settings.scope.acctNote', { account: 'A', platform: 'Meta', store: 'S' })) && !/ad manager/.test(t('settings.advanced')), 'English too');
+        ok(/for you alone/.test(t('settings.scope.acctNoteMe', { account: 'A', platform: 'Meta' })) && t('team.invite.help').indexOf('connected to') < 0, 'English: yours alone, no store connection');
       });
-      return Promise.all(['/invite.html', '/help.html', '/terms.html'].map(getText)).then(function (pages) {
+      return Promise.all(['/invite.html', '/help.html', '/terms.html', '/home.html'].map(getText)).then(function (pages) {
         var strip = function (html) { return parse(html.replace(/<!--[\s\S]*?-->/g, '')).body.textContent.replace(/\s+/g, ' '); };
-        var invite = strip(pages[0]), help = strip(pages[1]), terms = strip(pages[2]);
-        ok(invite.indexOf('حسابات المنصات التي لديك') < 0 && (invite.match(/وتشوف أرقام إعلاناته مباشرة في المنصات المربوط فيها المتجر/g) || []).length === 2, 'invite page: both roles');
-        ok(help.indexOf('لمسؤول الإعلانات') < 0 && help.indexOf('ولا يراها غيرك') < 0 && help.indexOf('وما يشوفها غيرك') < 0 && help.indexOf('ونحفظ الإعدادات للمتجر') > -1, 'help: settings belong to the store');
-        ok(help.indexOf('وتُضاف Google قريباً') < 0 && help.indexOf('ولحساب Google Ads بعد ربط المتجر به') > -1, 'help: Google in the email summary');
-        ok(terms.indexOf('ولحساب Google Ads عن طريق ربط المتجر') > -1 && terms.indexOf('for your Google Ads account through the store\'s connection') > -1, 'terms: Google in the email summary');
+        var invite = strip(pages[0]), help = strip(pages[1]), terms = strip(pages[2]), home = strip(pages[3]);
+        ok(invite.indexOf('حسابات المنصات التي لديك') < 0 && invite.indexOf('المربوط فيها') < 0 && invite.indexOf('connected to') < 0 &&
+          (invite.match(/وتشوف أرقام إعلاناته بصلاحيتك أنت على المنصة/g) || []).length === 2, 'invite page: both roles, their own access');
+        ok(help.indexOf('لمسؤول الإعلانات') < 0 && help.indexOf('ولا يراها غيرك') < 0 && help.indexOf('وما يشوفها غيرك') < 0 && help.indexOf('ونحفظ الإعدادات للمتجر') > -1 &&
+          help.indexOf('فنحفظ إعداداته لك أنت بس') > -1, 'help: the store\'s settings, and an account outside your stores');
+        ok(help.indexOf('بعد ربط المتجر به') < 0 && help.indexOf('once the store is connected') < 0 && help.indexOf('ومتاح لحسابات Meta وSnapchat.') > -1, 'help: no Google email through a store connection');
+        ok(help.indexOf('summary, email and schedule') > -1, 'help: each teammate has their own schedule (the settings follow the account)');
+        ok(terms.indexOf('ربط المتجر') < 0 && terms.indexOf('store\'s connection') < 0, 'terms: no store connection');
+        ok(home.indexOf('بدون ما يحتاجون صلاحية') < 0 && home.indexOf('no platform access needed') < 0 && home.indexOf('اربط متجرك بكل منصة') < 0 &&
+          home.indexOf('Connect your store to each platform') < 0 && home.indexOf('حساباته بس') < 0, 'home: no store-connection promises');
+        ok(home.indexOf('فتلغيها من المنصة نفسها') > -1 && home.indexOf('is removed on the platform itself') > -1, 'home: where a removed member\'s platform access ends');
       });
     });
     // ---------- صفحة الدخول (login.html + js/login.js) — التدقيق الشامل ١٣ نوفمبر ٢٠٢٦ (٦٧): الصفحة نفسها مكانش ليها أي اختبار ----------
@@ -6566,8 +6578,9 @@
         ok(tab('meta:act_1') && tab('snapchat:abc-1') && !tab('google:1'), 'a tab per connected ad account');
         ok(tab('meta:act_1').classList.contains('active'), 'the account of the first connected platform by default');
         eq(inp('roasTarget').value, '4', 'the previous numbers as starting values');
-        ok(settingsForm.textContent.indexOf(t('settings.scope.start')) > -1, 'says they are starting values until the first save');
-        ok(settingsForm.textContent.indexOf(t('settings.scope.acctNote', { account: 'act_1', platform: PLATFORM_NAMES.meta })) > -1, 'says these settings are for this account alone');
+        // من غير متجر الحساب مش تبع أي متجر من متاجرك، فإعداداته لك وحدك («كل حساب بمتجره» — ٥ ديسمبر ٢٠٢٦)
+        ok(settingsForm.textContent.indexOf(t('settings.scope.startMe')) > -1, 'says they are starting values until the first save');
+        ok(settingsForm.textContent.indexOf(t('settings.scope.acctNoteMe', { account: 'act_1', platform: PLATFORM_NAMES.meta })) > -1, 'says these settings are for this account alone');
         ok(!settingsForm.querySelector('[data-settings-custom]') && !settingsForm.querySelector('[data-settings-uncustom]'), 'no «customize» step any more');
         // رأس النافذة كان لسه «لهذا الحساب الإعلاني وحده» بعد ما الإعدادات بقت لكل مستخدم (اتشاف حياً ٣١ أكتوبر)
         ok(document.querySelector('#settingsOverlay .expand-sub').textContent.indexOf('لهذا الحساب الإعلاني') < 0, 'the window header does not claim it is only this account');
@@ -6590,11 +6603,11 @@
         }).then(function () {
           // جهاز تاني حفظ لحساب Snapchat بعد ما النافذة دي اتفتحت (الصفحة دي متعرفش)
           srv.rec.acct['snapchat:abc-1'] = { roasTarget: 9 };
-          ok(settingsForm.textContent.indexOf(t('settings.scope.start')) > -1, 'Meta still on the starting values');
+          ok(settingsForm.textContent.indexOf(t('settings.scope.startMe')) > -1, 'Meta still on the starting values');
           typeIn(inp('roasTarget'), '6');
           tab('snapchat:abc-1').click();
           ok(document.activeElement === tab('snapchat:abc-1'), 'focus stays on the chosen tab');
-          ok(settingsForm.textContent.indexOf(t('settings.scope.start')) < 0, 'an account with its own record: not called starting values');
+          ok(settingsForm.textContent.indexOf(t('settings.scope.startMe')) < 0, 'an account with its own record: not called starting values');
           tab('meta:act_1').click();
           eq(inp('roasTarget').value, '6', 'what was typed stays when switching tabs');
           ok(tab('meta:act_1').textContent.indexOf('•') > -1, 'and the tab is marked unsaved');
@@ -16110,35 +16123,50 @@
       } finally { AuthLogin.read = prevRead; }
     });
 
-    // حسابات المتجر («مثل ثندر» — قرارات صاحب المنتج ٢٨ نوفمبر ٢٠٢٦): حساب واحد لكل منصة، المالك بس بيختاره، وجوّه المتجر الكل بيشتغل عليه بس
+    // حسابات المتجر («مثل ثندر» — قرارات صاحب المنتج ٢٨ نوفمبر ٢٠٢٦): حساب واحد لكل منصة، المالك بس بيختاره. ومن ٥ ديسمبر ٢٠٢٦ (صاحب المنتج: «لا تمنع
+    // ظهور باقي الحسابات الاعلانية من قائمة الحسابات الاعلانية لكل منصة او حتى النقر عليها لاختيار حساب او ايقاف عرضه») المنتقي بيعرض كل الحسابات،
+    // وحساب المتجر أولها بعلامة، والاختيار حر
     function keepAccounts() {
       var o = { opts: Object.assign({}, platformOptions), act: Object.assign({}, activeSources), last: Object.assign({}, lastAccounts),
-        load: window.loadSource, tok: window.platformTokenOf };
+        load: window.loadSource, tok: window.platformTokenOf, drop: window.deselectAccount, pull: window.pullUserSettings };
       return function () {
-        activeStore = null; storeList = []; storeCanCreate = false; teamData = null; teamNote = ''; storeFilling = {};
+        activeStore = null; storeList = []; storeCanCreate = false; teamData = null; teamNote = ''; storeFilling = {}; storeOpening = {};
         Object.keys(platformOptions).forEach(function (k) { delete platformOptions[k]; }); Object.assign(platformOptions, o.opts);
         Object.keys(activeSources).forEach(function (k) { delete activeSources[k]; }); Object.assign(activeSources, o.act);
         Object.keys(lastAccounts).forEach(function (k) { delete lastAccounts[k]; }); Object.assign(lastAccounts, o.last);
-        window.loadSource = o.load; window.platformTokenOf = o.tok;
+        window.loadSource = o.load; window.platformTokenOf = o.tok; window.deselectAccount = o.drop; window.pullUserSettings = o.pull;
         renderAccountPicker();
       };
     }
-    test('حسابات المتجر: المنتقي جوّه المتجر بيعرض حساب المتجر بس، والمالك يختار للمنصة اللي مالهاش، وغيره مفيش — ومن غير متجر زي قبل', function () {
+    test('حسابات المتجر: المنتقي بيعرض كل الحسابات وحساب المتجر المفتوح أولها بعلامة «حساب المتجر» — للمالك والعضو، والحساب المش ظاهر مبيخفيش الباقي — ومن غير متجر زي قبل', function () {
       var restore = keepAccounts();
+      var ids = function (p) { return storeOptions(p).map(function (o) { return o.value; }); };
       try {
         platformOptions.meta = [{ value: 'act_1', label: 'Meta — One' }, { value: 'act_2', label: 'Meta — Two' }];
         platformOptions.snapchat = [{ value: 'sn1', label: 'Snapchat — Snap' }];
         delete platformOptions.google; delete platformOptions.tiktok;
         activeStore = null;
-        eq([storeOptions('meta').length, storeOptions('snapchat').length], [2, 1], 'no store known: all, like before');
+        eq([ids('meta'), ids('snapchat')], [['act_1', 'act_2'], ['sn1']], 'no store known: all, like before');
         activeStore = { id: S1, name: 'متجر أ', role: 'owner', accounts: { meta: 'act_2' } }; storeList = [activeStore];
-        eq([storeOptions('meta').map(function (o) { return o.value; }), storeOptions('snapchat').length], [['act_2'], 1], 'the store account only; a platform with none: the owner picks from all');
-        activeStore.role = 'manager';
-        eq([storeOptions('meta').length, storeOptions('snapchat').length], [1, 0], 'a member: the store account, and nothing where the owner has not chosen');
+        eq([ids('meta'), ids('snapchat')], [['act_2', 'act_1'], ['sn1']], 'all accounts, the store one first; a platform with none: all as they are');
+        activeStore.role = 'viewer';
+        eq([ids('meta'), ids('snapchat')], [['act_2', 'act_1'], ['sn1']], 'a member sees all his own accounts too (was: the store account only)');
         activeStore.accounts = { meta: 'act_9' };
-        eq(storeOptions('meta').length, 0, 'the store account not visible to this login: nothing');
+        eq(ids('meta'), ['act_1', 'act_2'], 'the store account not visible to this login: his accounts, none hidden');
+        // العلامة على صف حساب المتجر بس، وفي الاسم المقروء كمان
+        activeStore.role = 'owner'; activeStore.accounts = { meta: 'act_2' }; activeSources.meta = 'act_1';
+        renderAccountPicker();
+        document.getElementById('acctPickBtn').click();
+        var rows = document.querySelectorAll('#acctList [data-acct-plat="meta"]');
+        eq([rows[0].getAttribute('data-acct-id'), rows[1].getAttribute('data-acct-id')], ['act_2', 'act_1'], 'the store account is the first row');
+        var mark = rows[0].querySelector('.acct-store-mark');
+        ok(mark && mark.textContent === t('acct.storeMark') && !rows[1].querySelector('.acct-store-mark'), 'the mark on it only');
+        ok(/ — حساب المتجر$/.test(rows[0].getAttribute('aria-label')) && rows[1].getAttribute('aria-label').indexOf('حساب المتجر') < 0, 'and in the read name');
+        eq([withLang('ar', function () { return t('acct.storeMark'); }), withLang('en', function () { return t('acct.storeMark'); })], ['حساب المتجر', 'Store account'], 'the wording');
+        ok(!document.querySelector('#acctPanel .acct-tip-store') && !document.querySelector('#acctPanel .acct-tip').hidden, 'one hint for everyone (select / press again to clear)');
+        document.getElementById('acctDone').click();
         // مع أكتر من متجر: الزرار بيبدأ باسم المتجر واللوحة فيها اختياره
-        activeStore.role = 'owner'; activeStore.accounts = { meta: 'act_1', snapchat: 'sn1' };
+        activeStore.accounts = { meta: 'act_1', snapchat: 'sn1' };
         storeList = [activeStore, { id: S2, name: 'متجر ب', role: 'owner', accounts: {} }];
         activeSources.meta = 'act_1'; activeSources.snapchat = 'sn1';
         renderAccountPicker();
@@ -16152,9 +16180,10 @@
       } finally { restore(); }
     });
 
-    testAsync('حسابات المتجر: الحساب المفتوح بيتبع حساب المتجر — بيتحمّل لو مختلف، وبيختفي لو العضو مش شايفه، ومتجر المالك الأول بياخد المفتوح، والتاني لأ', function () {
-      var restore = keepAccounts(), asked = [];
+    testAsync('حسابات المتجر: الاختيار حر — المفتوح مبيتغيّرش لوحده، وجهاز جديد بيفضّل حساب المتجر، ومتجر المالك الأول بياخد المفتوح والتاني لأ، والضغط في منصة مالهاش حساب بيختاره', function () {
+      var restore = keepAccounts(), asked = [], dropped = [];
       window.loadSource = function (p, id) { asked.push([p, id]); activeSources[p] = id; };
+      window.deselectAccount = function (p) { dropped.push(p); delete activeSources[p]; };
       window.platformTokenOf = function () { return 'tok_abcdefghijklmnopqrstuvwxyz'; };
       platformOptions.meta = [{ value: 'act_1', label: 'Meta — One' }, { value: 'act_2', label: 'Meta — Two' }];
       delete platformOptions.google; delete platformOptions.snapchat; delete platformOptions.tiktok;
@@ -16162,35 +16191,44 @@
         'store.account': function (b) { return { ok: true, accounts: { meta: b.accountId } }; },
         'usettings.get': { settings: { all: {} } }
       }, function (calls) {
-        // ١) حساب المتجر مش هو المفتوح: بيتحمّل، وبيبقى المحفوظ للمنصة
+        // ١) حساب المتجر مش هو المفتوح: مفيش فرض (كان بيتحمّل لوحده ويبقى المحفوظ — ٢٨ نوفمبر)
         activeStore = { id: S1, name: 'أ', role: 'owner', accounts: { meta: 'act_2' } }; storeList = [activeStore];
-        activeSources.meta = 'act_1';
+        activeSources.meta = 'act_1'; lastAccounts.meta = 'act_1';
         syncStoreAccounts();
-        eq([asked, lastAccounts.meta], [[['meta', 'act_2']], 'act_2'], 'the store account is opened and remembered');
-        // ٢) عضو مش شايف حساب المتجر: المنصة بتختفي
-        activeStore.role = 'viewer'; activeStore.accounts = { meta: 'act_9' }; activeSources.meta = 'act_1';
+        eq([asked, dropped, activeSources.meta, lastAccounts.meta], [[], [], 'act_1', 'act_1'], 'no forcing: the open account and the saved one stay');
+        // ٢) عضو مش شايف حساب المتجر: حسابه المفتوح بيفضل (كان بيختفي)
+        activeStore.role = 'viewer'; activeStore.accounts = { meta: 'act_9' };
         syncStoreAccounts();
-        eq(activeSources.meta, undefined, 'not visible to the member: nothing shown');
-        // والعضو مبيبعتش اختيار حساب للمتجر حتى لو اتطلب منه (الخادم بيرفض كمان — المالك بس)
+        eq([dropped, activeSources.meta], [[], 'act_1'], 'not visible to the member: his account stays');
         var sentBefore = calls.length;
         chooseStoreAccount('meta', 'act_1');
         eq(calls.length, sentBefore, 'a member never sends a store account');
-        // ٣) متجر المالك الأول من غير حساب في المنصة: المفتوح بيبقى حساب المتجر (طلب للخادم بإثبات المنصة)
-        activeStore.role = 'owner'; activeStore.accounts = {}; activeSources.meta = 'act_1';
+        // ٣) جهاز جديد (مفيش حساب محفوظ للمنصة): أول ما قايمتها توصل بيتفتح حساب المتجر لو ظاهر (core.js pickAccount)
+        activeStore.accounts = { meta: 'act_2' };
+        delete lastAccounts.meta;
+        eq(pickAccount('meta', [{ id: 'act_1' }, { id: 'act_2' }], null), 'act_2', 'nothing saved: the store account');
+        lastAccounts.meta = 'act_1';
+        eq(pickAccount('meta', [{ id: 'act_1' }, { id: 'act_2' }], null), 'act_1', 'the saved one (or the opened link) wins');
+        activeStore.accounts = { meta: 'act_9' }; delete lastAccounts.meta;
+        eq(pickAccount('meta', [{ id: 'act_1' }, { id: 'act_2' }], function (a) { return a.id === 'act_2'; }), 'act_2', 'not visible: the first active, as before');
+        activeStore = null;
+        eq(pickAccount('meta', [{ id: 'act_1' }, { id: 'act_2' }], null), 'act_1', 'no store: as before');
+        // ٤) متجر المالك الأول من غير حساب في المنصة: المفتوح بيبقى حساب المتجر (طلب للخادم بإثبات المنصة) — مرة واحدة
+        activeStore = { id: S1, name: 'أ', role: 'owner', accounts: {} }; storeList = [activeStore]; activeSources.meta = 'act_1';
         syncStoreAccounts();
         syncStoreAccounts();
         var sent = calls.filter(function (c) { return c.action === 'store.account'; });
         eq(sent.length, 1, 'once, even if asked again while it is on its way');
         eq([sent[0].store, sent[0].platform, sent[0].accountId, !!sent[0].platformToken], [S1, 'meta', 'act_1', true], 'auto-filled from the open account');
         return tick().then(tick).then(function () {
-          eq(activeStore.accounts, { meta: 'act_1' }, 'the store has it now');
-          // ٤) متجر تاني للمالك من غير حساب: مفيش حساب يتعرض لحد ما يختار، ومفيش تعبئة
+          eq([activeStore.accounts, activeSources.meta], [{ meta: 'act_1' }, 'act_1'], 'the store has it now');
+          // ٥) متجر تاني للمالك من غير حساب: مفيش تعبئة لوحدها، والمفتوح بيفضل (كان بيختفي)
           var second = { id: S2, name: 'ب', role: 'owner', accounts: {} };
           storeList = [activeStore, second]; activeStore = second; activeSources.meta = 'act_1';
           var before = calls.length;
           syncStoreAccounts();
-          eq([activeSources.meta, calls.length], [undefined, before], 'a second store: nothing shown, nothing chosen for it');
-          // ...وأول ما المالك يختار من المنتقي، الاختيار بيبقى حساب المتجر التاني
+          eq([activeSources.meta, calls.length, dropped], ['act_1', before, []], 'a second store: nothing chosen for it, nothing cleared');
+          // ...وأول ما المالك يختار من المنتقي في منصة مالهاش حساب في المتجر ده، الاختيار بيبقى حساب المتجر التاني
           renderAccountPicker();
           document.getElementById('acctPickBtn').click();
           document.querySelector('#acctList [data-acct-id="act_2"]').click();
@@ -16201,46 +16239,233 @@
         });
       }).then(restore, function (e) { restore(); throw e; });
     });
-    // الملاحظة ١٣٥ (٥ ديسمبر ٢٠٢٦، اتشافت حياً ٣٠ نوفمبر): جوّه المتجر الضغط على حساب المتجر المفتوح كان بيلغيه (أرقامه بتختفي)، وبعد لحظة
-    // syncStoreAccounts بيرجّعه ويحمّله كله من الأول — والتلميح بيوعد «اضغط عليه مرة أخرى لإلغاء اختياره»
-    test('حسابات المتجر: حساب المتجر المفتوح ثابت في المنتقي — الضغط مبيلغيهوش ومبيحمّلهوش تاني، والتلميح مختفي جوّه المتجر بس', function () {
-      var restore = keepAccounts(), asked = [], dropped = [], realDrop = window.deselectAccount;
+
+    // التبديل الصريح لمتجر بيفتح حساباته مرة واحدة (الحساب المفتوح مبيتغيّرش لوحده غير كده)، وحساب المتجر بيتلغي اختياره زي أي حساب — كان ثابت
+    // (الملاحظة ١٣٥، ٥ ديسمبر ٢٠٢٦ الصبح) لأن المزامنة كانت بترجّعه
+    testAsync('حسابات المتجر: التبديل الصريح بيفتح حسابات المتجر الجديد مرة واحدة (والمنصة اللي مالهاش حساب ظاهر بيتلغي اختيارها)، وحساب المتجر بيتلغي اختياره زي أي حساب', function () {
+      var restore = keepAccounts(), asked = [], dropped = [];
       window.loadSource = function (p, id) { asked.push([p, id]); activeSources[p] = id; };
       window.deselectAccount = function (p) { dropped.push(p); delete activeSources[p]; };
       var row = function (id) { return document.querySelector('#acctList [data-acct-id="' + id + '"]'); };
-      var tip = function () { return document.querySelector('#acctPanel .acct-tip'); };
-      var storeTip = function () { return document.querySelector('#acctPanel .acct-tip-store'); };
-      try {
-        platformOptions.meta = [{ value: 'act_1', label: 'Meta — One' }, { value: 'act_2', label: 'Meta — Two' }];
-        delete platformOptions.google; delete platformOptions.snapchat; delete platformOptions.tiktok;
-        activeStore = { id: S1, name: 'متجر أ', role: 'owner', accounts: { meta: 'act_2' } }; storeList = [activeStore];
+      platformOptions.meta = [{ value: 'act_1', label: 'Meta — One' }, { value: 'act_2', label: 'Meta — Two' }];
+      platformOptions.snapchat = [{ value: 'sn1', label: 'Snapchat — Snap' }];
+      platformOptions.google = [{ value: '111', label: 'Google Ads — G' }];
+      delete platformOptions.tiktok;
+      return withStores({ 'usettings.get': { settings: { all: {} } }, 'store.team': { role: 'owner', people: [] } }, function () {
+        var a = { id: S1, name: 'أ', role: 'owner', accounts: { meta: 'act_1', snapchat: 'sn1' } };
+        var b = { id: S2, name: 'ب', role: 'owner', accounts: { meta: 'act_2', snapchat: 'sn9' } };
+        storeList = [a, b]; activeStore = a;
+        activeSources.meta = 'act_1'; activeSources.snapchat = 'sn1'; activeSources.google = '111';
+        switchStore(S2);
+        eq(asked, [['meta', 'act_2']], 'the new store\'s Meta account opens');
+        eq(dropped.slice().sort(), ['google', 'snapchat'], 'Snapchat (its account not visible to you) and Google (none) are cleared');
+        // بعدها الاختيار حر
+        asked.length = 0; dropped.length = 0;
+        activeSources.meta = 'act_1';
+        syncStoreAccounts();
+        eq([asked, dropped, activeSources.meta], [[], [], 'act_1'], 'after the switch: free');
+        // حساب المتجر المفتوح: الضغط عليه بيلغي اختياره (مفيش aria-disabled)، والضغط تاني بيفتحه
         activeSources.meta = 'act_2';
         renderAccountPicker();
         document.getElementById('acctPickBtn').click();
-        eq([row('act_2').getAttribute('aria-checked'), row('act_2').getAttribute('aria-disabled'), tip().hidden], ['true', 'true', true], 'selected, fixed, no deselect hint');
-        // ومكانه تلميح المتجر المعتمد (٥ ديسمبر ٢٠٢٦)
-        eq([storeTip().hidden, storeTip().textContent], [false, t('acct.tip.store')], 'the store hint instead');
-        ok(/هذه حسابات متجرك، ويغيّرها المالك من «المتجر وفريقه» في الإعدادات/.test(withLang('ar', function () { return t('acct.tip.store'); })), 'the approved wording');
+        eq([row('act_2').getAttribute('aria-checked'), row('act_2').getAttribute('aria-disabled')], ['true', null], 'selected, and an ordinary checkbox');
         row('act_2').click();
-        eq([dropped, asked, activeSources.meta], [[], [], 'act_2'], 'no deselect and no reload');
-        ok(row('act_2') && row('act_2').getAttribute('aria-checked') === 'true', 'still selected');
-        // حساب المتجر لسه مش مفتوح (بيتحمّل): مش ثابت، والضغط بيفتحه
-        delete activeSources.meta;
-        renderAccountList();
-        eq(row('act_2').getAttribute('aria-disabled'), null, 'not open yet: not fixed');
+        eq([dropped, activeSources.meta], [['meta'], undefined], 'pressing it again clears it');
+        syncStoreAccounts();
+        eq([asked, activeSources.meta], [[], undefined], 'and nothing brings it back');
         row('act_2').click();
-        eq([asked, activeSources.meta], [[['meta', 'act_2']], 'act_2'], 'pressing opens it');
-        // الحساب اللي مش هو حساب المتجر بيتفتح عادي (العضو مبيشوفوش أصلاً — storeOptions)، ومن غير متجر الإلغاء زي ٢ نوفمبر
-        activeStore = null; storeList = [];
-        renderAccountList();
-        eq([row('act_2').getAttribute('aria-disabled'), tip().hidden, storeTip().hidden], [null, false, true], 'no store: a normal checkbox and its hint');
-        row('act_2').click();
-        eq([dropped, activeSources.meta], [['meta'], undefined], 'no store: pressing again clears it, as before');
-      } finally {
+        eq([asked, activeSources.meta], [[['meta', 'act_2']], 'act_2'], 'pressing it opens it');
         document.getElementById('acctDone').click();
-        window.deselectAccount = realDrop;
-        restore();
-      }
+        return tick();
+      }).then(restore, function (e) { restore(); throw e; });
+    });
+
+    // «كل حساب بمتجره» (قرار صاحب المنتج ٥ ديسمبر ٢٠٢٦ — Live/audit/2026-12-05-remove-store-link-plan.md): إعدادات كل حساب وسجل مشكلاته من متجره —
+    // المفتوح، أو متجر تاني من متاجرك — وإلا سجلك الشخصي، بنفس ترتيب البريد (runner.ts userSettingsOf). ورد من غير السجلات دي (خادم قبل التحديث —
+    // دقايق النشر) = كل الحسابات بسجل المتجر المفتوح زي ما كان
+    var OWNER_REPLY = function () {
+      return { settings: { all: { roasTarget: 3 } }, store: { id: S1, role: 'owner', accounts: { meta: 'act_1' } },
+        others: [{ store: { id: S2, role: 'viewer', accounts: { meta: 'act_2', snapchat: 'sn2' } }, settings: { all: { roasTarget: 5 } } }],
+        personal: { all: { roasTarget: 7 }, acct: { 'meta:act_3': { roasTarget: 8 } } } };
+    };
+    // من غير حسابات مفتوحة ولا قوايم (keepAccounts بيرجّعها): مفيش تعبئة لحساب متجر ولا تحميل حقيقي في النص
+    function noAccounts() {
+      Object.keys(platformOptions).forEach(function (k) { delete platformOptions[k]; });
+      Object.keys(activeSources).forEach(function (k) { delete activeSources[k]; });
+      window.loadSource = function () {}; window.deselectAccount = function () {};
+    }
+    function ownerStores() {
+      storeList = [{ id: S1, name: 'متجر أ', role: 'owner', accounts: { meta: 'act_1' } }, { id: S2, name: 'متجر ب', role: 'viewer', accounts: { meta: 'act_2', snapchat: 'sn2' } }];
+      activeStore = storeList[0]; storeState = 'ready';
+    }
+    testAsync('كل حساب بمتجره: الإعدادات وسجل المشكلات لصاحب الحساب — المتجر المفتوح، أو متجرك التاني، أو سجلك الشخصي — والخادم القديم زي ما كان', function () {
+      var restore = keepAccounts(), reply = OWNER_REPLY();
+      noAccounts();
+      window.platformTokenOf = function () { return 'tok_abcdefghijklmnopqrstuvwxyz'; };
+      return withStores({ 'usettings.get': function () { return reply; }, 'episodes.sync': { episodes: [] } }, function (calls) {
+        ownerStores(); userSet = null; userSetState = 'none'; ownerSets = null;
+        pullUserSettings();
+        return tick().then(tick).then(function () {
+          eq(calls.filter(function (c) { return c.action === 'usettings.get'; }).map(function (c) { return c.store; }), [S1], 'one read, for the open store');
+          eq([settingsFor('meta:act_1').roasTarget, settingsFor('meta:act_2').roasTarget, settingsFor('meta:act_3').roasTarget, settingsFor('meta:act_4').roasTarget],
+            [3, 5, 8, 7], 'the open store / your other store / your own record (its own numbers, then your starting values)');
+          eq([ownerKeyOf('meta:act_1'), ownerKeyOf('meta:act_2'), ownerKeyOf('meta:act_3'), ownerKeyOf('tiktok:t1')], [S1, S2, 'me', 'me'], 'the owner of each account (TikTok has no store accounts)');
+          // متجرين اختاروا نفس الحساب: المفتوح الأول، وإلا ترتيب store.list (اللي بتملكها قبل اللي انت عضو فيها) — زي البريد
+          storeList[1].accounts = { meta: 'act_1' };
+          eq(ownerKeyOf('meta:act_1'), S1, 'the open store wins');
+          activeStore = storeList[1];
+          eq(ownerKeyOf('meta:act_1'), S2, 'open the other one: it wins');
+          activeStore = storeList[0]; storeList[1].accounts = { meta: 'act_2', snapchat: 'sn2' };
+          // سجل المشكلات لنفس الصاحب
+          calls.length = 0;
+          accountCall('episodes.sync', 'meta:act_1', { open: null });
+          accountCall('episodes.sync', 'meta:act_2', { open: null });
+          accountCall('episodes.sync', 'meta:act_3', { open: null });
+          eq(calls.map(function (c) { return [c.store || null, c.personal === true]; }), [[S1, false], [S2, false], [null, true]], 'the problem record goes to the account\'s owner');
+          // خادم قبل التحديث (الرد من غير others وpersonal): كل الحسابات بسجل المتجر المفتوح، وسجل المشكلات للمفتوح — زي ما كان
+          reply = { settings: { all: { roasTarget: 3 } }, store: { id: S1, role: 'owner', accounts: { meta: 'act_1' } } };
+          userSet = null; userSetState = 'none';
+          pullUserSettings();
+          return tick().then(tick);
+        }).then(function () {
+          eq([routed(), settingsFor('meta:act_2').roasTarget, settingsFor('meta:act_3').roasTarget], [false, 3, 3], 'an older server: everything by the open store, as before');
+          calls.length = 0;
+          accountCall('episodes.sync', 'meta:act_3', { open: null });
+          eq([calls[0].store, calls[0].personal], [S1, undefined], 'and the record of the open store');
+        });
+      }).then(restore, function (e) { restore(); throw e; });
+    });
+
+    testAsync('كل حساب بمتجره: نافذة الإعدادات بتقول فين بتتحفظ، وتبويب متجر انت فيه «مشاهد» للقراءة بس، و«حفظ» بطلب لكل سجل — وفشل التاني بيسيب الأول محفوظ', function () {
+      var restore = keepAccounts(), fail = false;
+      noAccounts();
+      window.platformTokenOf = function () { return null; };
+      return withStores({
+        'usettings.get': function () { return OWNER_REPLY(); },
+        'usettings.set': function (b) {
+          if (fail && b.personal) return { reject: 502 };
+          return { ok: true, settings: { all: { roasTarget: b.personal ? 7 : 3 }, acct: b.changes.acct, asked: true },
+            store: b.personal ? null : { id: b.store, role: 'owner', accounts: { meta: 'act_1' } } };
+        }
+      }, function (calls) {
+        ownerStores(); userSet = null; userSetState = 'none'; ownerSets = null;
+        platformOptions.meta = [{ value: 'act_1', label: 'Meta — One' }];
+        platformOptions.snapchat = [{ value: 'sn2', label: 'Snapchat — Two' }];
+        platformOptions.google = [{ value: '111', label: 'Google Ads — G' }];
+        activeSources.meta = 'act_1'; activeSources.snapchat = 'sn2'; activeSources.google = '111';
+        pullUserSettings();
+        var inp = function (k) { return settingsForm.querySelector('[name="' + k + '"]'); };
+        var tabBtn = function (s) { return settingsForm.querySelector('[data-settings-scope="' + s + '"]'); };
+        var type = function (k, v) { inp(k).value = v; inp(k).dispatchEvent(new Event('input', { bubbles: true })); };
+        var sets = function () { return calls.filter(function (c) { return c.action === 'usettings.set'; }); };
+        return tick().then(tick).then(function () {
+          openAlertSettings();
+          tabBtn('meta:act_1').click();
+          ok(settingsForm.textContent.indexOf('ونحفظها لمتجر «متجر أ»') > -1 && !settingsForm.querySelector('[data-settings-readonly]') && !inp('roasTarget').disabled, 'the open store, by name; editable for its owner');
+          type('roasTarget', '4');
+          tabBtn('google:111').click();
+          ok(settingsForm.textContent.indexOf('فنحفظها لك أنت بس') > -1 && !inp('roasTarget').disabled, 'an account outside your stores: yours alone, editable');
+          eq(inp('roasTarget').value, '7', 'its starting value is your own');
+          type('roasTarget', '6');
+          tabBtn('snapchat:sn2').click();
+          ok(!!settingsForm.querySelector('[data-settings-readonly]') && inp('roasTarget').disabled && settingsForm.textContent.indexOf('ونحفظها لمتجر «متجر ب»') > -1, 'a store you only view: read only, by name');
+          eq(inp('roasTarget').value, '5', 'that store\'s numbers');
+          ok(!settingsSaveBtn.disabled, '«Save» still works: the other tabs have changes');
+          settingsSaveBtn.click();
+          return tick().then(tick).then(tick);
+        }).then(function () {
+          eq(sets().map(function (c) { return [c.store || null, c.personal === true, Object.keys(c.changes.acct)]; }),
+            [[S1, false, ['meta:act_1']], [null, true, ['google:111']]], 'one write per record, and nothing for the viewed store');
+          eq([settingsFor('meta:act_1').roasTarget, settingsFor('google:111').roasTarget], [4, 6], 'both records hold the new numbers');
+          ok(settingsOverlay.classList.contains('hidden'), 'closed after both');
+          // الفشل في التاني: الأول محفوظ، والتاني فاضل بعلامته وسبب الفشل
+          fail = true; calls.length = 0;
+          openAlertSettings();
+          tabBtn('meta:act_1').click(); type('roasTarget', '4.5');
+          tabBtn('google:111').click(); type('roasTarget', '6.5');
+          settingsSaveBtn.click();
+          return tick().then(tick).then(tick);
+        }).then(function () {
+          eq(sets().map(function (c) { return c.personal === true; }), [false, true], 'the store first, then yours');
+          eq([Object.keys(settingsPending), settingsFor('meta:act_1').roasTarget], [['google:111'], 4.5], 'the first is saved; the failed one stays pending');
+          ok(!settingsOverlay.classList.contains('hidden') && document.getElementById('settingsError').textContent === t('settings.err.save'), 'the window stays open with the reason');
+          ok(/•/.test(tabBtn('google:111').textContent) && !/•/.test(tabBtn('meta:act_1').textContent), 'the unsaved mark on the failed tab only');
+          settingsPending = {};
+        });
+      }).then(restore, function (e) { settingsPending = {}; restore(); throw e; });
+    });
+
+    testAsync('كل حساب بمتجره: نافذة أول مرة بتحط الهدف للمتجر المفتوح ولسجلك الشخصي («لكل حساباتك الإعلانية كبداية») — إلا لو الشخصي له هدف، ومن غير متجر للشخصي بس', function () {
+      var restore = keepAccounts();
+      noAccounts();
+      var save = function (v) {
+        welcomeOpen = true; welcomeDone = false;
+        welcomeForm.innerHTML = settingsCoreHtml(PauseProofAlerts.mergeSettings({}));
+        welcomeForm.querySelector('[name="roasTarget"]').value = v;
+        welcomeSaveBtn.click();
+        return tick().then(tick).then(tick);
+      };
+      return withStores({
+        'usettings.set': function (b) {
+          return { ok: true, settings: { all: b.goals ? { roasTarget: b.goals.roasTarget } : {}, asked: true }, store: b.personal ? null : { id: S1, role: 'owner', accounts: { meta: 'act_1' } } };
+        }
+      }, function (calls) {
+        ownerStores();
+        userSet = normUserSet({ all: {} }); userSetState = 'ready';
+        ownerSets = { me: normUserSet({ all: {} }) };
+        var sets = function () { return calls.filter(function (c) { return c.action === 'usettings.set'; }).map(function (c) { return [c.store || null, c.personal === true, c.goals ? c.goals.roasTarget : null, c.asked === true]; }); };
+        return save('4').then(function () {
+          eq(sets(), [[S1, false, 4, true], [null, true, 4, false]], 'the open store, then your own record');
+          eq([settingsFor('meta:act_1').roasTarget, settingsFor('google:9').roasTarget], [4, 4], 'both accounts start from it');
+          // سجلك الشخصي له هدف بالفعل: مبيتغيّرش
+          calls.length = 0;
+          ownerSets.me = normUserSet({ all: { roasTarget: 9 } });
+          return save('5');
+        }).then(function () {
+          eq(sets(), [[S1, false, 5, true]], 'your own target stays');
+          // من غير متجر: سجلك الشخصي بس
+          calls.length = 0;
+          activeStore = null; storeList = [];
+          ownerSets.me = normUserSet({ all: {} });
+          return save('3');
+        }).then(function () {
+          eq(sets(), [[null, true, 3, true]], 'no store: yours only');
+        });
+      }).then(function () { welcomeOverlay.classList.add('hidden'); restore(); }, function (e) { welcomeOverlay.classList.add('hidden'); restore(); throw e; });
+    });
+
+    testAsync('كل حساب بمتجره: ملخص فيه حساب من خارج المتجر المفتوح بيقول كده (في الصفحة والنص المنسوخ)، وقراءة متجر اتبدّل وهي ماشية متتحطش فوق الجديد', function () {
+      var restore = keepAccounts(), keepSel = platSel, slow = null;
+      noAccounts();
+      return withStores({
+        'usettings.get': function (b) {
+          var r = { settings: { all: { roasTarget: b.store === S1 ? 3 : 5 } }, store: { id: b.store, role: 'owner', accounts: {} }, others: [], personal: { all: {} } };
+          // قراءة المتجر الأول بطيئة: بتوصل بعد قراءة التاني
+          return b.store === S1 ? new Promise(function (res) { slow = function () { res(r); }; }) : r;
+        },
+        'store.team': { role: 'owner', people: [] }
+      }, function () {
+        ownerStores();
+        activeSources.meta = 'act_1'; activeSources.google = '111';
+        platSel = ['meta', 'google'];
+        var notes = function () { return dxMixNotes().join(' | '); };
+        ok(notes().indexOf(t('dx.view.outside', { store: 'متجر أ' })) > -1, 'an account outside the open store: said');
+        eq(withLang('ar', function () { return t('dx.view.outside', { store: 'متجر أ' }); }), 'في هذا الملخص حسابات من خارج متجر «متجر أ».', 'the wording');
+        ok(dxExcludedNote().indexOf(t('dx.view.outside', { store: 'متجر أ' })) > -1, 'and in the copied text');
+        platSel = ['meta'];
+        ok(notes().indexOf(t('dx.view.outside', { store: 'متجر أ' })) < 0, 'only the store\'s accounts: nothing');
+        // القراءة الأولى للمتجر الأول لسه ماشية، والمستخدم بدّل للتاني
+        userSet = null; userSetState = 'none'; ownerSets = null;
+        pullUserSettings();
+        switchStore(S2);
+        return tick().then(tick).then(function () {
+          eq(userSet && userSet.all.roasTarget, 5, 'the second store\'s settings');
+          slow();
+          return tick().then(tick);
+        }).then(function () {
+          eq(userSet.all.roasTarget, 5, 'the late reply of the first store does not overwrite them');
+        });
+      }).then(function () { platSel = keepSel; restore(); }, function (e) { platSel = keepSel; restore(); throw e; });
     });
 
     testAsync('بطاقة «حسابات المتجر»: المالك يختار حساب كل منصة مربوطة ويحفظه، والمنصة غير المربوطة تطلب الربط؛ والعضو يرى الحساب أو سبب غيابه', function () {
@@ -16260,12 +16485,26 @@
         ok(/اربط Google Ads من «حساباتك» عشان تختار حسابها/.test(b.textContent) && /اربط Snapchat من «حساباتك»/.test(b.textContent), 'a platform not connected asks to connect it');
         ok(/ما تلقى حساب متجرك؟/.test(b.textContent), 'the owner hint');
         ok(/غيّر حساب Meta للمتجر/.test(b.querySelector('.team-log').textContent), 'the log names the platform, not the account');
+        // قوائم الحسابات بتوصل بعد ما البطاقة اترسمت (اتشاف حياً ٥ ديسمبر ٢٠٢٦: كانت بتفضل «اربط Snapchat» وهي مربوطة): «حسابات المتجر» بتترسم تاني
+        // لوحدها (من غير البطاقة كلها) — وخانة بتتكتب برّاها بتفضل زي ما هي
+        var typed = b.querySelector('[data-team-email]');
+        if (typed) typed.value = 'half@typed';
+        delete activeSources.snapchat;
+        platformOptions.snapchat = [{ value: 'sn1', label: 'Snapchat — Snap' }];
+        renderAccountPicker();
+        ok(!!team().querySelector('[data-team-acct-pick="snapchat"]') && !/اربط Snapchat من «حساباتك»/.test(team().textContent), 'Snapchat arrived: the card offers its accounts now');
+        ok(!typed || team().querySelector('[data-team-email]').value === 'half@typed', 'the rest of the card was not redrawn');
+        delete platformOptions.snapchat;
+        renderAccountPicker();
+        var before = activeSources.meta;
+        pick = team().querySelector('[data-team-acct-pick="meta"]');
         pick.value = 'act_2';
-        b.querySelector('[data-team-acct-save="meta"]').click();
+        team().querySelector('[data-team-acct-save="meta"]').click();
         return tick().then(tick).then(function () {
           var call = calls.filter(function (c) { return c.action === 'store.account'; })[0];
           eq(call && [call.store, call.platform, call.accountId], [S1, 'meta', 'act_2'], 'saved through the server');
-          eq([activeStore.accounts, activeSources.meta], [{ meta: 'act_2' }, 'act_2'], 'the store account changed, and the open account follows it');
+          // الحساب المفتوح مبيتغيّرش لوحده (٥ ديسمبر ٢٠٢٦ — كان بيتبع حساب المتجر): العلامة بتنتقل في المنتقي
+          eq([activeStore.accounts, activeSources.meta], [{ meta: 'act_2' }, before], 'the store account changed; the open account stays as it was');
           ok(/صار هذا حساب المتجر في Meta/.test(team().textContent), team().textContent);
           // العضو: الحساب باسمه لو ظاهر له، وسبب غيابه لو لأ، و«لم يُختر بعد» للمنصة من غير حساب — ومن غير اختيار
           activeStore.role = 'manager'; activeStore.accounts = { meta: 'act_2', snapchat: 'sn9' }; teamNote = '';
@@ -16282,20 +16521,6 @@
         });
       }).then(restore, function (e) { restore(); throw e; });
     });
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     testAsync('بطاقة «المتجر وفريقه»: الدعوة (والبريد الغلط)، والإزالة بضغطتين، والدور، والمغادرة، والحذف باسم المتجر بس، والتبديل بين المتاجر', function () {
       var settle = function () { return tick().then(tick).then(tick); };
