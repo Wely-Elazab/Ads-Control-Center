@@ -16,6 +16,7 @@ import {
 } from '../sync/runner.ts';
 import { ACCT_MAX, MAX_KEYS, acctOfStore, acctOfStoreOk, cleanAccountSettings, cleanPrefs, cleanUserSettings, cleanUserWrite, googleAccount, handleSettings, handleStoreAccount, handleUserSettings, verifyAccount, type UserWrite } from '../sync/settings.ts';
 import { amountsFinal, cleanAmounts, cleanDecisions, cleanOpen, decisionOk, handleEpisodes, moneyOf } from '../sync/episodes.ts';
+import { adOf, counts, firstAction, newProblems, problemAdsOf, updateOf, type ValueLib, type VAd, type VProblem } from '../sync/value.ts';
 import { handle } from '../sync/handler.ts';
 import { activationMail, adminMail, handleJoin, joinReminders } from '../sync/join.ts';
 import { TEAM, handleInvite, handleStores, inviteMail, newInviteToken, storeName, tokenHash } from '../sync/stores.ts';
@@ -2234,6 +2235,90 @@ Deno.test('كل حساب بمتجره: المالك يغيّر حساب المت
     const f = await pick('act_2');
     assertEquals([f.status, (await f.json()).accounts, w.accounts[OS1].meta], [200, { meta: 'act_2' }, 'act_2'], 'a failed copy does not stop the choice');
   } finally { restoreFetch(); }
+});
+// ---------- «ما حققته» على الخادم — التخطيط (value.ts) بالوحدة المشتركة الحقيقية Live/js/value.js (تصميم ٦ ديسمبر ٢٠٢٦) ----------
+async function valueLib(): Promise<ValueLib> {
+  const w: any = {};
+  new Function('window', await repoText('Live/js/value.js'))(w);
+  return w.PauseProofValue;
+}
+const vd = (day: string, spend: number, sales = 0, results = 0) => ({ day, spend, sales, results });
+Deno.test('«ما حققته» على الخادم: إعلان المحرك → أيامه ونوعه، والتنبيهات العاجلة → مشكلات (المدموجة لكل إعلان، وتحت الهدف حتى لو بيكسب)', () => {
+  const c = { nativeId: '120', offer: ' Summer ', adsetId: 9, campaignId: 7, campaignName: 'Camp', dailyDates: ['2026-12-01', '2026-12-02'], daily: [100, 50], dailyResults: [0, 2], dailySales: [0, 300] };
+  const ad = adOf(c, true)!;
+  assertEquals([ad.adId, ad.name, ad.adsetId, ad.campaignId, ad.adType, ad.days], ['120', 'Summer', '9', '7', 'sales',
+    [{ day: '2026-12-01', spend: 100, results: 0, sales: 0 }, { day: '2026-12-02', spend: 50, results: 2, sales: 300 }]]);
+  assertEquals(adOf(c, false)!.adType, 'results', 'the account records no sales value: judged on results');
+  assertEquals(adOf({ ...c, dailySales: [0, 0] }, true)!.adType, 'results', 'no sales in its days: results (like the engine profitAd)');
+  assertEquals(adOf({ id: 'bad id!' }, true), null);
+  const ads: Record<string, VAd> = { '1': adOf({ id: '1', dailyDates: ['2026-12-01'], daily: [100], dailySales: [200] }, true)!,
+    '2': adOf({ id: '2', dailyDates: ['2026-12-01'], daily: [100] }, true)!, '3': adOf({ id: '3', dailyDates: ['2026-12-01'], daily: [100] }, true)! };
+  assertEquals(problemAdsOf([
+    { level: 'critical', code: 'loss', adId: '1' },
+    { level: 'critical', code: 'waste-week', adId: '2', setMerged: ['3', '404'] },
+    { level: 'critical', code: 'loss', adId: '2' },
+    { level: 'warning', code: 'waste', adId: '3' },
+    { level: 'critical', code: 'cost-max', adId: '1' }
+  ], ads), [{ adId: '1', kind: 'below_target' }, { adId: '2', kind: 'no_result' }, { adId: '3', kind: 'no_result' }],
+  'below target while selling = below_target; merged set = a problem per ad; unknown ads, warnings, other codes and repeats out');
+});
+Deno.test('«ما حققته» على الخادم: المشكلة الجديدة ببدايتها الحقيقية، ومن غير تكرار لإعلان عليه مشكلة شغّالة', async () => {
+  const V = await valueLib();
+  const ads: Record<string, VAd> = {
+    a: { adId: 'a', name: 'A', adsetId: 's', campaignId: 'c', campaignName: 'C', adType: 'results', days: [vd('2026-11-28', 100, 0, 3), vd('2026-11-29', 100), vd('2026-11-30', 100), vd('2026-12-01', 100)] },
+    b: { adId: 'b', name: 'B', adsetId: null, campaignId: null, campaignName: null, adType: 'results', days: [vd('2026-12-01', 100)] }
+  };
+  const ctx = { owner: { store: 'S1', user: 'U1' }, platform: 'meta', account: 'act_1', tz: 'UTC', currency: 'SAR', target: 3, settings: { roasTarget: 3 },
+    now: '2026-12-01T10:00:00.000Z', source: 'daily' as const };
+  const rows = newProblems(V, [{ ad_id: 'b' }], [{ adId: 'a', kind: 'no_result' }, { adId: 'b', kind: 'no_result' }], ads, ctx);
+  assertEquals(rows.length, 1, 'b already has a live problem');
+  assertEquals([rows[0].ad_id, rows[0].started_on, rows[0].alerted_at, rows[0].alert_source, rows[0].store_id, rows[0].user_id, rows[0].status, rows[0].currency, rows[0].settings],
+    ['a', '2026-11-29', '2026-12-01T10:00:00.000Z', 'daily', 'S1', 'U1', 'open', 'SAR', { roasTarget: 3 }], 'the real start: 29 Nov, the first of the bad days');
+  assertEquals(newProblems(V, [], [{ adId: 'a', kind: 'below_target' }], ads, ctx)[0].ad_type, 'sales', 'below target is a sales ad');
+});
+Deno.test('«ما حققته» على الخادم: التصرّف — أول إيقاف أو خفض ميزانية أو تغيير على الإعلان أو مجموعته أو حملته بعد التنبيه وقبل نهاية المشكلة', () => {
+  const p = { id: 1, ad_id: 'a', adset_id: 's', campaign_id: 'c', alerted_at: '2026-12-01T10:00:00Z' } as VProblem;
+  const k = (w: string) => w.slice(0, 10), now = Date.parse('2026-12-10T00:00:00Z');
+  assertEquals([counts({ level: 'ad', id: 'a', kind: 'budget', time: '', from: 100, to: 70 }), counts({ level: 'ad', id: 'a', kind: 'budget', time: '', from: 70, to: 100 }),
+    counts({ level: 'ad', id: 'a', kind: 'resume', time: '' }), counts({ level: 'ad', id: 'a', kind: 'bid', time: '' })], [true, false, false, true], 'a cut counts, a raise or a resume does not');
+  const acts = [
+    { level: 'campaign', id: 'other', kind: 'pause', time: '2026-12-02T08:00:00Z' },
+    { level: 'ad', id: 'a', kind: 'pause', time: '2026-12-01T09:00:00Z' },
+    { level: 'adset', id: 's', kind: 'targeting', time: '2026-12-03T08:00:00Z' },
+    { level: 'campaign', id: 'c', kind: 'budget', time: '2026-12-02T12:00:00Z', from: 500, to: 300 }
+  ];
+  assertEquals(firstAction(p, acts, null, 'UTC', k, now)!.time, '2026-12-02T12:00:00Z', 'the first one after the alert, on its campaign');
+  assertEquals(firstAction(p, acts, '2026-12-01', 'UTC', k, now), null, 'after the problem ended: not an answer to the alert');
+  assertEquals(firstAction(p, [{ level: 'ad', id: 'a', kind: 'pause', time: '2026-12-20T00:00:00Z' }], null, 'UTC', k, now), null, 'not in the future');
+});
+Deno.test('«ما حققته» على الخادم: حياة المشكلة — مفتوحة، ثم عولجت بالتصرّف وتوفيرها ٣ أيام، أو انتهت وحدها، والبداية بتتصحّح لأقدم، و«نهائي» بعد النسب', async () => {
+  const V = await valueLib();
+  const p: VProblem = { id: 7, ad_id: 'a', ad_type: 'results', kind: 'no_result', status: 'open', tz: 'UTC', settings: {}, started_on: '2026-12-01',
+    alerted_at: '2026-12-01T09:00:00Z', handled_at: null, action_kind: null, action_level: null, ended_on: null, adset_id: 's', campaign_id: 'c' };
+  const days = [vd('2026-11-28', 0), vd('2026-11-29', 100), vd('2026-11-30', 100), vd('2026-12-01', 100), vd('2026-12-02', 120), vd('2026-12-03', 80),
+    vd('2026-12-04', 0), vd('2026-12-05', 0), vd('2026-12-06', 0), vd('2026-12-07', 0)];
+  const pause = [{ level: 'ad', id: 'a', kind: 'pause', time: '2026-12-03T16:00:00Z' }];
+  // اليوم ٥ ديسمبر: اتعالجت، والبداية الحقيقية اتصححت لـ٢٩ نوفمبر، ويوم ٤ بس توفير (٥ لسه مخلصش)
+  let u = updateOf(V, p, days, pause, { today: '2026-12-05', nowMs: Date.parse('2026-12-05T12:00:00Z') });
+  assertEquals([u.patch.started_on, u.patch.status, u.patch.handled_at, u.patch.action_kind, u.patch.action_level, u.patch.ended_on, u.patch.final_at],
+    ['2026-11-29', 'handled', '2026-12-03T16:00:00.000Z', 'pause', 'ad', undefined, undefined]);
+  assertEquals([u.amounts.lost, u.amounts.lostBefore, u.amounts.lostAfter], [500, 200, 300], 'lost from the real start, split at the alert');
+  const d4 = u.rows.filter((r) => r.day === '2026-12-04')[0], d3 = u.rows.filter((r) => r.day === '2026-12-03')[0];
+  assertEquals([u.rows[0].day, d3.loss, d3.saving_est, d4.saving_est, u.rows.some((r) => r.day === '2026-12-05')], ['2026-11-28', 80, null, 106.67, true],
+    'days from 3 before the start; the action day is a loss day, the next a saving day; today kept as so far');
+  assertEquals(u.rows.filter((r) => r.day === '2026-12-05')[0].saving_est, null, 'today not finished: no saving estimate yet');
+  // اليوم ١٣ ديسمبر: التوفير خلص من ٧ أيام = نهائي، والنهاية بتتسجّل والحالة تفضل «عولجت»
+  const handled: VProblem = { ...p, started_on: '2026-11-29', status: 'handled', handled_at: '2026-12-03T16:00:00.000Z', action_kind: 'pause', action_level: 'ad' };
+  u = updateOf(V, handled, days, [], { today: '2026-12-13', nowMs: Date.parse('2026-12-13T12:00:00Z') });
+  assertEquals([u.patch.ended_on, u.patch.status, typeof u.patch.final_at, Math.round((u.amounts.saving || 0) * 100) / 100], ['2026-12-03', undefined, 'string', 320]);
+  assertEquals(u.rows.filter((r) => r.day === '2026-12-06')[0].settled, true, 'settled after the attribution days');
+  // من غير تصرّف ويومين كويسين: انتهت دون تصرّف
+  u = updateOf(V, { ...p, started_on: '2026-11-29' }, days, [], { today: '2026-12-08', nowMs: Date.parse('2026-12-08T12:00:00Z') });
+  assertEquals([u.patch.status, u.patch.ended_on, u.patch.handled_at], ['ended', '2026-12-03', undefined], 'ended by itself');
+  // إعلان رابح تحت الهدف: مشكلة، وخسارته صفر
+  const below: VProblem = { ...p, ad_type: 'sales', kind: 'below_target', settings: { roasTarget: 3 } };
+  u = updateOf(V, below, [vd('2026-12-01', 100, 200), vd('2026-12-02', 100, 200)], [], { today: '2026-12-03', nowMs: Date.parse('2026-12-03T12:00:00Z') });
+  assertEquals([u.patch.status, u.amounts.lost], [undefined, 0], 'below target while selling: still open, loss 0');
 });
 // البريد بسجل الحساب بس: من غيره حكم الربح بيستنى زي الأداة (النسخة القديمة اللي كانت مع الملخص كانت ×٣/×١ غلط — اتشاف حياً)
 Deno.test('البريد بيقرا سجل الحساب بس — من غيره أو من غير مستهدف فيه حكم الربح بيستنى زي الأداة', () => {

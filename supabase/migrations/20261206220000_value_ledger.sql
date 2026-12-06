@@ -10,6 +10,7 @@ create table public.value_accounts (
   account_id text not null check (char_length(account_id) between 1 and 64),
   store_id uuid references public.stores (id) on delete set null,
   opened_at timestamptz not null default now(),
+  tz text check (tz is null or char_length(tz) between 1 and 64),
   read_on date,
   next_at timestamptz not null default now(),
   claimed_until timestamptz,
@@ -18,6 +19,29 @@ create table public.value_accounts (
   primary key (user_id, platform, account_id)
 );
 create index value_accounts_due on public.value_accounts (next_at) where status = 'ok';
+
+-- حجز حساب واحد عليه الدور للدورة اليومية (زي digest_claim: تشغيلين في نفس اللحظة مبياخدوش نفس الحساب). Snapchat حساب واحد للمستخدم في نفس
+-- الوقت (حدود Snapchat لكل مفتاح)
+create function public.value_claim(p_secs integer, p_platforms text[])
+returns table (user_id uuid, platform text, account_id text, store_id uuid, tz text, read_on date)
+language sql security definer set search_path = '' as $$
+  with c as (
+    select a.user_id, a.platform, a.account_id
+      from public.value_accounts a
+     where a.status = 'ok' and a.platform = any (p_platforms) and a.next_at <= now()
+       and (a.claimed_until is null or a.claimed_until < now())
+       and not (a.platform = 'snapchat' and exists (
+         select 1 from public.value_accounts b where b.user_id = a.user_id and b.platform = 'snapchat' and b.claimed_until > now()))
+     order by a.next_at asc
+     limit 1
+     for update of a skip locked
+  )
+  update public.value_accounts u set claimed_until = now() + make_interval(secs => p_secs)
+    from c where u.user_id = c.user_id and u.platform = c.platform and u.account_id = c.account_id
+  returning u.user_id, u.platform, u.account_id, u.store_id, u.tz, u.read_on;
+$$;
+revoke execute on function public.value_claim(integer, text[]) from public, anon, authenticated;
+grant execute on function public.value_claim(integer, text[]) to service_role;
 
 -- ٢) المشكلات: للمتجر (store_id) أو شخصية (store_id فاضي، وuser_id = صاحبها). status: open = لسه محتاجة تدخل، handled = اتعالجت بعد
 -- التنبيه، ended = خلصت من غير تصرّف. settings = الإعدادات اللي اتحكم بيها (تغييرها بعدين مبيعيدش كتابة الماضي)
@@ -45,6 +69,7 @@ create table public.value_problems (
   action_kind text check (action_kind in ('pause', 'budget', 'targeting', 'creative', 'bid')),
   action_level text check (action_level in ('ad', 'adset', 'campaign')),
   ended_on date,
+  final_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   check ((handled_at is null) = (action_kind is null)),
@@ -59,6 +84,8 @@ create unique index value_problems_store_open on public.value_problems (store_id
 create unique index value_problems_personal_open on public.value_problems (user_id, platform, account_id, ad_id) where status = 'open' and store_id is null;
 create index value_problems_store on public.value_problems (store_id, platform, account_id, started_on desc) where store_id is not null;
 create index value_problems_personal on public.value_problems (user_id, platform, account_id, started_on desc) where store_id is null;
+-- اللي لسه بتتحسب (final_at = أيامها ونسبها خلصوا — الدورة اليومية بتسيبها)
+create index value_problems_live on public.value_problems (platform, account_id) where final_at is null;
 
 -- ٣) أيام المشكلة: أرقام الإعلان في كل يوم (من قبل البداية بـ٣ أيام لحد بعد التصرّف بـ٣)، وخسارته وتوفيره التقديري. settled = النسب خلص
 create table public.value_problem_days (
