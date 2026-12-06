@@ -9527,6 +9527,68 @@
       eq(valueDecision(ep, objs, acts([{ kind: 'pause', level: 'ad', id: '11', time: at(48) }]), first + 2 * H), null, 'a time in the future');
       eq(valueDecision({ id: 2, ad: '11', firstAt: 'bad' }, objs, acts([]), first), null, 'no start time');
     });
+    // ---------- «ما حققته» على الخادم: الوحدة المشتركة js/value.js (تصميم ٦ ديسمبر ٢٠٢٦ — Live/audit/2026-12-06-value-panel-redesign.md) ----------
+    // كل رقم هنا محسوب باليد من الأيام نفسها
+    var V = window.PauseProofValue;
+    var vday = function (day, spend, sales, results) { return { day: day, spend: spend, sales: sales || 0, results: results || 0 }; };
+    test('«ما حققته» (الوحدة المشتركة): اليوم السيئ وخسارة اليوم — تحت الهدف مشكلة حتى لو بيكسب، والخسارة زي ما هي (الإنفاق ناقص المبيعات)', function () {
+      eq([V.badDay(vday('d', 100, 0), 'sales', 3), V.dayLoss(vday('d', 100, 0), 'sales')], [true, 100], 'spent with no sales');
+      eq([V.badDay(vday('d', 100, 200), 'sales', 3), V.dayLoss(vday('d', 100, 200), 'sales')], [true, 0], 'below target but selling more than spent: a bad day, loss 0 (decision 6 Dec)');
+      eq([V.badDay(vday('d', 100, 50), 'sales', 3), V.dayLoss(vday('d', 100, 50), 'sales')], [true, 50], 'selling less than spent');
+      eq([V.badDay(vday('d', 100, 400), 'sales', 3), V.dayLoss(vday('d', 100, 400), 'sales')], [false, 0], 'at the target or above');
+      eq([V.badDay(vday('d', 100, 200), 'sales', null), V.badDay(vday('d', 100, 0), 'sales', null)], [false, true], 'no target: only no sales is bad');
+      eq([V.badDay(vday('d', 0, 0), 'sales', 3), V.dayLoss(vday('d', 0, 0), 'results')], [false, 0], 'no spend: not bad, no loss');
+      eq([V.badDay(vday('d', 50, 0, 0), 'results'), V.dayLoss(vday('d', 50, 0, 0), 'results')], [true, 50], 'results ad: spend with no result');
+      eq([V.badDay(vday('d', 50, 0, 2), 'results'), V.dayLoss(vday('d', 50, 0, 2), 'results')], [false, 0], 'results ad with results');
+      eq([V.SAVE_DAYS, V.BASE_DAYS, V.END_GOOD_DAYS], [3, 3, 2], 'saving 3 days (was 7), base 3 days, ends after 2 good days');
+    });
+    test('«ما حققته» (الوحدة المشتركة): البداية الحقيقية للمشكلة من الأيام السيئة المتصلة، ونهايتها بعد يومين مش سيئين', function () {
+      var days = [vday('2026-11-25', 100, 500), vday('2026-11-26', 100, 0), vday('2026-11-27', 100, 0), vday('2026-11-28', 100, 0),
+        vday('2026-11-29', 100, 500), vday('2026-11-30', 100, 0), vday('2026-12-01', 100, 500), vday('2026-12-02', 0, 0)];
+      eq(V.streakStart(days, '2026-11-28', 'sales', 3), { start: '2026-11-26', edge: false }, 'the streak before the alert');
+      eq(V.streakStart(days, '2026-11-29', 'sales', 3), { start: '2026-11-26', edge: false }, 'the alert day itself good: from the last bad day before it');
+      eq(V.streakStart(days.slice(1), '2026-11-28', 'sales', 3), { start: '2026-11-26', edge: true }, 'reached the first known day: older days needed');
+      eq(V.streakStart([vday('2026-11-28', 100, 500)], '2026-11-28', 'sales', 3).start, '2026-11-28', 'no bad day: the alert day');
+      eq(V.problemEnd(days, '2026-11-26', '2026-12-02', 'sales', 3), '2026-11-30', 'one good day inside does not split it; two good days end it');
+      eq(V.problemEnd(days, '2026-11-26', '2026-11-30', 'sales', 3), null, 'not two good complete days yet: still open');
+      eq(V.problemEnd(days.filter(function (d) { return d.day !== '2026-11-29'; }), '2026-11-26', '2026-12-02', 'sales', 3), null, 'a missing day: wait, never end on missing numbers');
+    });
+    test('«ما حققته» (الوحدة المشتركة): ضاع من البداية الحقيقية (قبل التنبيه وبعده)، والتوفير التقديري ٣ أيام، وكل يوم لفترته، والاكتمال بعد النسب', function () {
+      // مثال الرسم: إعلان بلا نتيجة صرف ١٠٠ يومياً من ٢٩ نوفمبر، التنبيه ١ ديسمبر، والإيقاف ٣ ديسمبر الساعة ٤ العصر
+      var days = [vday('2026-11-28', 0, 0, 0), vday('2026-11-29', 100), vday('2026-11-30', 100), vday('2026-12-01', 100), vday('2026-12-02', 120),
+        vday('2026-12-03', 80), vday('2026-12-04', 0), vday('2026-12-05', 0), vday('2026-12-06', 0), vday('2026-12-07', 0)];
+      var p = { start: '2026-11-29', alertAt: '2026-12-01T09:00:00Z', handledAt: '2026-12-03T16:00:00Z', end: null, kind: 'results' };
+      var r = V.amounts(p, days, { tz: 'UTC', today: '2026-12-12' });
+      eq([r.lost, r.lostBefore, r.lostAfter], [500, 200, 300], 'lost from the real start: before the alert 200, after it 300 (the action day whole without hours)');
+      eq(Math.round(r.base * 100) / 100, 106.67, 'base = average loss of the 3 days before the action day');
+      eq(Math.round(r.saving * 100) / 100, 320, 'estimated saving: 3 days after the action day');
+      eq(Object.keys(r.byDay).sort(), ['2026-11-29', '2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06'], 'every day keeps its own amount');
+      var dec = V.inPeriod(r.byDay, '2026-12-01', '2026-12-31');
+      eq([dec.lost, Math.round(dec.saving * 100) / 100], [300, 320], 'December gets only its own days (was: the whole problem by its start day)');
+      eq([r.final, r.missing], [false, []], 'not final: the last saving day + 7 days of attribution not reached');
+      eq(V.amounts(p, days, { tz: 'UTC', today: '2026-12-13' }).final, true, 'final once attribution is over');
+      eq(Math.round(V.amounts(p, days, { tz: 'UTC', today: '2026-12-05' }).saving * 100) / 100, 106.67, 'today (5 Dec) not finished: only 4 Dec counts in the saving, no projection');
+      eq(V.amounts(p, days, { tz: 'UTC', today: '2026-12-12', actionShare: 0.5 }).lost, 460, 'the action day split by the hours before the action');
+      // لسه مفيش تصرّف: النهارده «حتى الآن» بيدخل الضائع، ومفيش توفير
+      var open = V.amounts({ start: '2026-11-29', alertAt: '2026-12-01T09:00:00Z', handledAt: null, end: null, kind: 'results' }, days.slice(0, 6).concat([vday('2026-12-04', 30)]), { tz: 'UTC', today: '2026-12-04' });
+      eq([open.lost, open.saving, open.final], [530, null, false], 'open: today so far counts, no saving yet');
+      // تصرّف في يوم البداية: الأساس خسارة يومه هو
+      var same = V.amounts({ start: '2026-12-02', alertAt: '2026-12-02T08:00:00Z', handledAt: '2026-12-02T20:00:00Z', end: null, kind: 'results' }, days, { tz: 'UTC', today: '2026-12-12' });
+      eq([same.base, same.saving], [120, 280], 'action on the start day: its own loss is the base (the next day still spent 80: 40 + 120 + 120)');
+      // الإعلان الرابح تحت الهدف: مشكلة في العدد، وخسارته صفر
+      var below = V.amounts({ start: '2026-12-01', alertAt: '2026-12-02T08:00:00Z', handledAt: '2026-12-03T10:00:00Z', end: null, kind: 'sales' },
+        [vday('2026-12-01', 100, 200), vday('2026-12-02', 100, 200), vday('2026-12-03', 100, 200), vday('2026-12-04', 0), vday('2026-12-05', 0), vday('2026-12-06', 0)], { tz: 'UTC', today: '2026-12-12' });
+      eq([below.lost, below.saving], [0, 0], 'below target while selling more than spent: lost 0, saving 0 (decision 6 Dec)');
+      // يوم ناقص: مبيتحسبش ومبنقولش «نهائي»، والأساس الناقص = من غير توفير
+      var gap = V.amounts(p, days.filter(function (d) { return d.day !== '2026-12-02'; }), { tz: 'UTC', today: '2026-12-20' });
+      eq([gap.lost, gap.saving, gap.final, gap.missing.indexOf('2026-12-02') > -1], [380, null, false, true], 'a missing day is neither lost nor final, and no saving without the base');
+      // خلصت من غير تصرّف
+      var ended = V.amounts({ start: '2026-11-29', alertAt: '2026-12-01T09:00:00Z', handledAt: null, end: '2026-12-02', kind: 'results' }, days, { tz: 'UTC', today: '2026-12-09' });
+      eq([ended.lost, ended.saving, ended.final], [420, null, true], 'ended without action: lost until its end, final after attribution');
+      // التوقيت: يوم التنبيه بتوقيت الحساب
+      eq(V.amounts(Object.assign({}, p, { alertAt: '2026-11-30T22:30:00Z' }), days, { tz: 'Asia/Riyadh', today: '2026-12-12' }).lostBefore, 200, 'the alert day in the account time zone (22:30 UTC = 1 Dec in Riyadh)');
+    });
+
     // مبالغ المشكلة (قرارات صاحب المنتج ٢٦ نوفمبر ٢٠٢٦): ضاع = خسارة كل يوم بعد يوم التنبيه لحد يوم التصرّف (هو معاه)، ووفّرته = ب − خسارة
     // اليوم لسبعة أيام بعد يوم التصرّف — كل رقم هنا من الأيام نفسها باليد
     test('قيمة الأداة: ضاع قبل التصرّف ووفّرته بعده (٧ أيام) من أرقام كل يوم، وب = متوسط خسارة الأيام الثلاثة قبل يوم التصرّف', function () {

@@ -58,7 +58,7 @@
     return realFetch(input, init);
   };
 
-  var SCRIPTS = ['/js/theme.js', '/js/i18n.js', '/js/auth.js', '/js/alerts.js', '/js/core.js', '/js/diagnosis.js', '/js/meta.js', '/js/google.js', '/js/snapchat.js',
+  var SCRIPTS = ['/js/theme.js', '/js/i18n.js', '/js/auth.js', '/js/alerts.js', '/js/value.js', '/js/core.js', '/js/diagnosis.js', '/js/meta.js', '/js/google.js', '/js/snapchat.js',
     '/js/tiktok.js', '/js/ui.js', '/js/route.js', '/js/main.js', '/js/pricing.js', '/tests/dx-sim.js', '/tests/tests.js'];
   // لاختبارات «البنية التقنية» في tests.js
   window.__testScripts = SCRIPTS.slice();
