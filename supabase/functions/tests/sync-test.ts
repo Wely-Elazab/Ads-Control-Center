@@ -16,7 +16,7 @@ import {
 } from '../sync/runner.ts';
 import { ACCT_MAX, MAX_KEYS, acctOfStore, acctOfStoreOk, cleanAccountSettings, cleanPrefs, cleanUserSettings, cleanUserWrite, googleAccount, handleSettings, handleStoreAccount, handleUserSettings, verifyAccount, type UserWrite } from '../sync/settings.ts';
 import { amountsFinal, cleanAmounts, cleanDecisions, cleanOpen, decisionOk, handleEpisodes, moneyOf } from '../sync/episodes.ts';
-import { adOf, cleanSync, counts, firstAction, handleValue, newProblems, ownerOf, problemAdsOf, settingsSnap, updateOf, type StoredDay, type ValueEngine, type ValueLib, type VAd, type VProblem } from '../sync/value.ts';
+import { adOf, cleanSync, counts, firstAction, handleValue, newProblems, notifyProblems, ownerOf, problemAdsOf, recordAccount, settingsSnap, updateOf, type StoredDay, type ValueEngine, type ValueLib, type VAd, type VProblem } from '../sync/value.ts';
 import { handle } from '../sync/handler.ts';
 import { activationMail, adminMail, handleJoin, joinReminders } from '../sync/join.ts';
 import { TEAM, handleInvite, handleStores, inviteMail, newInviteToken, storeName, tokenHash } from '../sync/stores.ts';
@@ -2269,11 +2269,11 @@ Deno.test('«ما حققته» على الخادم: المشكلة الجديد�
     b: { adId: 'b', name: 'B', adsetId: null, campaignId: null, campaignName: null, adType: 'results', days: [vd('2026-12-01', 100)] }
   };
   const ctx = { owner: { store: 'S1', user: 'U1' }, platform: 'meta', account: 'act_1', tz: 'UTC', currency: 'SAR', target: 3, settings: { roasTarget: 3 },
-    now: '2026-12-01T10:00:00.000Z', source: 'daily' as const };
+    now: '2026-12-01T10:00:00.000Z', source: 'server' as const };
   const rows = newProblems(V, [{ ad_id: 'b' }], [{ adId: 'a', kind: 'no_result' }, { adId: 'b', kind: 'no_result' }], ads, ctx);
   assertEquals(rows.length, 1, 'b already has a live problem');
-  assertEquals([rows[0].ad_id, rows[0].started_on, rows[0].alerted_at, rows[0].alert_source, rows[0].store_id, rows[0].user_id, rows[0].status, rows[0].currency, rows[0].settings],
-    ['a', '2026-11-29', '2026-12-01T10:00:00.000Z', 'daily', 'S1', 'U1', 'open', 'SAR', { roasTarget: 3 }], 'the real start: 29 Nov, the first of the bad days');
+  assertEquals([rows[0].ad_id, rows[0].started_on, rows[0].detected_at, rows[0].alerted_at, rows[0].alert_source, rows[0].store_id, rows[0].user_id, rows[0].status, rows[0].currency, rows[0].settings],
+    ['a', '2026-11-29', '2026-12-01T10:00:00.000Z', '2026-12-01T10:00:00.000Z', 'server', 'S1', 'U1', 'open', 'SAR', { roasTarget: 3 }], 'the real start: 29 Nov, the first of the bad days');
   assertEquals(newProblems(V, [], [{ adId: 'a', kind: 'below_target' }], ads, ctx)[0].ad_type, 'sales', 'below target is a sales ad');
 });
 Deno.test('«ما حققته» على الخادم: التصرّف — أول إيقاف أو خفض ميزانية أو تغيير على الإعلان أو مجموعته أو حملته بعد التنبيه وقبل نهاية المشكلة', () => {
@@ -2677,6 +2677,43 @@ Deno.test('«ما حققته» على الخادم: إعلان المشكلة م
     // بالنافذة واللي صرفوا فيها (هو مش منهم): أيامه في النافذة صفر
     await valueCall(VU, 'value.sync', valueBase(D, { ads: [], urgent: [], window: { from: D(-1), to: D(0) }, spent: ['999'] }));
     assertEquals(w.days.filter((d) => d.problem_id === id && d.day >= D(-1)).map((d) => [d.day, d.spend, d.loss]), [[D(-1), 0, 0], [D(0), 0, 0]]);
+  } finally { restoreFetch(); }
+});
+// وقت التنبيه = أول ما المشكلة توصل للمستخدم (٧ ديسمبر ٢٠٢٦): رصد الخادم (الفحص العاجل أو القراءة اليومية) بيستنى عرض Ads Center أو رسالة البريد —
+// مرة واحدة، وهي مفتوحة ومن غير تصرّف. وقت الرصد بيفضل زي ما هو
+Deno.test('«ما حققته» على الخادم: وقت التنبيه = أول ما المشكلة توصلك — رصد الخادم بيستنى عرض Ads Center أو رسالة البريد، مرة واحدة ومن غير تصرّف', async () => {
+  const w = valueWorld();
+  try {
+    const V = await valueLib(), D = await valueDays(), owner = { store: null, user: VU };
+    const days = [-7, -6, -5, -4, -3, -2, -1, 0].map((k) => ({ day: D(k), spend: 100, results: 0, sales: 0 }));
+    const ad = (id: string): VAd => ({ adId: id, name: 'Ad ' + id, adsetId: '22', campaignId: '33', campaignName: 'Camp', adType: 'results', days });
+    const t0 = Date.now() - 1000, t0Iso = new Date(t0).toISOString();
+    await recordAccount(V, {
+      owner, platform: 'meta', account: 'act_1', tz: 'UTC', currency: 'SAR', target: 3, settings: {}, ads: { '111': ad('111'), '112': ad('112') },
+      urgent: [{ level: 'critical', code: 'waste-week', adId: '111' }, { level: 'critical', code: 'waste-week', adId: '112' }],
+      actions: null, window: null, spent: null, shares: null, source: 'server', nowMs: t0
+    });
+    const a = w.problems.filter((p) => p.ad_id === '111')[0], b = w.problems.filter((p) => p.ad_id === '112')[0];
+    assertEquals([a.alert_source, a.detected_at, a.alerted_at, a.lost_before], ['server', t0Iso, t0Iso, 700], 'detected by our server, not shown yet');
+    // Ads Center عرض ١١١ بس (لسه عاجل): وقت تنبيهه دلوقتي ومصدره Ads Center، ووقت رصده زي ما هو — و١١٢ مش معروض فبيفضل رصد خادم
+    const [s] = await valueCall(VU, 'value.sync', valueBase(D, { window: undefined, spent: undefined }));
+    assertEquals([s, a.alert_source, a.detected_at, Date.parse(a.alerted_at) > t0, b.alert_source], [200, 'app', t0Iso, true, 'server']);
+    // البريد وصل بالاتنين: ١١١ وصل قبل كده فمبيتغيّرش، و١١٢ بقى بريد في وقت الإرسال؛ والمشكلة اللي اتعالجت وقت تنبيهها مبيتغيّرش
+    w.problems.push({ ...b, id: 500, ad_id: '113', status: 'handled', handled_at: t0Iso, action_kind: 'pause', action_level: 'ad' });
+    const sentAt = new Date().toISOString();
+    assertEquals(await notifyProblems(owner, 'meta', 'act_1', ['111', '112', '113', 'bad id'], sentAt), 1);
+    assertEquals([a.alert_source, b.alert_source, b.alerted_at, b.detected_at, w.problems.filter((p) => p.id === 500)[0].alert_source], ['app', 'email', sentAt, t0Iso, 'server']);
+    assertEquals(await notifyProblems({ store: VSTORE, user: VU }, 'meta', 'act_1', ['112'], sentAt), 0, 'another record is not touched');
+    // البريد والأداة في نفس اللحظة: الأول بس اللي بيتسجّل (تعديل الأداة بشرط إن التنبيه لسه رصد خادم)
+    await recordAccount(V, {
+      owner, platform: 'meta', account: 'act_1', tz: 'UTC', currency: 'SAR', target: 3, settings: {}, ads: { '114': ad('114') },
+      urgent: [{ level: 'critical', code: 'waste-week', adId: '114' }], actions: null, window: null, spent: null, shares: null, source: 'server', nowMs: Date.now() - 500
+    });
+    const c = w.problems.filter((p) => p.ad_id === '114')[0], emailAt = new Date().toISOString();
+    w.onPatch = { id: c.id, fn: (row) => { row.alert_source = 'email'; row.alerted_at = emailAt; } };
+    await valueCall(VU, 'value.sync', valueBase(D, { ads: [{ id: '114', days: [-7, -6, -5, -4, -3, -2, -1, 0].map((k) => [D(k), 100, 0, 0]) }],
+      urgent: [{ code: 'waste-week', adId: '114' }], window: undefined, spent: undefined }));
+    assertEquals([c.alert_source, c.alerted_at], ['email', emailAt], 'the email got there first: the tool does not overwrite it');
   } finally { restoreFetch(); }
 });
 Deno.test('«ما حققته» على الخادم: Snapchat بالنسخة المقفولة (مرة لحد ما انتهاؤها عندنا يقرب)، وإيقاف المتابعة بيمسح الصلاحية لو الحساب مش في الملخص', async () => {

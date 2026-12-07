@@ -63,8 +63,11 @@ create table public.value_problems (
   currency text check (currency ~ '^[A-Z]{3}$'),
   settings jsonb not null default '{}'::jsonb,
   started_on date not null,
+  -- وقت الرصد (أول ما خادمنا أو Ads Center المفتوح حكم عليها بعاجل — مبيتغيّرش)، ووقت التنبيه (أول ما وصلت للمستخدم: Ads Center عرضها أو
+  -- رسالة عاجلة فيها). 'server' = رصدها خادمنا ولسه موصلتش — وقت تنبيهها بيتحدّث مرة واحدة لما توصل وهي مفتوحة ومن غير تصرّف
+  detected_at timestamptz not null,
   alerted_at timestamptz not null,
-  alert_source text not null check (alert_source in ('email', 'app', 'daily')),
+  alert_source text not null check (alert_source in ('email', 'app', 'server')),
   handled_at timestamptz,
   action_kind text check (action_kind in ('pause', 'budget', 'targeting', 'creative', 'bid')),
   action_level text check (action_level in ('ad', 'adset', 'campaign')),
@@ -82,6 +85,7 @@ create table public.value_problems (
   updated_at timestamptz not null default now(),
   check ((handled_at is null) = (action_kind is null)),
   check (handled_at is null or handled_at >= alerted_at),
+  check (alerted_at >= detected_at),
   check (ended_on is null or ended_on >= started_on),
   check (case status when 'handled' then handled_at is not null
                      when 'ended' then handled_at is null and ended_on is not null
