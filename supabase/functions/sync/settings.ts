@@ -20,7 +20,7 @@
 // لإعدادات المستخدم، والبريد بيرجعله لو الملخص لسه مالوش صاحب. نفس شرطه القديم: مفتاح المنصة بيثبت إن صاحبه شايف الحساب
 //   settings.get ← { platform, accountId, platformToken }  → { settings | null }
 import { META_ID, UUID_SHAPE, USER_ID, db, rpc, reply, metaAccount } from './lib.ts';
-import { VALUE_CONSENT_FROM } from './join.ts';
+import { VALUE_CONSENT_FROM, VALUE3_CONSENT_FROM } from './join.ts';
 import { storeFor, storesOf, canManage, storeAccounts, accountsOfStores, roleIn, audit, LINK_PLATFORMS } from './stores.ts';
 import { linkAccounts, setLinkLogin } from './connect.ts';
 
@@ -111,6 +111,8 @@ export function cleanPrefs(v: unknown): Record<string, unknown> | null {
   // الموافقة على النسخة التانية من ملاحظة لوحة «ما حققته» (٢٦ نوفمبر ٢٠٢٦ — التسجيل اتوسّع: خسارة الإعلان اليومية والمبالغ على الخادم والسجل
   // طول عمر الحساب، فلازم موافقة جديدة قبل ما يبدأ — سياسة الخصوصية: «نوضّح التغيير قبل تفعيله»)
   if (src.valueAck2 === true) out.valueAck2 = true;
+  // النسخة التالتة (٧ ديسمبر ٢٠٢٦ — «ما حققته» على خادمنا: أرقام أيام إعلانات المشكلات وأسماؤها وسجل التعديلات وصلاحية القراءة اليومية)
+  if (src.valueAck3 === true) out.valueAck3 = true;
   return Object.keys(out).length ? out : null;
 }
 // قائمة حدود أكبر من المسموح (قبل التنظيف — التنظيف بيقطع)
@@ -196,12 +198,17 @@ export function cleanUserWrite(body: any): UserWrite | 'too many' | null {
   return { base, changes, goals, asked };
 }
 
-// وافق على سجل لوحة «ما حققته» وهو بيطلب الانضمام؟ (نسخة الشروط اللي وافق عليها في النموذج — join.ts). طلب مش موجود أو فشل القراءة = لأ
-export async function joinConsented(email: string): Promise<boolean> {
+// نسخة الشروط اللي وافق عليها وهو بيطلب الانضمام (join.ts) — null = طلب مش موجود أو فشل القراءة
+async function joinConsentVersion(email: string): Promise<string | null> {
   const r = await db('pilot_requests?email=eq.' + encodeURIComponent(email) + '&select=consent_version&limit=1', { method: 'GET' }).catch(() => null);
   const rows = r ? await r.json().catch(() => null) : null;
   const v = Array.isArray(rows) && rows[0] ? rows[0].consent_version : null;
-  return typeof v === 'string' && v >= VALUE_CONSENT_FROM;
+  return typeof v === 'string' ? v : null;
+}
+// وافق على سجل لوحة «ما حققته» وهو بيطلب الانضمام؟
+export async function joinConsented(email: string): Promise<boolean> {
+  const v = await joinConsentVersion(email);
+  return !!v && v >= VALUE_CONSENT_FROM;
 }
 
 // الشكل اللي الأداة بتشوفه زي ما هو (alerts.js settingsForAccount): { all, plat, acct } من إعدادات المتجر (المرحلة ١ — ٢٧ نوفمبر ٢٠٢٦:
@@ -262,9 +269,15 @@ export async function handleUserSettings(action: string, body: any, userId: stri
     let userRec: any = row ? row.settings : null;
     // وافق على سجل لوحة «ما حققته» في نموذج الانضمام (٢٦ نوفمبر ٢٠٢٦): بتتحفظ في سجله مرة واحدة (طلب الانضمام نفسه بيتمسح بعد ١٢ شهر من آخر
     // تحديث له) فاللوحة بتبدأ له لوحدها من غير ملاحظتها. فشل الحفظ = الملاحظة بتظهر المرة دي بس، وضغطتها بتحفظ نفس الموافقة
+    // ومن ٧ ديسمبر ٢٠٢٦ النسخة التالتة (valueAck3 — VALUE3_CONSENT_FROM) بنفس الطريقة: اللي انضم بشروطها مبيشوفش ملاحظتها
     const prefs = userRec && typeof userRec === 'object' ? userRec.prefs : null;
-    if (typeof email === 'string' && email && !(prefs && prefs.valueAck2 === true) && (await joinConsented(email))) {
-      const merged = await rpc('user_settings_apply', { p_user: userId, p_base: null, p_changes: { prefs: { valueAck2: true } }, p_goals: null, p_asked: false })
+    const has2 = !!(prefs && prefs.valueAck2 === true), has3 = !!(prefs && prefs.valueAck3 === true);
+    const ver = typeof email === 'string' && email && !(has2 && has3) ? await joinConsentVersion(email) : null;
+    const add: Record<string, true> = {};
+    if (ver && ver >= VALUE_CONSENT_FROM && !has2) add.valueAck2 = true;
+    if (ver && ver >= VALUE3_CONSENT_FROM && !has3) add.valueAck3 = true;
+    if (Object.keys(add).length) {
+      const merged = await rpc('user_settings_apply', { p_user: userId, p_base: null, p_changes: { prefs: add }, p_goals: null, p_asked: false })
         .catch(() => null);
       if (merged && typeof merged === 'object' && !Array.isArray(merged)) userRec = merged;
     }

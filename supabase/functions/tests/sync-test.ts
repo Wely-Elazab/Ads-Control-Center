@@ -810,7 +810,7 @@ Deno.test('طلب الانضمام: الخادم هو الحاجز — التن�
     assertEquals(await send(good), [200, { ok: true }]);
     const r = s.reqs[0];
     assertEquals([r.email, r.name, r.store_url, r.fb_profile, r.platforms, r.google_email, r.snap_email, r.whatsapp, r.lang, r.consent_version, r.role],
-      ['sara@x.example', 'سارة ك', 'https://shop.example/a', 'https://www.facebook.com/sara.k', ['meta', 'google', 'snapchat'], null, null, '+966 50 123 4567', 'en', '2026-11-29', 'owner_self']);
+      ['sara@x.example', 'سارة ك', 'https://shop.example/a', 'https://www.facebook.com/sara.k', ['meta', 'google', 'snapchat'], null, null, '+966 50 123 4567', 'en', '2026-12-07', 'owner_self']);
     assertEquals(s.mails.map((m) => m.to), [['support@adscenter.online']], 'one notice to the owner');
     // نفس البريد تاني على طول: الطلب بيتحدّث (٢) من غير إشعار جديد (١٠ دقايق) — وبريد Google المحفوظ قبل ٢٩ نوفمبر بيتمسح
     s.reqs[0].google_email = 'old@x.example';
@@ -1030,10 +1030,18 @@ Deno.test('إعدادات المستخدم: موافقة نموذج الانضم
     stored = null; applies.length = 0;
     assertEquals(await get('new@x.example'), view({ valueAck2: true }));
     assertEquals(applies.length, 1);
-    // محفوظة قبل كده: مفيش سؤال عن طلب الانضمام ولا كتابة
-    stored = { all: {}, prefs: { valueAck2: true } }; asks.length = 0; applies.length = 0;
-    assertEquals(await get('a@x.example'), view({ valueAck2: true }));
+    // محفوظة قبل كده (النسختين): مفيش سؤال عن طلب الانضمام ولا كتابة
+    stored = { all: {}, prefs: { valueAck2: true, valueAck3: true } }; asks.length = 0; applies.length = 0;
+    assertEquals(await get('a@x.example'), view({ valueAck2: true, valueAck3: true }));
     assertEquals([asks.length, applies.length], [0, 0], 'already stored: nothing asked or written');
+    // النسخة التانية بس وشروط ٢٦ نوفمبر: بنسأل (ممكن يكون انضم بالأحدث) ومفيش كتابة — الملاحظة الجديدة بتظهر
+    stored = { all: {}, prefs: { valueAck2: true } }; asks.length = 0; applies.length = 0;
+    assertEquals([await get('a@x.example'), asks.length, applies.length], [view({ valueAck2: true }), 1, 0], 'older terms: the new notice still shows');
+    // انضم بشروط ٧ ديسمبر (التسجيل الجديد في «ما حققته»): النسختين بيتحفظوا مرة واحدة
+    version = '2026-12-07'; stored = null; applies.length = 0;
+    assertEquals(await get('a@x.example'), view({ valueAck2: true, valueAck3: true }));
+    assertEquals(applies.map((a) => a.p_changes), [{ prefs: { valueAck2: true, valueAck3: true } }]);
+    version = '2026-11-26';
     // شروط أقدم (٢٦ أكتوبر)، أو مفيش طلب انضمام (حساب اتعمل يدوياً)، أو قراءة الطلب فشلت، أو مفيش بريد: الملاحظة زي ما هي
     stored = { all: {}, prefs: { valueAck: true } };
     for (const [v, fails, email, why] of [['2026-10-26', false, 'a@x.example', 'older terms'], [null, false, 'a@x.example', 'no join request'],
@@ -5740,6 +5748,9 @@ Deno.test('تفضيلات المستخدم: العملة كود أو null، وا
   // الموافقة على النسخة التانية من الملاحظة (٢٦ نوفمبر ٢٠٢٦ — التسجيل اتوسّع): true بس، وبتتحفظ جنب الأولى
   assertEquals(cleanPrefs({ valueAck: true, valueAck2: true }), { valueAck: true, valueAck2: true });
   assertEquals(cleanPrefs({ valueAck2: 1 }), null, 'consent is true only');
+  // والتالتة (٧ ديسمبر ٢٠٢٦ — «ما حققته» على خادمنا): true بس
+  assertEquals(cleanPrefs({ valueAck2: true, valueAck3: true }), { valueAck2: true, valueAck3: true });
+  assertEquals(cleanPrefs({ valueAck3: 'yes' }), null);
   assertEquals(cleanUserWrite({ changes: { prefs: { valueAck2: true } } }), { base: null, changes: { prefs: { valueAck2: true } }, goals: null, asked: false });
   assertEquals(cleanUserWrite({ changes: { prefs: { currency: 'XX' } } }), null, 'bad prefs refuse the whole request');
   assertEquals(cleanUserWrite({ base: { all: { roasTarget: 5 }, acct: { 'meta:act_1': { roasTarget: 3 } } } }),
