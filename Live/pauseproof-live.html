@@ -901,7 +901,7 @@
   .value-panel { margin: 0 0 14px; border-radius: var(--radius); padding: 14px 16px; background: var(--verified-bg); border: 1px solid var(--line); border-inline-start: 4px solid var(--verified); }
   .value-title { margin: 0 0 10px; font-size: 15px; font-weight: 800; color: var(--ink); }
   .value-period { font-size: 12.5px; font-weight: 600; color: var(--ink-soft); }
-  .value-today, .value-life { margin: 10px 0 0; }
+  .value-empty.value-life { margin: 10px 0 0; }
   .value-notice { margin: 0 0 10px; padding: 10px 12px; border-radius: 10px; background: var(--card); border: 1px dashed var(--line); font-size: 12.5px; line-height: 1.7; color: var(--ink-soft); }
   .value-notice a { color: var(--verified); font-weight: 700; }
   /* النص على الأزرار الملونة من --on-*: الأبيض الثابت على الأخضر والأحمر الفاتحين في الوضع الداكن كان ١٫٨٨ و٣٫١٣ (WCAG 1.4.3) */
@@ -926,10 +926,15 @@
   .value-read { margin-inline-start: 4px; font-family: inherit; font-size: 12px; font-weight: 700; color: var(--verified); background: none; border: none; padding: 4px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
   .value-read.armed, .value-read-err { color: var(--alert); }
   .value-read:focus-visible { outline: 2px solid var(--verified); outline-offset: 2px; border-radius: 4px; }
+  .value-read.value-open { align-self: flex-start; margin: 2px 0 0; padding: 4px 0; }
   .value-list { margin-top: 10px; font-size: 13px; }
   .value-list > summary { cursor: pointer; font-weight: 700; color: var(--ink); }
   .value-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0; }
   .value-acct { font-family: inherit; font-size: 12.5px; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; max-width: 100%; }
+  /* iPhone بيكبّر الصفحة لوحده لما قائمة خطها أصغر من ١٦ تتفتح */
+  @media (max-width: 640px) { .value-acct { font-size: 16px; min-height: 40px; } }
+  .value-more { display: block; margin: 10px auto 0; }
+  .value-list > .value-row-note { margin: 0 0 8px; }
   .value-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
   .value-row { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 0; }
   .value-row-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }

@@ -9568,6 +9568,9 @@
       // خلصت من غير تصرّف
       var ended = V.amounts({ start: '2026-11-29', alertAt: '2026-12-01T09:00:00Z', handledAt: null, end: '2026-12-02', kind: 'results' }, days, { tz: 'UTC', today: '2026-12-09' });
       eq([ended.lost, ended.saving, ended.final], [420, null, true], 'ended without action: lost until its end, final after attribution');
+      // تصرّف قبل ما تنبيهنا يوصل (رصد خادم بس): الخسارة لحد التصرّف زي ما هي، ومفيش توفير بيتنسب لـ Ads Center، وبتبقى نهائية عادي
+      var own = V.amounts(Object.assign({}, p, { credit: false }), days, { tz: 'UTC', today: '2026-12-13' });
+      eq([own.lost, own.saving, own.base, own.final, Object.keys(own.byDay).length], [500, null, null, true, 5], 'acted before our alert arrived: the loss stays, no saving is credited');
       // التوقيت: يوم التنبيه بتوقيت الحساب
       eq(V.amounts(Object.assign({}, p, { alertAt: '2026-11-30T22:30:00Z' }), days, { tz: 'Asia/Riyadh', today: '2026-12-12' }).lostBefore, 200, 'the alert day in the account time zone (22:30 UTC = 1 Dec in Riyadh)');
     });
@@ -9742,14 +9745,15 @@
           P({ id: 2, ad: '12', adName: 'Ad two', status: 'open', lost: 80, period: { lost: 80, lostBefore: 0, saving: 0 }, missing: 2 }),
           P({ id: 3, ad: '13', adName: 'Ad three', status: 'ended', type: 'sales', kind: 'below_target', endedOn: shiftKey(r.since, 2) }),
           // اترصدت قبل الفترة وأيامها جوّاها: مش من عدد الفترة، بس مبلغها في يومه
-          P({ id: 4, ad: '14', adName: 'Ad four', status: 'ended', startedOn: before, detectedAt: before + 'T08:00:00.000Z', alertedAt: before + 'T08:00:00.000Z', source: 'server',
+          P({ id: 4, ad: '14', adName: 'Ad four', status: 'ended', startedOn: shiftKey(before, -9), detectedAt: before + 'T08:00:00.000Z', alertedAt: before + 'T08:00:00.000Z', source: 'server',
             endedOn: shiftKey(r.since, 1), lost: 90, period: { lost: 40, lostBefore: 0, saving: 0 } })
         ] };
         var d = valueData(null, []);
         eq([d.period.n, d.period.handled, d.period.open, d.period.ended, d.period.lost, d.period.saving], [3, 1, 1, 1, { SAR: 320 }, { SAR: 120 }],
           'three detected in the period by state; the amounts are the period days of all four');
         eq([d.life.n, d.life.lost, d.life.saving, d.life.since], [4, { SAR: 470 }, { SAR: 120 }, before]);
-        var html = function (lang) { return withLang(lang, function () { return valuePanelHtml(valueData(null, [])); }); };
+        // المبلغ وعملته بمسافة مبتتكسرش (١٦٠) في السطور — بترجع عادية هنا عشان المقارنة
+        var html = function (lang) { return withLang(lang, function () { return valuePanelHtml(valueData(null, [])); }).split(String.fromCharCode(160)).join(' '); };
         valueAckNow = false; localStorage.removeItem(VALUE_ACK_KEY);
         var h = html('ar');
         ok(/data-value-ack/.test(h), 'the notice until accepted');
@@ -9761,7 +9765,8 @@
         ok(rec(h).indexOf('نقرأ Meta — متجر النخبة كل يوم') > -1 && rec(h).indexOf('data-value-stop') > -1, 'daily reads and stopping it all are folded away: ' + rec(h));
         valueRec[src].tracked = { status: 'lost', readOn: r.until, own: 'lost', others: false };
         var gone = html('ar');
-        ok(gone.indexOf('توقفت القراءة اليومية لـ Meta — متجر النخبة') > -1 && rec(gone).indexOf('توقفت القراءة اليومية') < 0, 'expired access is shown outside');
+        ok(gone.indexOf('توقفت القراءة اليومية لـ Meta — متجر النخبة لأن صلاحية القراءة انتهت. اربط Meta من جديد عشان ترجع.</li>') > -1 && rec(gone).indexOf('توقفت القراءة اليومية') < 0,
+          'expired access is shown outside with the step that fixes it, and nothing to stop');
         valueRec[src].tracked = { status: 'ok', readOn: r.until, own: 'ok', others: false };
         ok(h.indexOf('١ عولجت · ١ تحتاج تدخّلك · ١ انتهت بدون تصرّف') > -1, 'the three states: ' + h.slice(0, 700));
         ok(/value-tile value-tile-lost"><span class="value-k">ضاع قبل التصرّف<\/span><b class="value-v">٣٢٠ ر\.س<\/b>/.test(h), 'lost in the period');
@@ -9770,6 +9775,9 @@
         ok(h.indexOf('نقرأ Meta — متجر النخبة كل يوم') > -1, 'the daily read line');
         ok(h.indexOf('المشكلات بالتفصيل (٤)') > -1 && (h.match(/class="value-row /g) || []).length === 4, 'the detailed list: four rows');
         ok(h.indexOf('ضاع قبل تنبيهنا ١٠٠ ر.س · بعد تنبيهنا وقبل تصرّفك ٢٠٠ ر.س · توفير تقديري ١٢٠ ر.س') > -1, 'before and after our alert, and the savings');
+        ok(h.indexOf('ضاع قبل تنبيهنا ٠ ر.س · بعد تنبيهنا لحد الآن ٨٠ ر.س') > -1, 'still open: after our alert so far, not «before you acted»');
+        ok(h.indexOf('value-row-money">ضاع ٩٠ ر.س</p>') > -1, 'detected by our server only: one amount, no alert to split at');
+        eq((h.match(/value-row-money/g) || []).length, 3, 'below target with no loss: no line of zeros, the note says why');
         ok(h.indexOf('بالبريد') > -1 && h.indexOf('إيقاف (الإعلان)') > -1, 'alerted by email, the action and its level');
         ok(h.indexOf('ما قدرنا نقرأ أرقام ٢ من أيامها') > -1, 'missing days said plainly');
         ok(h.indexOf('الإعلان باع أكثر مما صرف لكن عائده تحت هدفك') > -1, 'below target with zero loss: said');
@@ -9805,7 +9813,7 @@
         valueRec[src] = { consent: true, since: r.since, until: r.until, problems: [{ id: 8, ad: '18', adName: null, tz: 'UTC', currency: 'SAR', status: 'handled', kind: 'no_result',
           startedOn: at, detectedAt: at + 'T10:00:00.000Z', alertedAt: at + 'T10:00:00.000Z', source: 'app', handledAt: at + 'T12:00:00.000Z', actionKind: 'budget',
           actionLevel: null, endedOn: null, lost: 500, lostBefore: 0, saving: 210, missing: 0, final: false, legacy: true }] };
-        var h = withLang('ar', function () { return valuePanelHtml(valueData(null, [])); });
+        var h = withLang('ar', function () { return valuePanelHtml(valueData(null, [])); }).split(String.fromCharCode(160)).join(' ');
         ok(h.indexOf('محسوبة بطريقتنا القديمة') > -1, 'marked as counted the old way');
         ok(h.indexOf('ضاع ٥٠٠ ر.س · وفّرت ٢١٠ ر.س') > -1 && h.indexOf('ضاع قبل تنبيهنا') < 0, 'its old amounts, without the before/after split: ' + h.slice(0, 900));
         ok(h.indexOf('خفض الميزانية (الإعلان)') > -1, 'the old action (its level was not kept: the ad by default)');
@@ -9816,9 +9824,66 @@
         period = old.period;
       }
     });
+    // القائمة = مشكلات المربع (التصميم المعتمد: «تُفتح من مربع المشكلات»): الفترة الأصل و«كل السجل» باختيار، ومبالغ الفترة على كل صف مش كله فيها
+    // (مجموعها = المربعات)، وعلى دفعات، والزرار بيرجّعها للفترة من غير فلاتر ويفتحها
+    test('قيمة الأداة: القائمة التفصيلية بمشكلات الفترة زي المربع و«كل السجل» باختيار، وعلى دفعات، و«اعرض التفاصيل» بيفتحها من غير فلاتر', function () {
+      var src = 'meta:act_7', box = document.getElementById('dxWaste'), old = { act: activeSources.meta, snap: activeSources.snapchat, goo: activeSources.google, info: accountInfo[src],
+        rec: valueRec[src], last: valueLast, period: period, view: Object.assign({}, valueView), lang: I18N.lang };
+      try {
+        I18N.setLang('ar');
+        period = { preset: 'last7' };
+        activeSources.meta = 'act_7'; delete activeSources.snapchat; delete activeSources.google;
+        accountInfo[src] = { timeZone: 'UTC', currency: 'SAR' };
+        var r = resolvePeriodFor('UTC'), at = function (k) { return shiftKey(r.since, k) + 'T10:00:00.000Z'; };
+        var P = function (id, k, o) {
+          return Object.assign({ id: id, ad: String(id), adName: 'Ad ' + id, tz: 'UTC', currency: 'SAR', status: 'ended', type: 'results', kind: 'no_result', startedOn: shiftKey(r.since, k),
+            detectedAt: at(k), alertedAt: at(k), source: 'app', handledAt: null, endedOn: shiftKey(r.since, k), lost: 10, lostBefore: 0, saving: null, missing: 0, final: true }, o);
+        };
+        var list = [P(1, 1, { status: 'open', endedOn: null, lost: 60, period: { lost: 60, lostBefore: 0, saving: 0 } }),
+          // اترصدت قبل الفترة ومتصرّف فيها النهارده: مبالغها جوّه الفترة على صفها، والتوفير «لحد الآن»
+          P(2, -4, { status: 'handled', endedOn: null, handledAt: new Date().toISOString(), actionKind: 'budget', actionLevel: 'ad', lost: 500, saving: 30, period: { lost: 200, lostBefore: 0, saving: 30 } }),
+          // رصدها خادمنا وعالجها قبل ما التنبيه يوصله، ومن غير اسم
+          P(3, 2, { status: 'handled', source: 'server', adName: null, handledAt: at(2), actionKind: 'pause', actionLevel: 'ad', period: { lost: 10, lostBefore: 0, saving: 0 } })];
+        for (var i = 10; i < 45; i++) list.push(P(i, -20 - i, {}));
+        valueRec[src] = { consent: true, since: r.since, until: r.until, problems: list };
+        valueLast = { pick: null, alerts: [] };
+        Object.assign(valueView, { status: 'all', acct: 'all', scope: 'period', max: VALUE_ROWS, open: false, days: {}, busy: {} });
+        paintValue();
+        var text = function () { return box.textContent.split(String.fromCharCode(160)).join(' '); }, rows = function () { return box.querySelectorAll('.value-row').length; };
+        var pick = function (sel, v) { var s = box.querySelector(sel); s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); };
+        ok(text().indexOf('المشكلات بالتفصيل (٣)') > -1 && rows() === 3, 'the period: what the tile counts (2) and the older one with amounts in it');
+        ok(text().indexOf('ومعها مشكلات اكتشفناها قبل هذه الفترة ولها مبالغ فيها: ١.') > -1, 'the older one is said');
+        ok(text().indexOf('في هذه الفترة: ضاع ٢٠٠ ر.س · توفير تقديري ٣٠ ر.س') > -1 && text().split('في هذه الفترة:').length === 2, 'its part in the period, and only where it differs');
+        ok(text().indexOf('توفير تقديري لحد الآن ٣٠ ر.س') > -1, 'savings days still running: so far');
+        ok(text().indexOf('إعلان رقم 3') > -1 && text().indexOf('عالجتها قبل ما يوصلك تنبيهنا، فما حسبنا لها توفير.') > -1, 'no name: the number is said as a number; handled before our alert: said');
+        pick('[data-value-scope]', 'all');
+        ok(text().indexOf('المشكلات بالتفصيل (٣٨)') > -1 && text().indexOf('في هذه الفترة:') < 0, 'the whole record');
+        eq([rows(), box.querySelector('[data-value-more]').textContent], [20, 'اعرض المزيد (١٨)'], 'in steps of 20');
+        box.querySelector('[data-value-more]').click();
+        eq([rows(), box.querySelector('[data-value-more]')], [38, null]);
+        box.querySelector('[data-value-status="open"]').click();
+        eq([rows(), valueView.max], [1, 20], 'a filter starts from the first step');
+        box.querySelector('.value-list').open = false;
+        box.querySelector('[data-value-open]').click();
+        eq([box.querySelector('.value-list').open, rows(), valueView.status, valueView.scope], [true, 3, 'all', 'period'], 'the tile opens its own problems, no filters left');
+        // مفيش ولا مشكلة في الفترة: كل السجل من غير اختيار مدة (مش قائمة فاضية)
+        valueRec[src].problems = list.slice(3);
+        paintValue();
+        eq([rows(), !!box.querySelector('[data-value-scope]')], [20, false], 'nothing in the period: the whole record');
+      } finally {
+        activeSources.meta = old.act; if (old.act === undefined) delete activeSources.meta;
+        if (old.snap !== undefined) activeSources.snapchat = old.snap;
+        if (old.goo !== undefined) activeSources.google = old.goo;
+        if (old.info === undefined) delete accountInfo[src]; else accountInfo[src] = old.info;
+        if (old.rec === undefined) delete valueRec[src]; else valueRec[src] = old.rec;
+        valueLast = old.last; period = old.period; Object.assign(valueView, old.view);
+        I18N.setLang(old.lang);
+        box.innerHTML = '';
+      }
+    });
     // أيام المشكلة لما القائمة التفصيلية تتفتح: من الخادم (value.list برقمها)، والضغطة التانية بتقفلها
     testAsync('قيمة الأداة: أيام المشكلة في القائمة التفصيلية من الخادم برقمها، واليوم اللي لسه بيتنسب متعلّم', function () {
-      var src = 'meta:act_7', key = src + '|9', calls = [], old = { act: activeSources.meta, info: accountInfo[src], rec: valueRec[src], sync: window.syncCall,
+      var src = 'meta:act_7', key = src + '|9', calls = [], down = true, old = { act: activeSources.meta, info: accountInfo[src], rec: valueRec[src], sync: window.syncCall,
         tok: window.platformTokenOf, last: valueLast, period: period };
       var restore = function () {
         activeSources.meta = old.act; if (old.act === undefined) delete activeSources.meta;
@@ -9837,6 +9902,7 @@
         window.platformTokenOf = function () { return 'tok_abcdefghijklmnopqrstuvwxyz'; };
         window.syncCall = function (body) {
           calls.push(body);
+          if (down) return Promise.reject(new Error('down'));
           return Promise.resolve({ consent: true, problems: [{ id: 9, days: [{ day: r.since, spend: 50, results: 0, sales: 0, loss: 50, saving: null, settled: false }] }] });
         };
         valueLast = { pick: null, alerts: [] };
@@ -9844,6 +9910,14 @@
         document.querySelector('#dxWaste [data-value-days="' + key + '"]').click();
       } catch (e) { restore(); throw e; }
       return sleep(30).then(function () {
+        // الطلب فشل: بيتقال على الصف (كان بيرجع «الأيام» في صمت)، والضغطة الجاية بتجرّب تاني
+        var row = document.querySelector('#dxWaste .value-row');
+        ok(row.querySelector('[role="alert"]') && !row.querySelector('table'), 'the failure is said on the row');
+        down = false; calls.length = 0;
+        row.querySelector('[data-value-days]').click();
+        return sleep(30);
+      }).then(function () {
+        ok(!document.querySelector('#dxWaste .value-row [role="alert"]'), 'loaded: no failure message left');
         eq([calls.length, calls[0].action, calls[0].problem, calls[0].accountId], [1, 'value.list', 9, 'act_7']);
         var t0 = document.getElementById('dxWaste').innerHTML;
         ok(/<table>/.test(t0) && t0.indexOf('value-unsettled') > -1, 'the days table, with the unsettled day marked');

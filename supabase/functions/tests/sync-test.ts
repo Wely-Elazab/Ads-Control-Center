@@ -2320,6 +2320,10 @@ Deno.test('«ما حققته» على الخادم: حياة المشكلة — 
   u = updateOf(V, handled, [], days, [], { today: '2026-12-13', nowMs: Date.parse('2026-12-13T12:00:00Z'), known: true });
   assertEquals([u.patch.ended_on, u.patch.status, typeof u.patch.final_at, Math.round((u.amounts.saving || 0) * 100) / 100], ['2026-12-03', undefined, 'string', 320]);
   assertEquals(u.rows.filter((r) => r.day === '2026-12-06')[0].settled, true, 'settled after the attribution days');
+  // رصد خادم بس والمستخدم عدّل قبل ما التنبيه يوصله: «عولجت» بوقتها ومن غير توفير (مين ما شاف التعديل الأول — الأداة أو القراءة اليومية)
+  u = updateOf(V, { ...p, alert_source: 'server' }, [], days, pause, { today: '2026-12-13', nowMs: Date.parse('2026-12-13T12:00:00Z'), known: true });
+  assertEquals([u.patch.status, u.patch.handled_at, u.patch.lost, u.patch.saving, u.rows.some((r) => r.saving_est != null), typeof u.patch.final_at],
+    ['handled', '2026-12-03T16:00:00.000Z', 500, undefined, false, 'string'], 'handled before our alert reached the user: no saving credited');
   // من غير تصرّف ويومين كويسين: انتهت دون تصرّف
   u = updateOf(V, { ...p, started_on: '2026-11-29' }, [], days, [], { today: '2026-12-08', nowMs: Date.parse('2026-12-08T12:00:00Z'), known: true });
   assertEquals([u.patch.status, u.patch.ended_on, u.patch.handled_at], ['ended', '2026-12-03', undefined], 'ended by itself');
@@ -4096,8 +4100,9 @@ function metaRunData() {
 // Graph لحساب Meta واحد: الحساب، والإعلانات، وأرقامها يوم بيوم — وأي قايمة أو أرقام تانية فاضية. ctl.account = رد مختلف للحساب نفسه
 // ctl.activities = سجل التعديلات، ctl.objDaily = أرقام الحملات يوم بيوم (حصة التعديل من الإنفاق)، ctl.siteFail = طلب أرقام الموقع بيفشل
 // ctl.byId = إعلانات بتتجاب برقمها (طلب الدفعة POST / — graphBatch: صرفت في الأسبوع ومش في دفعة الشغّالة)
+// ctl.hourly = صفوف أرقام الساعات (نصيب يوم التصرّف — runner.ts valueSharesMeta)، ومن غيرها الطلب بيفشل
 function fakeMeta(data: { ads: Row[]; daily: Row[]; period?: Row[] }, seen: string[],
-  ctl: { account?: () => Response; activities?: Row[]; objDaily?: Row[]; siteFail?: boolean; byId?: Row[]; extraDaily?: Row[]; adsFail?: boolean; deadToken?: string }) {
+  ctl: { account?: () => Response; activities?: Row[]; objDaily?: Row[]; siteFail?: boolean; byId?: Row[]; extraDaily?: Row[]; adsFail?: boolean; deadToken?: string; hourly?: Row[] }) {
   return (url: string, init?: RequestInit): Response | null => {
     if (url.indexOf('https://graph.facebook.com/') !== 0) return null;
     const u = new URL(url), p = u.pathname.replace(/^\/v[\d.]+/, ''), q = u.searchParams;
@@ -4118,6 +4123,10 @@ function fakeMeta(data: { ads: Row[]; daily: Row[]; period?: Row[] }, seen: stri
     }
     // ctl.adsFail = قائمة الإعلانات من Meta وقعت (عطل مؤقت عندهم)
     if (p === '/act_1/ads') return ctl.adsFail ? json({ error: { message: 'Service temporarily unavailable', code: 2 } }, 500) : json({ data: data.ads });
+    if (p === '/act_1/insights' && q.get('breakdowns') === 'hourly_stats_aggregated_by_advertiser_time_zone') {
+      seen.push('hourly ' + q.get('level') + ' ' + JSON.parse(q.get('time_range') || '{}').since + ' ' + JSON.parse(q.get('filtering') || '[]')[0].value.join(','));
+      return ctl.hourly ? json({ data: ctl.hourly }) : json({ error: { message: 'Unsupported request', code: 100 } }, 400);
+    }
     if (p === '/act_1/insights' && q.get('level') === 'ad' && !q.get('time_increment') && String(q.get('fields')).indexOf('ad_id,spend,') === 0) {
       return json({ data: data.period || [] });
     }
@@ -4161,7 +4170,7 @@ async function runWorld() {
   const st = runState(), seen: string[] = [], mails: any[] = [], probes: string[] = [], vaultErrors: string[] = [], errs: string[] = [], claims: Row[] = [];
   const ctl: { account?: () => Response; vault: 'ok' | 'none' | 'garbage'; autoClaim?: boolean; activities?: Row[]; objDaily?: Row[]; siteFail?: boolean;
     broken?: string[]; byId?: Row[]; extraDaily?: Row[]; expiresAt?: string; appUsage?: number; fail?: { table: string; method: string }; mailFails?: boolean; down?: Record<string, number[]>; adsFail?: boolean;
-    deadToken?: string; valueClaims?: Row[] } = { vault: 'ok' };
+    deadToken?: string; valueClaims?: Row[]; hourly?: Row[] } = { vault: 'ok' };
   // claimArgs = المنصات اللي اتطلب حجز منها في كل مرة (حد Meta للتطبيق كله بيشيل Meta من الباقي)
   let autoClaims = 0;
   const claimArgs: string[][] = [];
@@ -4333,6 +4342,29 @@ Deno.test('المُشغّل — «ما حققته» القراءة اليومي�
     const deadDays = w.st.value_problem_days.filter((d) => d.problem_id === by('dead').id).map((d) => d.day).sort();
     assertEquals([deadDays[0], deadDays.length], ['2026-11-01', 18], 'its days from three before the real start');
     assertEquals([by('waste').status, by('waste').handled_at, by('waste').action_kind, by('waste').action_level], ['handled', '2026-11-18T07:30:00.000Z', 'pause', 'ad']);
+  });
+});
+// التصميم المعتمد: «يوم التصرّف يُقسم بأرقام الساعات من المنصة إن توفرت» — خفض ميزانية ١٧ نوفمبر ١٢:٣٠ بالرياض، والإعلان كمّل صرف بعده
+Deno.test('المُشغّل — «ما حققته» القراءة اليومية: يوم التصرّف بيتقسم بإنفاق ساعاته من Meta مرة واحدة — اللي اتصرف بعد خفض الميزانية مش «ضاع قبله»، وطلب فشل أو إيقاف = اليوم كله', async () => {
+  await withRunWorld(async (w) => {
+    const P = (id: number, ad: string, kind: string, at: string): Row => ({ id, store_id: null, user_id: RUN_U, platform: 'meta', account_id: 'act_1', ad_id: ad, ad_name: 'Ad ' + ad,
+      adset_id: 's1', campaign_id: 'c1', campaign_name: 'Camp', ad_type: 'results', kind: 'no_result', status: 'handled', tz: 'Asia/Riyadh', currency: 'SAR', settings: {},
+      started_on: '2026-11-15', detected_at: '2026-11-16T08:00:00.000Z', alerted_at: '2026-11-16T08:00:00.000Z', alert_source: 'app', handled_at: at, action_kind: kind,
+      action_level: 'ad', action_share: null, ended_on: null, lost: 0, lost_before: 0, saving: null, missing_days: 0, final_at: null, legacy: false });
+    // إيقاف، وتعديل النهارده (يومه لسه مخلصش): مبيتطلبوش. وإعلان مالوش صفوف بالساعة (gone): اليوم كله، وبيتحفظ
+    Object.assign(w.st, { value_problems: [P(1, 'waste', 'budget', '2026-11-17T09:30:00.000Z'), P(2, 'good1', 'pause', '2026-11-17T09:30:00.000Z'), P(3, 'good2', 'bid', '2026-11-18T05:00:00.000Z'),
+      P(4, 'gone', 'bid', '2026-11-17T09:30:00.000Z')],
+      value_problem_days: [] as Row[], value_accounts: [valueRow({ status: 'ok' })] });
+    w.st.user_settings[0].settings.prefs = { valueAck3: true };
+    const by = (id: number) => w.st.value_problems.filter((x) => x.id === id)[0], asked = () => w.seen.filter((x) => x.indexOf('hourly ') === 0);
+    const read = async (at: string) => { fixedClock(at); w.ctl.valueClaims = [valueRow()]; return (await runAll('runner-key')).value; };
+    assertEquals([await read('2026-11-18T07:05:00.000Z'), by(1).action_share, by(1).lost, asked()], [{ 'meta:ok': 1 }, null, 300, ['hourly ad 2026-11-17 waste,gone']],
+      'the hours request failed: the action day whole for now');
+    const h = (from: number, spend: string, ad = 'waste') => ({ ad_id: ad, spend, hourly_stats_aggregated_by_advertiser_time_zone: String(from).padStart(2, '0') + ':00:00 - ' + String(from).padStart(2, '0') + ':59:59' });
+    w.ctl.hourly = [h(10, '40'), h(12, '20'), h(15, '40'), h(9, '500', 'other')];
+    assertEquals([await read('2026-11-18T08:05:00.000Z'), by(1).action_share, by(1).lost, asked().length], [{ 'meta:ok': 1 }, 0.5, 250, 2], '40 before noon + half of the 12–13 hour: half of the day');
+    await read('2026-11-18T09:05:00.000Z');
+    assertEquals([asked().length, by(2).action_share, by(3).action_share, by(4).action_share, w.errs], [2, null, null, 1, []], 'kept on the problem: asked once, and never for a pause or today');
   });
 });
 Deno.test('المُشغّل — «ما حققته» القراءة اليومية: من غير صلاحية = «الوصول ضاع» من غير طلب لـ Meta؛ حساب المتجر اتقرا النهارده من عضو تاني = مرة واحدة للسجل؛ ومن غير الموافقة = مفيش قراءة', async () => {

@@ -81,7 +81,8 @@
     return null;
   }
 
-  // المبالغ. p = { start: يوم، alertAt: وقت (ISO)، handledAt: وقت أو null، end: يوم أو null، kind }
+  // المبالغ. p = { start: يوم، alertAt: وقت (ISO)، handledAt: وقت أو null، end: يوم أو null، kind، credit }
+  // credit = false: التصرّف كان قبل ما تنبيهنا يوصل (رصد خادم بس) — الخسارة لحد التصرّف زي ما هي، ومفيش توفير بيتنسب لـ Ads Center
   // opts = { tz، today: اليوم بتوقيت الحساب، actionShare: نصيب يوم التصرّف قبل التصرّف من أرقام الساعات (٠–١) — من غيرها اليوم كله (زي قبل)،
   //          settleDays }
   //  - ضاع: خسارة كل يوم من البداية لحد التصرّف (يومه بنصيبه)، أو النهاية، أو النهارده «حتى الآن». lostBefore = قبل يوم التنبيه، وlostAfter
@@ -98,6 +99,7 @@
     var alertDay = (p.alertAt && keyInTz(p.alertAt, tz)) || p.start;
     var actDay = p.handledAt ? keyInTz(p.handledAt, tz) : null;
     var share = actDay && opts.actionShare != null && opts.actionShare >= 0 && opts.actionShare <= 1 ? opts.actionShare : 1;
+    var credit = !!actDay && p.credit !== false;
     var out = { lost: 0, lostBefore: 0, lostAfter: 0, saving: null, base: null, byDay: {}, missing: [], final: false };
     var add = function (k, field, v) { var o = out.byDay[k] = out.byDay[k] || { lost: 0, saving: 0 }; o[field] += v; };
     var lostEnd = [actDay, p.end, today].filter(Boolean).sort()[0];
@@ -109,7 +111,7 @@
       if (k < alertDay) out.lostBefore += v; else out.lostAfter += v;
       add(k, 'lost', v);
     }
-    if (actDay) {
+    if (credit) {
       var baseDays = [];
       for (var b = BASE_DAYS; b >= 1; b--) { var bk = shiftKey(actDay, -b); if (bk >= p.start) baseDays.push(bk); }
       if (!baseDays.length) baseDays.push(actDay);
@@ -129,7 +131,7 @@
       }
     }
     var lastDay = actDay ? shiftKey(actDay, SAVE_DAYS) : p.end;
-    out.final = !!lastDay && !out.missing.length && (!actDay || out.saving != null) && shiftKey(lastDay, settle) <= today;
+    out.final = !!lastDay && !out.missing.length && (!credit || out.saving != null) && shiftKey(lastDay, settle) <= today;
     return out;
   }
 

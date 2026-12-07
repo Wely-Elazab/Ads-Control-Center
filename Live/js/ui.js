@@ -913,6 +913,8 @@
     valueRec = {};
     valueState = {};
     valueView.days = {};
+    valueView.busy = {};
+    valueView.max = VALUE_ROWS;
     teamData = null;
     storeFilling = {};
     // التبديل الصريح بيفتح حسابات المتجر الجديد مرة واحدة (حساب كل منصة فيه لو ظاهر لك، وإلا المنصة من غير اختيار) — وبعدها الاختيار حر
@@ -3560,7 +3562,10 @@
   var valueTzOf = {};       // توقيت حساب Snapchat (snapchat.js) — Meta وGoogle من accountInfo
   // القائمة التفصيلية: الفلتر بالحالة والحساب، وأيام كل مشكلة اتفتحت (مفتاح = المصدر|رقم المشكلة). read = زرار «القراءة اليومية» لكل حساب،
   // وall = «أوقف التسجيل كله»: 'armed' (أول ضغطة — التانية بتأكّد)، 'busy'، 'err'. وack = حفظ الموافقة: 'busy'، 'err'
-  var valueView = { status: 'all', acct: 'all', days: {}, busy: {}, read: {}, all: null, ack: null };
+  // وscope = مشكلات الفترة ('period' — الأصل) أو كل السجل ('all')، وmax = الصفوف المعروضة (سجل قديم فيه أكتر من ١٠٠ مشكلة كان بيتعرض مرة واحدة)
+  // وbusy لكل مشكلة: true = أيامها بتتحمّل، و'err' = مقدرناش نحمّلها
+  var VALUE_ROWS = 20;
+  var valueView = { status: 'all', acct: 'all', scope: 'period', max: VALUE_ROWS, days: {}, busy: {}, read: {}, all: null, ack: null };
   // ضغط «حسناً» ولسه متحفظتش (بعد الحفظ سجل المستخدم هو اللي بيقول — لو وقّف التسجيل من جهاز تاني، الصفحة دي مترجّعوش)
   var valueAckNow = false;
   // الموافقة في سجل المستخدم: valueAck3، وvalueOff = وقّف التسجيل كله بعدها (نفس value.ts valueConsent). علامة الجهاز مبتتحسبش لما سجل المستخدم يكون
@@ -3814,11 +3819,13 @@
         var cur = x.currency || valueCurrency(source) || '';
         d.any++; d.life.n++;
         add(d.life.lost, cur, x.lost); add(d.life.saving, cur, x.saving || 0);
-        if (x.startedOn && (!d.life.since || x.startedOn < d.life.since)) d.life.since = x.startedOn;
-        var day = DX._.keyInTz(x.detectedAt || x.alertedAt, x.tz || tz);
-        if (day && day >= r.since && day <= r.until) { d.period.n++; d.period[valueStatusOf(x)]++; }
-        if (same && x.period) { d.period.sum = true; add(d.period.lost, cur, x.period.lost); add(d.period.saving, cur, x.period.saving); }
-        d.items.push({ source: source, x: x, cur: cur });
+        var day = DX._.keyInTz(x.detectedAt || x.alertedAt, x.tz || tz), here = !!day && day >= r.since && day <= r.until, per = same && x.period ? x.period : null;
+        // «من بدايتك مع Ads Center»: أول يوم رصدنا فيه مشكلة — بدايتها الحقيقية ممكن تبقى قبل ما المستخدم يسجّل أصلاً
+        if (day && (!d.life.since || day < d.life.since)) d.life.since = day;
+        if (here) { d.period.n++; d.period[valueStatusOf(x)]++; }
+        if (per) { d.period.sum = true; add(d.period.lost, cur, per.lost); add(d.period.saving, cur, per.saving); }
+        // here = من عدد المربع (اترصدت في الفترة)، وper = مبالغها في أيام الفترة (مشكلة اترصدت قبلها ممكن يبقى ليها مبالغ فيها)
+        d.items.push({ source: source, x: x, cur: cur, here: here, per: per });
       });
     });
     d.items.sort(function (a, b) { var ka = a.x.detectedAt || a.x.alertedAt || '', kb = b.x.detectedAt || b.x.alertedAt || ''; return ka < kb ? 1 : (ka > kb ? -1 : 0); });
@@ -3826,12 +3833,21 @@
   }
   var VALUE_ACTION_KEYS = { pause: 'val.act.pause', budget: 'val.act.budget', targeting: 'val.act.targeting', creative: 'val.act.creative', bid: 'val.act.bid' };
   var VALUE_LEVEL_KEYS = { ad: 'val.lvl.ad', adset: 'val.lvl.adset', campaign: 'val.lvl.campaign' };
-  var VALUE_SOURCE_KEYS = { app: 'val.src.app', email: 'val.src.email', server: 'val.src.server' };
+  var VALUE_SOURCE_KEYS = { app: 'val.src.app', email: 'val.src.email' };
+  // اللي ضاع من يوم التنبيه، بحالة المشكلة: لحد التصرّف، أو لحد دلوقتي، أو لحد ما خلصت («وقبل تصرّفك» على مشكلة متصرّفش فيها حد كانت غلط)
+  var VALUE_AFTER_KEYS = { handled: 'val.row.lostAfter', open: 'val.row.lostSince', ended: 'val.row.lostEnd' };
+  // مبلغ جوه سطر: الرقم وعملته مبيتكسروش على سطرين (جوال ٣٧٥: «٧٢٠» في آخر السطر و«ر.س» في أول اللي بعده). ١٦٠ = المسافة اللي مبتتكسرش
+  // وdotted: أجزاء بفاصل «·» لازق في اللي قبله (السطر مبيبدأش بيه)
+  var NBSP = String.fromCharCode(160);
+  function keepTogether(s) { return s.replace(/ /g, NBSP); }
+  function dotted(parts) { return parts.join(NBSP + '· '); }
+  function moneyInLine(map) { return moneyByCur(map).split(' + ').map(keepTogether).join(' + '); }
   // صف مشكلة في القائمة التفصيلية: الإعلان وحالته، والأوقات (بدأت، رصدناها، وصلتك، تصرّفت، انتهت)، وضاع قبل تنبيهنا وبعده، والتوفير التقديري،
-  // والأيام الناقصة صراحةً (انقطاع القراءة — من غير تخمين)، وزرار الأيام
-  function valueRowHtml(item) {
-    var x = item.x, tz = x.tz || valueTz(item.source), key = item.source + '|' + x.id, st = valueStatusOf(x);
-    var m = function (v) { return money(v || 0, item.cur || null); };
+  // والأيام الناقصة صراحةً (انقطاع القراءة — من غير تخمين)، وزرار الأيام. inPeriod = قائمة الفترة: مبالغ المشكلة اللي جوّه الفترة لو مش كلها
+  // (مجموع السطور دي = المربعات فوق)
+  function valueRowHtml(item, inPeriod) {
+    var x = item.x, tz = x.tz || valueTz(item.source), key = item.source + '|' + x.id, st = valueStatusOf(x), own = x.source === 'server' && !!x.handledAt;
+    var m = function (v) { return keepTogether(money(v || 0, item.cur || null)); };
     var times = [t('val.row.started', { d: fmtKey(x.startedOn) })];
     if (x.source === 'server') times.push(t('val.row.detected', { d: whenText(x.detectedAt || x.alertedAt, tz) }));
     else times.push(t('val.row.alerted', { d: whenText(x.alertedAt, tz), via: t(VALUE_SOURCE_KEYS[x.source] || 'val.src.app') }));
@@ -3840,24 +3856,34 @@
         level: t(VALUE_LEVEL_KEYS[x.actionLevel] || 'val.lvl.ad') }));
     }
     if (x.endedOn) times.push(t('val.row.ended', { d: fmtKey(x.endedOn) }));
-    var after = Math.max(0, (x.lost || 0) - (x.lostBefore || 0)), money3;
-    // المنقولة من السجل القديم (legacy): مبالغها القديمة زي ما اتحسبت وقتها (من غير تقسيم قبل التنبيه وبعده — مكانش بيتحفظ) لحد ما تتحسب تاني
-    if (x.legacy) money3 = [t('val.row.lostOld', { v: m(x.lost) })].concat(x.saving != null ? [t('val.row.savedOld', { v: m(x.saving) })] : []);
-    else {
-      money3 = [t('val.row.lostBefore', { v: m(x.lostBefore) }), t('val.row.lostAfter', { v: m(after) })];
-      if (x.saving != null) money3.push(t('val.row.saving', { v: m(x.saving) }));
-    }
-    var html = '<li class="value-row value-row-' + st + '"><div class="value-row-head"><b>' + esc(x.adName || x.ad) + '</b> ' +
+    var note = function (text) { return '<p class="value-row-note">' + esc(text) + '</p>'; };
+    var lost = x.lost || 0, saving = x.saving || 0, sums = [];
+    // المنقولة من السجل القديم (legacy): مبالغها القديمة زي ما اتحسبت وقتها (من غير تقسيم قبل التنبيه وبعده — مكانش بيتحفظ) لحد ما تتحسب تاني.
+    // ورصد الخادم اللي لسه موصلش للمستخدم: مبلغ واحد (مفيش تنبيه يتقسم عليه)
+    if (x.legacy) sums.push(t('val.row.lostOld', { v: m(lost) }));
+    else if (x.source === 'server') sums.push(t(st === 'open' ? 'val.row.lostNow' : 'val.row.lostOld', { v: m(lost) }));
+    else sums.push(t('val.row.lostBefore', { v: m(x.lostBefore) }), t(VALUE_AFTER_KEYS[st], { v: m(Math.max(0, lost - (x.lostBefore || 0))) }));
+    // التوفير لسه بيتحسب لحد ما أيامه الثلاثة تخلص: «لحد الآن» (يوم التصرّف نفسه كان بيقول «توفير تقديري ٠»)
+    var act = x.handledAt ? DX._.keyInTz(x.handledAt, tz) : null, running = !!act && shiftKey(act, window.PauseProofValue.SAVE_DAYS) >= todayKeyInTz(tz);
+    if (x.saving != null) sums.push(t(x.legacy ? 'val.row.savedOld' : (running ? 'val.row.savingNow' : 'val.row.saving'), { v: m(saving) }));
+    // تحت الهدف ومن غير خسارة ولا توفير: سطر المبالغ كله أصفار — الملاحظة بتقول السبب
+    var none = !x.legacy && x.kind === 'below_target' && !(lost > 0) && !(saving > 0);
+    var html = '<li class="value-row value-row-' + st + '"><div class="value-row-head"><b>' + esc(x.adName || t('val.row.noName', { id: x.ad })) + '</b> ' +
       '<span class="value-badge value-badge-' + st + '">' + esc(t('val.st.' + st)) + '</span></div>' +
       '<p class="value-row-meta">' + esc([x.campaignName, PLATFORM_NAMES[platformOfSource(item.source)]].filter(Boolean).join(' · ')) + '</p>' +
-      '<p class="value-row-times">' + esc(times.join(' · ')) + '</p>' +
-      '<p class="value-row-money">' + esc(money3.join(' · ')) + '</p>';
-    if (x.legacy) html += '<p class="value-row-note">' + esc(t('val.row.legacy')) + '</p>';
-    else if (x.kind === 'below_target' && !(x.lost > 0)) html += '<p class="value-row-note">' + esc(t('val.row.belowTarget')) + '</p>';
-    if (x.missing > 0) html += '<p class="value-row-note">' + esc(t('val.row.missing', { n: ar(x.missing) })) + '</p>';
-    var days = valueView.days[key];
+      '<p class="value-row-times">' + esc(dotted(times)) + '</p>' + (none ? '' : '<p class="value-row-money">' + esc(dotted(sums)) + '</p>');
+    var per = item.per;
+    if (inPeriod && per && !x.legacy && (m(per.lost) !== m(lost) || m(per.saving) !== m(saving))) {
+      html += note(t('val.row.period', { list: dotted([t('val.row.lostOld', { v: m(per.lost) })].concat(saving > 0 ? [t('val.row.saving', { v: m(per.saving) })] : [])) }));
+    }
+    if (x.legacy) html += note(t('val.row.legacy'));
+    else if (none) html += note(t('val.row.belowTarget'));
+    if (own) html += note(t('val.row.own'));
+    if (x.missing > 0) html += note(t('val.row.missing', { n: ar(x.missing) }));
+    var days = valueView.days[key], busy = valueView.busy[key];
     html += '<button type="button" class="value-days-btn" data-value-days="' + esc(key) + '" aria-expanded="' + (days ? 'true' : 'false') + '">' +
-      esc(t(days ? 'val.days.hide' : (valueView.busy[key] ? 'val.days.loading' : 'val.days.show'))) + '</button>';
+      esc(t(days ? 'val.days.hide' : (busy === true ? 'val.days.loading' : 'val.days.show'))) + '</button>' +
+      (busy === 'err' ? ' <span class="value-read-err" role="alert">' + esc(t('val.days.err')) + '</span>' : '');
     if (days) html += valueDaysHtml(days, item);
     return html + '</li>';
   }
@@ -3874,27 +3900,37 @@
       '</th><th>' + esc(t('val.days.sales')) + '</th><th>' + esc(t('val.days.loss')) + '</th><th>' + esc(t('val.days.saving')) + '</th></tr></thead><tbody>' + rows +
       '</tbody></table>' + (days.some(function (d) { return !d.settled; }) ? '<p class="value-row-note">* ' + esc(t('val.days.unsettled')) + '</p>' : '') + '</div>';
   }
-  // القائمة التفصيلية بالفلاتر: الحالة، والحساب (لو أكتر من حساب)
+  // القائمة التفصيلية بالفلاتر: الحالة، والمدة، والحساب (لو أكتر من حساب). المدة: مشكلات الفترة (اللي في المربع فوق، واللي اترصدت قبلها وليها مبالغ
+  // فيها — بسطر بيقول عددها)، أو كل السجل. مفيش مشكلات في الفترة، أو السجل كله فيها = السجل كله من غير اختيار. وعلى دفعات (VALUE_ROWS)
   function valueListHtml(d) {
-    var accts = [];
-    d.items.forEach(function (it) { if (accts.indexOf(it.source) < 0) accts.push(it.source); });
+    var accts = [], now = d.items.filter(function (it) { return it.here || !!(it.per && (it.per.lost > 0 || it.per.saving > 0)); });
+    var two = now.length > 0 && now.length < d.items.length, inPeriod = two && valueView.scope === 'period', pool = inPeriod ? now : d.items;
+    pool.forEach(function (it) { if (accts.indexOf(it.source) < 0) accts.push(it.source); });
     if (valueView.acct !== 'all' && accts.indexOf(valueView.acct) < 0) valueView.acct = 'all';
-    var shown = d.items.filter(function (it) {
+    var shown = pool.filter(function (it) {
       return (valueView.status === 'all' || valueStatusOf(it.x) === valueView.status) && (valueView.acct === 'all' || it.source === valueView.acct);
     });
+    var option = function (v, text, on) { return '<option value="' + esc(v) + '"' + (on ? ' selected' : '') + '>' + esc(text) + '</option>'; };
     var chip = function (v) {
       return '<button type="button" class="chip' + (valueView.status === v ? ' active' : '') + '" aria-pressed="' + (valueView.status === v ? 'true' : 'false') +
         '" data-value-status="' + v + '">' + esc(t('val.st.' + v)) + '</button>';
     };
-    var html = '<details class="value-list"' + (valueView.open ? ' open' : '') + '><summary>' + esc(t('val.list', { n: ar(d.items.length) })) + '</summary>' +
+    var html = '<details class="value-list"' + (valueView.open ? ' open' : '') + '><summary>' + esc(t('val.list', { n: ar(pool.length) })) + '</summary>' +
       '<div class="value-filters">' + ['all', 'open', 'handled', 'ended'].map(chip).join('');
+    if (two) {
+      html += '<select class="value-acct" data-value-scope aria-label="' + esc(t('val.list.scope')) + '">' + option('period', t('val.list.period', { n: ar(now.length) }), inPeriod) +
+        option('all', t('val.list.whole', { n: ar(d.items.length) }), !inPeriod) + '</select>';
+    }
     if (accts.length > 1) {
-      html += '<select class="value-acct" data-value-acct aria-label="' + esc(t('val.list.acct')) + '"><option value="all">' + esc(t('val.list.allAccts')) + '</option>' +
-        accts.map(function (s) { return '<option value="' + esc(s) + '"' + (valueView.acct === s ? ' selected' : '') + '>' + esc(PLATFORM_NAMES[platformOfSource(s)] + ' — ' + accountLabelOf(s)) + '</option>'; }).join('') +
-        '</select>';
+      html += '<select class="value-acct" data-value-acct aria-label="' + esc(t('val.list.acct')) + '">' + option('all', t('val.list.allAccts'), valueView.acct === 'all') +
+        accts.map(function (s) { return option(s, PLATFORM_NAMES[platformOfSource(s)] + ' — ' + accountLabelOf(s), valueView.acct === s); }).join('') + '</select>';
     }
     html += '</div>';
-    html += shown.length ? '<ul class="value-rows">' + shown.map(valueRowHtml).join('') + '</ul>' : '<p class="value-empty">' + esc(t('val.list.none')) + '</p>';
+    var before = inPeriod ? now.filter(function (it) { return !it.here; }).length : 0, rest = shown.length - valueView.max;
+    if (before) html += '<p class="value-row-note">' + esc(t('val.list.before', { n: ar(before) })) + '</p>';
+    html += shown.length ? '<ul class="value-rows">' + shown.slice(0, valueView.max).map(function (it) { return valueRowHtml(it, inPeriod); }).join('') + '</ul>' :
+      '<p class="value-empty">' + esc(t('val.list.none')) + '</p>';
+    if (rest > 0) html += '<button type="button" class="show-more value-more" data-value-more>' + esc(t('more.show', { n: ar(Math.min(VALUE_ROWS, rest)) })) + '</button>';
     return html + '</details>';
   }
   // اسم الحساب زي ما ظاهر في المنتقي (من غير رقمه)
@@ -3905,20 +3941,22 @@
   }
   // «التسجيل والقراءة اليومية» (مطوية — اللوحة لعرض القيمة مش لتفاصيل كتير: قرار صاحب المنتج ٢٥ أكتوبر). سطر لكل حساب: بنقراه كل يوم (آخر قراءة)،
   // أو وقّفها المستخدم (وعضو تاني في متجره ممكن يكون بيقراه)، أو منقراهوش (Google لسه — والسبب). والزرار: «أوقف القراءة اليومية» بضغطتين، أو
-  // «استأنفها» — لمتابعة المستخدم نفسه بس. وفي الآخر «أوقف التسجيل كله». والحساب اللي صلاحيته انتهت (lost) بيفضل ظاهر برّه: محتاج تصرّف
+  // «استأنفها» — لمتابعة المستخدم نفسه بس. وفي الآخر «أوقف التسجيل كله». والحساب اللي صلاحيته انتهت (lost) بيفضل ظاهر برّه ومن غير زرار (مفيش صلاحية
+  // محفوظة تتوقف): اللوحة للحسابات المفتوحة، وفتح الحساب بيجدّدها لوحده، فاللي بيفضل lost محتاج ربط المنصة من جديد
   function valueTrackHtml(d) {
     var lost = [], rows = [];
     var err = function (on) { return on ? ' <span class="value-read-err" role="alert">' + esc(t('val.track.err')) + '</span>' : ''; };
     d.track.filter(function (x) { return x.consent; }).forEach(function (x) {
-      var name = PLATFORM_NAMES[platformOfSource(x.source)] + ' — ' + accountLabelOf(x.source), tr = x.tracked, own = tr && tr.own, now = valueView.read[x.source], text;
+      var plat = PLATFORM_NAMES[platformOfSource(x.source)], name = plat + ' — ' + accountLabelOf(x.source), tr = x.tracked, own = tr && tr.own, now = valueView.read[x.source], text;
+      var gone = own !== 'off' && !!tr && tr.status === 'lost';
       if (own === 'off') text = t(tr.others ? 'val.track.other' : 'val.track.stopped', { name: name });
       else if (tr && tr.status === 'ok') text = t(tr.readOn ? 'val.track.on' : 'val.track.soon', { name: name, d: tr.readOn ? fmtKey(tr.readOn) : '' });
-      else if (tr && tr.status === 'lost') text = t('val.track.lost', { name: name });
+      else if (gone) text = t('val.track.lost', { name: name, platform: plat });
       else text = t(platformOfSource(x.source) === 'google' ? 'val.track.google' : 'val.track.off', { name: name });
       var label = own === 'off' ? 'val.track.resume' : (now === 'armed' ? 'val.track.stopSure' : 'val.track.stop');
-      var btn = own ? ' <button type="button" class="value-read' + (now === 'armed' ? ' armed' : '') + '" data-value-read="' + esc(x.source) + '" data-do="' + (own === 'off' ? 'resume' : 'stop') + '"' +
+      var btn = own && !gone ? ' <button type="button" class="value-read' + (now === 'armed' ? ' armed' : '') + '" data-value-read="' + esc(x.source) + '" data-do="' + (own === 'off' ? 'resume' : 'stop') + '"' +
         (now === 'busy' ? ' aria-disabled="true"' : '') + '>' + esc(t(now === 'busy' ? 'val.track.busy' : label)) + '</button>' : '';
-      (own !== 'off' && tr && tr.status === 'lost' ? lost : rows).push('<li>' + esc(text) + btn + err(now === 'err') + '</li>');
+      (gone ? lost : rows).push('<li>' + esc(text) + btn + err(now === 'err') + '</li>');
     });
     if (!d.sources || !(d.acked || lost.length || rows.length)) return { lost: '', rec: '' };
     var list = function (li) { return li.length ? '<ul class="value-empty value-track">' + li.join('') + '</ul>' : ''; }, all = valueView.all;
@@ -3929,8 +3967,8 @@
   }
   function valuePanelHtml(d) {
     if (!d.sources && !d.pending.n) return '';
-    var tile = function (k, v, s, cls) {
-      return '<div class="value-tile' + (cls ? ' ' + cls : '') + '"><span class="value-k">' + esc(k) + '</span><b class="value-v">' + esc(v) + '</b><span class="value-s">' + esc(s) + '</span></div>';
+    var tile = function (k, v, s, cls, more) {
+      return '<div class="value-tile' + (cls ? ' ' + cls : '') + '"><span class="value-k">' + esc(k) + '</span><b class="value-v">' + esc(v) + '</b><span class="value-s">' + esc(s) + '</span>' + (more || '') + '</div>';
     };
     var html = '<div class="value-panel"><p class="value-title">' + esc(t('val.title')) +
       (d.range ? ' <span class="value-period">' + esc(fmtRange(d.range.since, d.range.until)) + '</span>' : '') + '</p>';
@@ -3945,7 +3983,8 @@
     if (d.sources && !d.period.n && !hasMoney && (d.any || !d.off)) html += '<p class="value-empty">' + esc(t(d.any ? 'val.noneInPeriod' : (d.acked ? 'val.start' : 'val.startAfter'))) + '</p>';
     if (d.period.n || hasMoney) {
       html += '<div class="value-tiles">' +
-        tile(t('val.found.k'), ar(d.period.n), t('val.found.states', { h: ar(d.period.handled), o: ar(d.period.open), e: ar(d.period.ended) })) +
+        tile(t('val.found.k'), ar(d.period.n), t('val.found.states', { h: ar(d.period.handled), o: ar(d.period.open), e: ar(d.period.ended) }), '',
+          '<button type="button" class="value-read value-open" data-value-open>' + esc(t('val.found.open')) + '</button>') +
         tile(t('val.saving.k'), moneyByCur(d.period.saving), t('val.saving.s')) +
         tile(t('val.lost.k'), moneyByCur(d.period.lost), t('val.lost.s'), 'value-tile-lost') + '</div>';
     }
@@ -3954,14 +3993,14 @@
       // «وتهدر نحو ٠ … يومياً»
       var two = isAr() && d.pending.n === 2, pn = problemsText(d.pending.n, true);
       var wastes = Object.keys(d.pending.daily).some(function (k) { return d.pending.daily[k] > 0; });
-      var ptxt = wastes ? t(two ? 'val.pending2' : 'val.pending', { n: pn, v: moneyByCur(d.pending.daily) }) : t(two ? 'val.pendingOnly2' : 'val.pendingOnly', { n: pn });
+      var ptxt = wastes ? t(two ? 'val.pending2' : 'val.pending', { n: pn, v: moneyInLine(d.pending.daily) }) : t(two ? 'val.pendingOnly2' : 'val.pendingOnly', { n: pn });
       html += '<div class="value-pending"><span>' + esc(ptxt) + '</span>' +
         '<button type="button" class="value-cta" data-kpi="risk">' + esc(t('val.cta')) + '</button></div>';
     }
     // من أول مشكلة اتسجّلت (قرار صاحب المنتج ٢٦ نوفمبر: «يظل العميل يشعر بقيمة الأداة من وقت تسجيله») — لو فيه أكتر من مشكلات الفترة
     if (d.life.n > d.period.n) {
       html += '<p class="value-empty value-life">' + esc(t('val.life', { since: fmtKey(d.life.since), n: problemsText(d.life.n),
-        saved: moneyByCur(d.life.saving), lost: moneyByCur(d.life.lost) })) + '</p>';
+        saved: moneyInLine(d.life.saving), lost: moneyInLine(d.life.lost) })) + '</p>';
     }
     var track = valueTrackHtml(d);
     html += track.lost;
@@ -3984,7 +4023,7 @@
     var open = ['value-how', 'value-rec'].filter(function (c) { return !!el.querySelector('.' + c + '[open]'); }), list = el.querySelector('.value-list');
     if (list) valueView.open = list.open;
     var f = el.contains(document.activeElement) ? document.activeElement : null;
-    var attr = f && ['data-value-read', 'data-value-stop', 'data-value-ack', 'data-value-status', 'data-value-days', 'data-value-acct', 'data-kpi'].filter(function (a) { return f.hasAttribute(a); })[0];
+    var attr = f && ['data-value-read', 'data-value-stop', 'data-value-ack', 'data-value-status', 'data-value-days', 'data-value-scope', 'data-value-acct', 'data-value-open', 'data-value-more', 'data-kpi'].filter(function (a) { return f.hasAttribute(a); })[0];
     var want = attr ? f.getAttribute(attr) : (f && f.tagName === 'SUMMARY' ? f.parentNode.className : null);
     el.innerHTML = valuePanelHtml(valueData(valueLast.pick, valueLast.alerts));
     open.forEach(function (c) { var x = el.querySelector('.' + c); if (x) x.open = true; });
@@ -4003,7 +4042,7 @@
   // أيام مشكلة واحدة من الخادم (value.list — القائمة التفصيلية لما الأيام تتفتح). الضغطة التانية بتقفلها
   function valueToggleDays(key) {
     if (valueView.days[key]) { delete valueView.days[key]; renderValueAgain(); return; }
-    if (valueView.busy[key]) return;
+    if (valueView.busy[key] === true) return;
     var i = key.lastIndexOf('|'), source = key.slice(0, i), id = Number(key.slice(i + 1));
     if (!source || !(id > 0)) return;
     valueView.busy[key] = true;
@@ -4013,7 +4052,28 @@
       var x = res && Array.isArray(res.problems) ? res.problems.filter(function (p) { return p.id === id; })[0] : null;
       valueView.days[key] = x && Array.isArray(x.days) ? x.days : [];
       renderValueAgain();
-    }, function () { valueView.busy[key] = false; renderValueAgain(); });
+    }, function () { valueView.busy[key] = 'err'; renderValueAgain(); });   // كان بيرجع لـ«الأيام» في صمت
+  }
+  // فلتر اتغيّر: القائمة من أول دفعة
+  function valueFilter(k, v) { valueView[k] = v; valueView.max = VALUE_ROWS; renderValueAgain(); }
+  // «اعرض التفاصيل» في مربع المشكلات (التصميم المعتمد: «تُفتح من مربع المشكلات»): مشكلات المربع نفسه — الفترة من غير فلاتر
+  function valueOpenList() {
+    var box = document.getElementById('dxWaste'), list = box.querySelector('.value-list');
+    if (!list) return;
+    list.open = true;
+    valueView.status = valueView.acct = 'all';
+    valueFilter('scope', 'period');
+    list = box.querySelector('.value-list');
+    if (list.scrollIntoView) list.scrollIntoView({ block: 'start' });
+    list.querySelector('summary').focus({ preventScroll: true });
+  }
+  // «اعرض المزيد»: التركيز على أول صف جديد (لوحة المفاتيح وقارئ الشاشة — الزرار نفسه نزل تحت الصفوف الجديدة أو اختفى)
+  function valueMore() {
+    var from = valueView.max, rows;
+    valueView.max += VALUE_ROWS;
+    renderValueAgain();
+    rows = document.querySelectorAll('#dxWaste .value-rows .value-days-btn');
+    if (rows[from]) rows[from].focus({ preventScroll: true });
   }
   // «تحتاج مراجعة» بيفلتر الإعلانات دي وينزل لها، و«معرّض للهدر» بيفتح التنبيهات اللي وراه
   // plat = المنصة المختارة في الملخص (الشارة جت من شريحتها) — الإعلانات بتتفلتر بيها هي كمان
@@ -4037,12 +4097,14 @@
     if ((el = e.target.closest('[data-value-days]'))) { valueToggleDays(el.getAttribute('data-value-days')); return; }
     if ((el = e.target.closest('[data-value-read]'))) { valueReadToggle(el.getAttribute('data-value-read'), el.getAttribute('data-do')); return; }
     if (e.target.closest('[data-value-stop]')) { valueStopAll(); return; }
-    if ((el = e.target.closest('[data-value-status]'))) { valueView.status = el.getAttribute('data-value-status'); renderValueAgain(); }
+    if (e.target.closest('[data-value-open]')) { valueOpenList(); return; }
+    if (e.target.closest('[data-value-more]')) { valueMore(); return; }
+    if ((el = e.target.closest('[data-value-status]'))) valueFilter('status', el.getAttribute('data-value-status'));
   });
-  // الفلتر بالحساب (لو أكتر من حساب في السجل المعروض)
+  // الفلتر بالمدة، وبالحساب (لو أكتر من حساب في السجل المعروض)
   document.getElementById('dxWaste').addEventListener('change', function (e) {
-    var el = e.target.closest('[data-value-acct]');
-    if (el) { valueView.acct = el.value; renderValueAgain(); }
+    var el = e.target.closest('[data-value-scope], [data-value-acct]');
+    if (el) valueFilter(el.hasAttribute('data-value-scope') ? 'scope' : 'acct', el.value);
   });
   document.getElementById('topAlerts').addEventListener('click', function (e) {
     var el;

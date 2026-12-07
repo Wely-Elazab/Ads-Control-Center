@@ -33,6 +33,7 @@ export type VProblem = {
   action_share?: number | null; lost?: number; lost_before?: number; saving?: number | null; missing_days?: number;
   // منقولة من السجل القديم بمبالغها القديمة (لحد ما تتحسب تاني من أرقام المنصة)
   legacy?: boolean;
+  alert_source?: Source;
 };
 export type VRow = VProblem & {
   store_id: string | null; user_id: string | null; platform: string; account_id: string; ad_name: string | null; campaign_name: string | null;
@@ -189,6 +190,8 @@ export function mergeDays(stored: VDay[], fresh: VDay[]): VDay[] {
 //  - known: سجل التعديلات معروف من وقت التنبيه. من غيره مبنحكمش بتصرّف ولا بنهاية لمشكلة لسه من غير تصرّف (ممكن يكون فيه تصرّف مشفناهوش:
 //    «انتهت دون تصرّف» كانت هتبقى غلط، ووقت تصرّف أتأخر من الحقيقي كان هيفضل على طول — التصرّف بيتسجّل مرة واحدة)
 //  - actionShare: نصيب يوم التصرّف قبله من أرقام الساعات (لو وصل) — بيتحفظ على المشكلة
+// التصرّف على مشكلة لسه رصد خادم بس (alert_source = 'server' — تنبيهها موصلش للمستخدم): «عولجت» بوقت التصرّف، ومن غير توفير (مش ردّ على تنبيهنا —
+// «التصرّف أول تعديل بعد التنبيه»). كان بيتوقف على مين شاف التعديل الأول: الأداة المفتوحة مكانتش بتحسبه، والقراءة اليومية كانت بتحسب له توفير
 // النهاية بتتحسب لحد ما المشكلة تبقى نهائية، وبتتقدّم بس (المبيعات بتتنسب متأخر: يوم سيئ ممكن يطلع كويس — مش العكس)، ومبتتمسحش.
 // الأيام المحفوظة: من البداية بـ٣ أيام لحد آخر يوم يخص المشكلة (أو النهارده). يوم محفوظ برّه المدى (التصرّف اتعرف بعد ما أيام بعده
 // اتحفظت) بيفضل بأرقامه وخسارته صفر ومن غير توفير. settled = أرقام اليوم اتقرت (fresh) بعد ما نسبه خلص — مش مجرد إن تاريخه عدّى.
@@ -223,7 +226,7 @@ export function updateOf(V: ValueLib, p: VProblem, stored: StoredDay[], fresh: V
   const shareIn = opts.actionShare != null && opts.actionShare >= 0 && opts.actionShare <= 1 ? Math.round(opts.actionShare * 10000) / 10000 : null;
   const share = shareIn != null ? shareIn : share0;
   if (handledAt && share !== share0) patch.action_share = share;
-  const am = V.amounts({ start, alertAt: p.alerted_at, handledAt, end, kind: p.ad_type }, days, { tz, today: opts.today, actionShare: handledAt ? share : null });
+  const am = V.amounts({ start, alertAt: p.alerted_at, handledAt, end, kind: p.ad_type, credit: p.alert_source !== 'server' }, days, { tz, today: opts.today, actionShare: handledAt ? share : null });
   const actDay = handledAt ? V._.keyInTz(handledAt, tz) : null;
   // آخر يوم بيتحفظ: آخر يوم توفير لو اتعالجت (حتى لو المشكلة خلصت قبله — أيام التوفير بعد التصرّف)، وإلا النهاية، وبالكتير النهارده
   const lastOf = actDay ? V._.shiftKey(actDay, V.SAVE_DAYS) : (end || opts.today);

@@ -1952,7 +1952,8 @@ export async function assemble(users: Settings[], ensureEngine: () => Promise<vo
 // من التشغيل بعد البريد (البريد أهم في وقته): الأرقام (نافذة الكروت + أيام أقدم لإعلانات المشكلات)، والمحرك بيحكم «الآن»، وسجل التعديلات من أقدم
 // تنبيه لسه من غير تصرّف، والتسجيل (value.ts recordAccount — المرجع للأيام المقفولة). حساب المتجر اللي بيتابعه أكتر من عضو = قراءة واحدة للسجل
 // VALUE_LEGACY_DAYS: المشكلات المنقولة من السجل القديم بتتحسب تاني من أرقام المنصة لحد ١٢٠ يوم لورا (التصميم: «من تاريخ بدايتك مع Ads Center»)
-const VALUE_CLAIM_SECS = 180, VALUE_RETRY_MS = 3600000, VALUE_BACK_DAYS = 40, VALUE_LEGACY_DAYS = 120, VALUE_STREAK_DAYS = 7, VALUE_ACTION_DAYS = 30, VALUE_AD_CHUNK = 50;
+const VALUE_CLAIM_SECS = 180, VALUE_RETRY_MS = 3600000, VALUE_BACK_DAYS = 40, VALUE_LEGACY_DAYS = 120, VALUE_STREAK_DAYS = 7, VALUE_ACTION_DAYS = 30, VALUE_AD_CHUNK = 50,
+  VALUE_SHARE_DAYS = 10;
 type VAcct = { user_id: string; platform: string; account_id: string; store_id: string | null; tz: string | null; read_on: string | null };
 // القراءة الجاية: الساعة ١ الصبح بتوقيت الحساب اليوم اللي بعده (اليوم اللي قبلها خلص)
 function valueNext(tz: string): string { return new Date(Date.now() + (25 - localParts(tz).hour) * 3600000).toISOString(); }
@@ -2031,6 +2032,40 @@ async function valueOlderMeta(account: string, cur: string | null, cands: any[],
     ads[id] = { ...(cur0 || older), days: older.days.filter((d) => d.day < win.from).concat(winDays) };
   });
 }
+// نصيب يوم التصرّف اللي قبل التصرّف، من إنفاق ساعاته (التصميم المعتمد: «يوم التصرّف يُقسم بأرقام الساعات من المنصة إن توفرت»): خفض ميزانية أو تعديل
+// والإعلان كمّل صرف باقي اليوم — الباقي ده بعد التصرّف، مش «ضاع قبله». الإيقاف مش محتاج (مفيش إنفاق بعده). مرة واحدة لكل مشكلة بعد ما يوم تصرّفها
+// يخلص (بيتحفظ على صفها)، وطلب فشل = اليوم كله زي ما هو لحد القراءة الجاية. بالإنفاق بس: Meta مبتديش مشتريات الموقع بالساعة (Insights API
+// Breakdowns، off-Meta action metrics). إعلان مالوش صفوف في اليوم = اليوم كله (وبيتحفظ — مبيتطلبش تاني كل يوم)
+async function valueSharesMeta(account: string, tz: string, live: VRow[], today: string): Promise<Record<string, number> | null> {
+  const byDay: Record<string, { p: VRow; at: number }[]> = {}, out: Record<string, number> = {};
+  live.forEach((p) => {
+    if (!p.handled_at || p.action_kind === 'pause' || p.action_share != null) return;
+    const day = g.DX._.keyInTz(p.handled_at, tz);
+    // يوم تصرّف المشكلة بتوقيتها المحفوظ (value.ts updateOf) لازم يبقى نفس يوم الحساب: الساعات بتوقيت الحساب
+    if (!day || day >= today || g.DX._.keyInTz(p.handled_at, p.tz) !== day) return;
+    const hm = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).format(new Date(p.handled_at)).split(':').map(Number);
+    (byDay[day] = byDay[day] || []).push({ p, at: (hm[0] % 24) + hm[1] / 60 });
+  });
+  for (const day of Object.keys(byDay).sort().reverse().slice(0, VALUE_SHARE_DAYS)) {
+    const ids = [...new Set(byDay[day].map((x) => x.p.ad_id))].slice(0, VALUE_AD_CHUNK);
+    const res = await g.fbPagesPromise('/' + account + '/insights', {
+      level: 'ad', time_range: JSON.stringify({ since: day, until: day }), fields: 'ad_id,spend', breakdowns: 'hourly_stats_aggregated_by_advertiser_time_zone', limit: 500,
+      filtering: JSON.stringify([{ field: 'ad.id', operator: 'IN', value: ids }, { field: 'ad.effective_status', operator: 'IN', value: g.AD_ALL_STATUSES }])
+    }, 5000);
+    if (!res || res.err || res.truncated) continue;
+    byDay[day].filter((x) => ids.indexOf(x.p.ad_id) > -1).forEach(({ p, at }) => {
+      let all = 0, before = 0;
+      res.data.forEach((r: any) => {
+        const h = parseInt(String(r.hourly_stats_aggregated_by_advertiser_time_zone), 10), s = g.num(r.spend);
+        if (String(r.ad_id) !== p.ad_id || !(h >= 0 && h < 24) || !(s > 0)) return;
+        all += s;
+        before += s * Math.min(1, Math.max(0, at - h));
+      });
+      out[String(p.id)] = all > 0 ? before / all : 1;
+    });
+  }
+  return Object.keys(out).length ? out : null;
+}
 // سجل تعديلات Meta من أقدم تنبيه لسه من غير تصرّف (بحد ٣٠ يوم)، أو من امبارح لو مفيش. Meta بترجّع السجل من اليوم اللي بنطلبه (metaActivities
 // بيطلب من قبله بيوم عشان فرق التوقيت) — since = بداية اللي اتطلب فعلاً. فشل أو سجل ناقص = null (مفيش حكم بتصرّف ولا بنهاية النهارده)
 async function valueActionsMeta(account: string, tz: string, live: VRow[]): Promise<{ since: string; list: VAction[] } | null> {
@@ -2097,10 +2132,10 @@ async function valueReadMeta(a: VAcct, owner: Owner): Promise<string> {
     (spenders || []).forEach((id) => { (spent as Record<string, true>)[id] = true; });
     const live = await liveProblems(owner, 'meta', account);
     await valueOlderMeta(account, cur, cands, live, ads, hasSales, win, today, spent);
-    const actions = await valueActionsMeta(account, tz, live);
+    const actions = await valueActionsMeta(account, tz, live), shares = await valueSharesMeta(account, tz, live, today);
     await recordAccount(g.PauseProofValue, {
       owner, platform: 'meta', account, tz, currency: cur, target: eff.target ? eff.target.roas : null, settings: eff.sens || {}, ads, urgent, actions,
-      window: spent ? win : null, spent, shares: null, source: 'server', nowMs: Date.now()
+      window: spent ? win : null, spent, shares, source: 'server', nowMs: Date.now()
     });
     await valueDone(a, { status: 'ok', error: null, read_on: today, next_at: valueNext(tz), tz, store_id: owner.store });
     return 'ok';
