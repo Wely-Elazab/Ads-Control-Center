@@ -301,7 +301,7 @@
     Object.keys(accountInfo).forEach(function (k) { if (k.indexOf(platform + ':') === 0) delete accountInfo[k]; });
     Object.keys(sourceCache).forEach(function (k) { if (k.indexOf(platform + ':') === 0) delete sourceCache[k]; });
     // ومشكلات لوحة «قيمة الأداة» وسجل تعديلاتها بتاعة حسابات المنصة دي
-    [valueEpisodes, valueActions, valueState, extraInputs, extraAt].forEach(function (m) { Object.keys(m).forEach(function (k) { if (k.indexOf(platform + ':') === 0) delete m[k]; }); });
+    [valueRec, valueActions, valueState, extraInputs, extraAt].forEach(function (m) { Object.keys(m).forEach(function (k) { if (k.indexOf(platform + ':') === 0) delete m[k]; }); });
     setPlatformState(platform, null);
     forgetAccount(platform);
     setPlatformOptions(platform, []); // بيحفظ الجلسة كمان
@@ -910,8 +910,9 @@
     ownerSets = null;
     userSetState = 'none';
     userSetFails = 0;
-    valueEpisodes = {};
+    valueRec = {};
     valueState = {};
+    valueView.days = {};
     teamData = null;
     storeFilling = {};
     // التبديل الصريح بيفتح حسابات المتجر الجديد مرة واحدة (حساب كل منصة فيه لو ظاهر لك، وإلا المنصة من غير اختيار) — وبعدها الاختيار حر
@@ -952,7 +953,7 @@
     if (platform === 'google') return validToken(sessionTokens.google) || (typeof googleAccessToken === 'string' ? googleAccessToken : null);
     return null;
   }
-  // طلب بإثبات الوصول للحساب في منصته (سجل مشكلات لوحة «ما حققته مع الأداة» — episodes.ts، وسجل الحساب القديم للنقل)
+  // طلب بإثبات الوصول للحساب في منصته (سجل لوحة «ما حققته مع Ads Center» — value.ts، وسجل الحساب القديم للنقل)
   function accountCall(action, source, extra) {
     var platform = platformOfSource(source), token = platformTokenOf(platform);
     if (!token) { var e = new Error('no session'); e.code = 'session'; return Promise.reject(e); }
@@ -3505,44 +3506,48 @@
       (all ? '<button type="button" class="top-alerts-all" data-go-alerts>' + t('top.all', { n: ar(all) }) + '</button>' : '');
     return shown;
   }
-  // ---------- لوحة «ما حققته مع الأداة» (مكان لوحة الهدر فوق سبب الحكم) ----------
+  // ---------- لوحة «ما حققته مع Ads Center» (مكان لوحة الهدر فوق سبب الحكم) ----------
   // قرار صاحب المنتج ٢٥ أكتوبر ٢٠٢٦: «قسم الهدر… الهدف منه هو عرض قيمة الأداة وليس تفاصيل كثيرة لا يقرأها أي شخص» — من غير أي نسبة على
-  // المستخدم («سرعة تصرّف المستخدم قد تكون هجوماً عليه»). المشكلة = تنبيه «عاجل» عليه مبلغ هدر (alerts.js atRisk). السجل على السيرفر
-  // (supabase/functions/sync/episodes.ts). قبل أول تسجيل: ملاحظة واحدة («نوضّح التغيير قبل تفعيله»).
-  // ثلاثة أرقام (قرارات صاحب المنتج ٢٦ نوفمبر ٢٠٢٦ — التدقيق الشامل ١٣٢): «مشكلات رصدناها · وفّرته بعد تنبيه Ads Center · ضاع قبل
-  // التصرّف»، على Meta وSnapchat وGoogle. التصرّف بيتحسب في أي وقت بعد التنبيه والمشكلة قايمة (مش في الـ ٢٤ ساعة بس)، والتوفير ٧ أيام بعده،
-  // والأيام قبله «ضاع». الأرقام بتتبع الفترة المختارة، وسطر «منذ بدأت» من أول مشكلة اتسجّلت (السجل طول عمر الحساب، ومبالغ كل مشكلة بتتحفظ
-  // على الخادم بعد ما أيامها تكمل). «الوقت الذي وفّرناه» اتشال: مش من الأرقام الثلاثة
+  // المستخدم («سرعة تصرّف المستخدم قد تكون هجوماً عليه»).
+  // التصميم اللي اعتمده صاحب المنتج ٦ ديسمبر ٢٠٢٦ (Live/audit/2026-12-06-value-panel-redesign.md): السجل كله على خادمنا
+  // (supabase/functions/sync/value.ts) — المشكلة ببدايتها الحقيقية، ووقت ما رصدناها، ووقت ما وصلت لك (Ads Center أو البريد)، والتصرّف
+  // ووقته، وأرقام أيامها. الحساب نفسه على الخادم بالوحدة المشتركة js/value.js، والخادم بيقرا كل حساب متابَع يومياً. الأداة بتبعت اللي
+  // شايفاه مع كل تحديث (أيام إعلانات المشكلات، والتنبيهات العاجلة، وسجل التعديلات) وبتعرض اللي الخادم بيرجّعه: المشكلات بحالاتها الثلاث،
+  // و«توفير تقديري»، و«ضاع قبل التصرّف» — كل مبلغ في يومه، فالفترة المختارة بتجمع أيامها هي — والقائمة التفصيلية.
+  // قبل الموافقة الجديدة (prefs.valueAck3): قراءة بس، والملاحظة مرة واحدة (سياسة الخصوصية: «نوضّح التغيير قبل تفعيله»)
   var VALUE_PLATFORMS = ['meta', 'snapchat', 'google'];
-  // الموافقة النسخة التانية (٢٦ نوفمبر ٢٠٢٦): التسجيل اتوسّع (المبالغ على خادمنا، والسجل طول عمر الحساب) — سياسة الخصوصية بتوعد «نوضّح
-  // التغيير قبل تفعيله»، فاللي وافق على الأولى بيشوف الملاحظة الجديدة مرة، ومفيش جديد بيتسجّل قبلها. ومن انضم بشروط ٢٦ نوفمبر أو أحدث
-  // موافقته من نموذج الانضمام (settings.ts usettings.get). الخسارة اليومية وقت التنبيه مبقتش بتتحفظ من ٢٧ نوفمبر (تقليل، مش توسيع)
-  var VALUE_ACK_KEY = 'pauseproof.value.ack.v2';
-  // مبالغ الجهاز القديمة (v1 مضخّمة، وv2 بتعريف «يوم واحد») — المبالغ بقت بتتحسب من أرقام المنصة وتتحفظ على الخادم بعد اكتمالها.
-  // وموافقة الجهاز على النسخة الأولى من الملاحظة مبقتش بتتحسب
+  var VALUE_ACK_KEY = 'pauseproof.value.ack.v3';
+  // مبالغ الجهاز القديمة وموافقات الجهاز على النسخ القديمة من الملاحظة — مبقتش بتتحسب
   try {
-    ['pauseproof.value.money.v1', 'pauseproof.value.money.v2', 'pauseproof.value.ack.v1'].forEach(function (k) { localStorage.removeItem(k); });
+    ['pauseproof.value.money.v1', 'pauseproof.value.money.v2', 'pauseproof.value.ack.v1', 'pauseproof.value.ack.v2'].forEach(function (k) { localStorage.removeItem(k); });
   } catch (e) { /* التخزين مقفول */ }
-  var VALUE_RESYNC = 10 * 60000, VALUE_SAVE_DAYS = 7;
-  var valueEpisodes = {};   // المصدر ← مشكلاته من السيرفر (كلها من أول يوم)
+  var VALUE_RESYNC = 10 * 60000;
+  // تنبيهات المحرك اللي بتبقى «مشكلة» (نفس value.ts): الصرف من غير ولا نتيجة بكل درجاته، والعائد تحت الهدف — العاجل بس
+  var VALUE_CODES = { 'waste-week': 1, waste: 1, 'waste-early': 1, 'waste-new': 1, loss: 1 };
+  var valueRec = {};        // المصدر ← آخر رد من الخادم { consent, track, tracked, problems, since, until }
   var valueActions = {};    // المصدر ← { since, complete, objects?, list } من سجل التعديلات (meta.js loadAdEdits، snapchat.js publishSnapValueActions، google.js)
-  var valueState = {};      // المصدر ← { key, at, busy, deciding, moneyBusy, storing, snapAsked, tried }
+  var valueState = {};      // المصدر ← { key, at, busy, again, second, snapAsked }
   var valueTzOf = {};       // توقيت حساب Snapchat (snapchat.js) — Meta وGoogle من accountInfo
-  var valueDayCache = {};   // المصدر ← رقم الإعلان ← اليوم ← { spend, sales } (أيام برّه أرقام الكارت، من المنصة)
+  // القائمة التفصيلية: الفلتر بالحالة والحساب، وأيام كل مشكلة اتفتحت (مفتاح = المصدر|رقم المشكلة)
+  var valueView = { status: 'all', acct: 'all', days: {}, busy: {} };
   var valueAckNow = false;
-  // الموافقة في سجل المستخدم (prefs.valueAck2 — من ٣١ أكتوبر في السجل، زي السجل نفسه لكل مستخدم؛ valueAck القديمة = النسخة الأولى من
-  // الملاحظة ومبقتش بتكفي). علامة الجهاز مبتتحسبش لما سجل المستخدم يكون معروف: كانت بتفضل بعد الخروج، فمستخدم تاني على نفس الجهاز كان
-  // سجله هيبدأ من غير ما يوافق هو. قبل الموافقة: مفيش مشكلات جديدة بتتسجّل ومفيش مبالغ بتتحفظ — المسجّل قبل كده بيتعرض، وتصرّفات
-  // مشكلاته بتتسجّل زي ما الملاحظة الأولى قالت
+  // الموافقة في سجل المستخدم (prefs.valueAck3). علامة الجهاز مبتتحسبش لما سجل المستخدم يكون معروف: كانت بتفضل بعد الخروج، فمستخدم تاني على نفس
+  // الجهاز كان سجله هيبدأ من غير ما يوافق هو. الخادم نفسه بيقرا الموافقة من سجل المستخدم (value.ts valueConsent) — العلامة دي للملاحظة بس
   function valueAcked() {
     if (valueAckNow) return true;
-    if (settingsKnown()) return !!(userSet.prefs && userSet.prefs.valueAck2 === true);
+    if (settingsKnown()) return !!(userSet.prefs && userSet.prefs.valueAck3 === true);
     try { return localStorage.getItem(VALUE_ACK_KEY) === '1'; } catch (e) { return false; }
   }
   function ackValue() {
     valueAckNow = true;
     try { localStorage.setItem(VALUE_ACK_KEY, '1'); } catch (e) { /* الجلسة دي بس */ }
-    if (settingsKnown() && !(userSet.prefs && userSet.prefs.valueAck2)) writeUserSettings({ changes: { prefs: { valueAck2: true } } }).then(function () {}, function () {});
+    // الخادم بيقرا الموافقة من سجل المستخدم: بعد ما تتحفظ، الحسابات بتتسجّل تاني على طول (مش بعد ١٠ دقايق — الطلب اللي راح مع الضغطة كان قبلها)
+    if (settingsKnown() && !(userSet.prefs && userSet.prefs.valueAck3)) {
+      writeUserSettings({ changes: { prefs: { valueAck3: true } } }).then(function () {
+        Object.keys(valueState).forEach(function (k) { valueState[k].key = null; });
+        valueTick();
+      }, function () {});
+    }
   }
   function valueTz(source) {
     var p = platformOfSource(source);
@@ -3554,23 +3559,54 @@
     return (c && c.currency) || (accountInfo[source] || {}).currency || '';
   }
   function round2(v) { return Math.round((v || 0) * 100) / 100; }
-  // مشكلات الحساب دلوقتي: نفس التنبيهات اللي في «تنتظر نظرتك» (عاجل وعليه مبلغ هدر) — من كل التنبيهات مش المفلترة بالمنصة المختارة،
-  // وإلا مشكلات المنصة التانية كانت هتخلص بالغلط. ومعاها خسارة الإعلان اليومية وقت التنبيه وعملتها (بتتحفظ مع المشكلة أول مرة بس —
-  // نفس «تهدر نحو … يومياً»)
-  function valueProblems(alerts, source) {
-    var seen = {}, out = [], cur = valueCurrency(source);
+  // الحساب بيسجّل قيمة الطلبات؟ (زي المحرك accountStats وvalue.ts: أي إعلان باع في أيامه المكتملة)
+  function valueHasSales(source) {
+    return candidates.some(function (c) { return c.source === source && (c.dailySales || []).slice(0, -1).some(function (v) { return v > 0; }); });
+  }
+  // التنبيهات العاجلة اللي بتبقى مشكلة للحساب ده — من كل التنبيهات «الآن» مش المفلترة بالمنصة المختارة. برقم الكارت (الخادم بيربطه برقم
+  // الإعلان من card في الإعلانات)
+  function valueUrgent(alerts, source) {
+    var out = [];
     alerts.forEach(function (a) {
-      if (a.level !== 'critical' || !a.atRisk || !(a.amount > 0) || !a.adId) return;
+      if (a.level !== 'critical' || !VALUE_CODES[a.code] || !a.adId) return;
       var c = findCandidate(a.adId);
       if (!c || c.source !== source) return;
-      var ad = String(c.nativeId || c.id), kind = a.code === 'loss' ? 'loss' : 'waste';
-      if (seen[ad + '|' + kind]) return;
-      seen[ad + '|' + kind] = 1;
-      // عملة الحساب بس (المبالغ بتتحفظ بيها بعدين) — الخسارة اليومية وقت التنبيه مبقتش بتتبعت (٢٧ نوفمبر ٢٠٢٦: «وفّرته» من الأيام قبل التصرّف)
-      var ccy = a.currency || cur;
-      out.push(/^[A-Z]{3}$/.test(ccy || '') ? { ad: ad, kind: kind, cur: ccy } : { ad: ad, kind: kind });
+      out.push({ code: a.code, adId: String(a.adId), setMerged: (a.setMerged || []).map(String).slice(0, 100) });
     });
-    return out.sort(function (x, y) { return x.ad < y.ad ? -1 : (x.ad > y.ad ? 1 : (x.kind < y.kind ? -1 : 1)); });
+    return out.slice(0, 500);
+  }
+  // إعلان بأرقام أيام كارته (نفس شكل value.ts cleanSync): [اليوم، الإنفاق، النتائج، المبيعات]
+  function valueAdRow(c) {
+    var days = (c.dailyDates || []).map(function (d, i) {
+      return [d, round2((c.daily || [])[i]), round2((c.dailyResults || [])[i]), round2((c.dailySales || [])[i])];
+    });
+    var row = { id: String(c.nativeId || c.id), card: String(c.id), adset: c.adsetId ? String(c.adsetId) : null, campaign: c.campaignId ? String(c.campaignId) : null, days: days };
+    var name = c.offer || c.headline || c.name;
+    if (name) row.name = String(name).slice(0, 300);
+    if (c.campaignName) row.campaignName = String(c.campaignName).slice(0, 300);
+    return row;
+  }
+  // سجل التعديلات لعناصر المشكلات اللي لسه من غير تصرّف (الإعلان ومجموعته وحملته) — null = مش معروف (مفيش حكم بتصرّف ولا بنهاية من الأداة).
+  // Snapchat بيجيب سجل الشغّالة بس: عنصر مشكلة سجله مجاش ({ need }) بيتطلب مرة في الجلسة (snapValueChanges)، ولحد ما يوصل = مش معروف
+  var VALUE_LEVELS = { ad: 'ad', adset: 'adset', adsquad: 'adset', campaign: 'campaign' };
+  function valueActionsFor(source, objs) {
+    var acts = valueActions[source];
+    if (!acts || acts.complete === false || !isFinite(acts.since)) return null;
+    if (acts.objects) {
+      var miss = objs.filter(function (o) { return !acts.objects[(o.level === 'adset' ? 'adsquad' : o.level) + ':' + o.id]; });
+      if (miss.length) return { need: miss };
+    }
+    var want = {};
+    objs.forEach(function (o) { want[o.level + ':' + o.id] = 1; });
+    // مبالغ الميزانية: النسبة بس اللي بتفرق (خفض ٢٠٪) — Snapchat بالمليون، فالكبير بيتصغّر عشان الخادم بيقبل لحد ١٠٠ مليار
+    var small = function (v) { var n = Number(v); return n > 0 ? (n >= 1e10 ? n / 1e6 : n) : null; };
+    var list = (acts.list || []).filter(function (a) {
+      return a && VALUE_LEVELS[a.level] && want[VALUE_LEVELS[a.level] + ':' + a.id] && /^[a-z_]{1,24}$/.test(String(a.kind || '')) && isFinite(Date.parse(String(a.time || '').replace(/([+-]\d{2})(\d{2})$/, '$1:$2')));
+    }).slice(0, 3000).map(function (a) {
+      var big = Number(a.from) >= 1e10 || Number(a.to) >= 1e10;
+      return { level: VALUE_LEVELS[a.level], id: String(a.id), kind: a.kind, time: String(a.time), from: big ? small(a.from) : (Number(a.from) > 0 ? Number(a.from) : null), to: big ? small(a.to) : (Number(a.to) > 0 ? Number(a.to) : null) };
+    });
+    return { since: new Date(acts.since).toISOString(), list: list };
   }
   // الحساب خلص تحميله كله (والمتوقفة كمان) وإعداداته وصلت (أقصى التكلفة هو اللي بيخلّي التنبيه عاجل): غير كده المشكلات ناقصة
   function valueReady(source) {
@@ -3584,215 +3620,67 @@
       if (source && valueReady(source)) valueSync(source);
     });
   }
-  function valueSync(source) {
+  // تسجيل الحساب (value.sync): إعلانات المشكلات دلوقتي وإعلانات المشكلات اللي لسه بتتحسب بأرقام أيامها، والتنبيهات العاجلة، وسجل التعديلات،
+  // والفترة المختارة (الخادم بيرجّع مبالغها من أيامها) — والرد = سجل الحساب كله. Snapchat: النسخة المقفولة كمان (القراءة اليومية). نفس الطلب
+  // مع كل تحديث للأرقام أو تغيير الفترة أو وصول سجل التعديلات، وكل ١٠ دقايق بالكتير من غير تغيير
+  function valueSync(source, force) {
     var st = valueState[source] = valueState[source] || {};
-    if (st.busy) return;
-    // المشكلات المفتوحة «الآن» (analysisNow) — لو من تحليل الفترة، عرض «الشهر الماضي» كان هيقفل مشكلات قايمة ويفتح قديمة.
-    // المفتاح بالإعلان والنوع بس: الخسارة اليومية بتتغيّر مع الأرقام ومش سبب لطلب جديد
-    var open = valueAcked() ? valueProblems(analysisNow.alerts, source) : null;
-    var key = JSON.stringify(open && open.map(function (x) { return x.ad + '|' + x.kind; }));
-    if (st.key === key && Date.now() - st.at < VALUE_RESYNC) return;
+    if (st.busy) { st.again = true; return; }
+    var p = platformOfSource(source), tz = valueTz(source), r = resolvePeriodFor(tz);
+    var urgent = valueUrgent(analysisNow.alerts, source), rec = valueRec[source];
+    var live = rec && rec.problems ? rec.problems.filter(function (x) { return !x.final; }) : [];
+    var want = {}, objs = [], seen = {};
+    var addObj = function (level, id) { if (id && !seen[level + ':' + id]) { seen[level + ':' + id] = 1; objs.push({ level: level, id: String(id) }); } };
+    urgent.forEach(function (u) {
+      [u.adId].concat(u.setMerged).forEach(function (card) { var c = findCandidate(card); if (c && c.source === source) want[String(c.nativeId || c.id)] = c; });
+    });
+    // عناصر المشكلة اللي سجل تعديلاتها بيتبعت: من سجلها، ومن الكارت لو ناقصة فيه (مشكلة اتسجّلت من غير مجموعتها أو حملتها)
+    live.forEach(function (x) {
+      var c = valueAdOf(source, x.ad);
+      if (c) want[x.ad] = c;
+      if (!x.handledAt) { addObj('ad', x.ad); addObj('adset', x.adset || (c && c.adsetId)); addObj('campaign', x.campaign || (c && c.campaignId)); }
+    });
+    var ads = Object.keys(want).map(function (id) { return valueAdRow(want[id]); }).slice(0, 400);
+    var acts = valueActionsFor(source, objs);
+    if (acts && acts.need) {
+      if (!st.snapAsked && p === 'snapchat' && typeof snapValueChanges === 'function') {
+        st.snapAsked = true;
+        snapValueChanges(source.slice('snapchat:'.length), acts.need.map(function (o) { return { level: o.level === 'adset' ? 'adsquad' : o.level, id: o.id }; }), tz)
+          .then(function (got) { if (got) valueSync(source, true); });
+      }
+      acts = null;
+    }
+    // نفس الحالة = نفس الإعلانات المبعوتة ونفس الفترة والسجل والموافقة (المشكلة اللي الرد نفسه سجّلها مبتعملش طلب تاني: إعلانها اتبعت أصلاً)
+    // والسجل بنفسه (بدايته وعدده) مش اللي اتبعت منه: مشكلة جديدة بتضيف عناصرها، وتعديلاتها كلها قبل تنبيهها فمبتفرقش
+    var log = valueActions[source];
+    var key = JSON.stringify([urgent.map(function (u) { return u.adId; }).sort(), Object.keys(want).sort(), r.since, r.until,
+      acts && log ? [log.since, (log.list || []).length] : null, valueAcked()]);
+    if (!force && st.key === key && Date.now() - st.at < VALUE_RESYNC) return;
     st.busy = true; st.key = key; st.at = Date.now();
+    var body = { tz: tz, sales: valueHasSales(source), ads: ads, urgent: urgent, actions: acts, since: r.since, until: r.until };
+    var cur = valueCurrency(source);
+    if (/^[A-Z]{3}$/.test(cur)) body.currency = cur;
+    if (p === 'snapchat' && typeof sealedFor === 'function' && sealedFor('snapchat')) body.sealed = sealedFor('snapchat');
     // السجل اللي الطلب رايح له: صاحب الحساب («كل حساب بمتجره»)، أو المتجر المفتوح لو الخادم لسه قبل التحديث (accountCall)
     var recordOf = function () { return routed() ? ownerKeyOf(source) : storeId(); }, owner = recordOf();
-    accountCall('episodes.sync', source, { open: open }).then(function (res) {
+    accountCall('value.sync', source, body).then(function (res) {
       st.busy = false;
-      // السجل اتغيّر وهو ماشي (حساب المتجر اتغيّر، أو المتجر اتبدّل والخادم قديم): الرد ده لسجل تاني
-      if (!res || !Array.isArray(res.episodes) || sourceOf(platformOfSource(source)) !== source || recordOf() !== owner) return;
-      valueEpisodes[source] = res.episodes;
-      valueDecide(source);
-      valueLoadMoney(source);
+      if (!res || !Array.isArray(res.problems) || sourceOf(p) !== source || recordOf() !== owner) return;
+      valueRec[source] = { consent: res.consent === true, track: res.track || null, tracked: res.tracked || null, problems: res.problems, since: r.since, until: r.until };
+      // أول طلب في الجلسة: مشكلات لسه بتتحسب ومبعتناش أيامها (مكناش نعرفها) — طلب تاني على طول بأيامها
+      if (!st.second && res.problems.some(function (x) { return !x.final && !want[x.ad] && valueAdOf(source, x.ad); })) {
+        st.second = true;
+        setTimeout(function () { valueSync(source, true); }, 0);
+      }
+      if (st.again) { st.again = false; valueSync(source); }
       renderValueAgain();
-    }, function () { st.busy = false; });
-  }
-  // التعديل اللي بيتحسب تصرّف: إيقاف، أو خفض ميزانية (٢٠٪ أو أكتر — الأقل مبيوصلش هنا أصلاً)، أو تصميم أو استهداف أو مزايدة.
-  // رفع الميزانية على إعلان بيخسر مش تصرّف
-  var VALUE_ACT = { pause: 1, budget: 1, targeting: 1, creative: 1, bid: 1 };
-  function valueActionCounts(a) { return !!VALUE_ACT[a.kind] && (a.kind !== 'budget' || (a.from > 0 && a.to > 0 && a.to < a.from)); }
-  function valueTime(s) { return Date.parse(String(s || '').replace(/([+-]\d{2})(\d{2})$/, '$1:$2')); }
-  // أول تصرّف على الإعلان أو مجموعته أو حملته بعد التنبيه والمشكلة لسه قايمة (قبل ما تخلص — بعدها مبقاش ردّ على التنبيه): { handledAt,
-  // action } — وإلا null. من غير حد ٢٤ ساعة (قرار صاحب المنتج ٢٦ نوفمبر: التوفير يبدأ بعد التصرّف حتى لو متأخر، والأيام قبله «ضاع»).
-  // objs = الإعلان ومجموعته وحملته، acts = valueActions[المصدر]
-  function valueDecision(ep, objs, acts, now) {
-    var first = valueTime(ep.firstAt), end = ep.endedAt ? valueTime(ep.endedAt) : Infinity;
-    if (isNaN(first) || !acts) return null;
-    var hit = acts.list.filter(function (a) {
-      var t0 = valueTime(a.time);
-      var mine = (a.level === 'ad' && a.id === objs.ad) || (a.level === 'adset' && !!objs.adset && a.id === objs.adset) ||
-        (a.level === 'campaign' && !!objs.campaign && a.id === objs.campaign);
-      return mine && t0 >= first && t0 <= end && t0 <= now + 5 * 60000 && valueActionCounts(a);
-    }).sort(function (x, y) { return valueTime(x.time) - valueTime(y.time); })[0];
-    return hit ? { handledAt: new Date(valueTime(hit.time)).toISOString(), action: hit.kind } : null;
-  }
-  function valueObjects(source, ep) {
-    var c = valueAdOf(source, ep.ad);
-    return { ad: ep.ad, adset: c && c.adsetId ? String(c.adsetId) : null, campaign: c && c.campaignId ? String(c.campaignId) : null };
-  }
-  // المشكلات اللي لسه من غير تصرّف (حتى لو اتقال عليها قبل كده «لسه») بتتراجع على السجل كل ما يوصل — والتصرّف مرة واحدة
-  function valueDecide(source) {
-    var st = valueState[source] = valueState[source] || {}, acts = valueActions[source], eps = valueEpisodes[source] || [];
-    if (st.deciding || !acts) return;
-    var now = Date.now(), out = [], need = [];
-    eps.forEach(function (ep) {
-      if (ep.handledAt) return;
-      var objs = valueObjects(source, ep), d = valueDecision(ep, objs, acts, now);
-      if (d) { out.push({ id: ep.id, handledAt: d.handledAt, action: d.action }); return; }
-      // Snapchat: سجل عناصر المشكلة مجاش مع الوسوم (الإعلان اتوقف بعد التنبيه فمش في الشغّالة) — بنطلبه مرة في الجلسة. المشكلة القايمة
-      // أو اللي خلصت من أقل من ٣٠ يوم بس
-      var ended = ep.endedAt ? valueTime(ep.endedAt) : null;
-      if (acts.objects && (!ended || now - ended < 30 * 86400000)) {
-        need.push({ level: 'ad', id: objs.ad });
-        if (objs.adset) need.push({ level: 'adsquad', id: objs.adset });
-        if (objs.campaign) need.push({ level: 'campaign', id: objs.campaign });
-      }
+    }, function () {
+      st.busy = false;
+      if (st.again) { st.again = false; valueSync(source); }
     });
-    if (need.length && !st.snapAsked && typeof snapValueChanges === 'function') {
-      st.snapAsked = true;
-      snapValueChanges(source.slice('snapchat:'.length), need, valueTz(source)).then(function (got) { if (got) valueDecide(source); });
-    }
-    if (!out.length) return;
-    st.deciding = true;
-    accountCall('episodes.decide', source, { decisions: out.slice(0, 100) }).then(function () {
-      st.deciding = false;
-      out.slice(0, 100).forEach(function (d) {
-        eps.forEach(function (ep) { if (ep.id === d.id) { ep.decided = true; ep.handledAt = d.handledAt; ep.action = d.action; } });
-      });
-      valueLoadMoney(source);
-      renderValueAgain();
-    }, function () { st.deciding = false; });
   }
-  // سجل التعديلات وصل (meta.js / snapchat.js / google.js) — المشكلات اللي مستنياه بيتقرر فيها
-  function valueActionsArrived(source) { if (valueEpisodes[source]) valueDecide(source); loadExtraAlerts(source); }
-
-  // ---------- مبالغ المشكلة ----------
-  // خ(يوم) = خسارة الإعلان الفعلية في اليوم ده: الإنفاق كله في «دون نتيجة»، والإنفاق ناقص المبيعات في الخسارة. ب = ما كان بيخسره في اليوم قبل
-  // التصرّف على طول: متوسط خ لآخر ٣ أيام كاملة قبل يوم التصرّف (قرار صاحب المنتج ٢٧ نوفمبر ٢٠٢٦ — كانت معدّل يوم التنبيه، والتحقق الحي لقى
-  // إعلان نزل إنفاقه من ٤١ لـ٤٫٥ بين التنبيه والإيقاف فكان «وفّرته» محسوب على ٤٥ في اليوم: اللي التصرّف وقّفه هو خسارة لحظتها، وعادلة في
-  // الاتجاهين — زادت قبل التصرّف يزيد التوفير، قلّت يقل؛ والتصرّف يوم التنبيه = أيام ما قبل التنبيه نفسها).
-  //  - ضاع قبل التصرّف = خ(يوم) عن كل يوم كامل بعد يوم التنبيه لحد يوم التصرّف (هو معاه)، أو آخر يوم في المشكلة، أو أمس
-  //  - وفّرته = ب − خ(يوم) (ومش أقل من صفر) عن كل يوم من السبعة اللي بعد يوم التصرّف، لحد أمس
-  // يوم التنبيه نفسه مبيتحسبش على حد (يوم الاكتشاف): التصرّف في نفس اليوم بيخلّي اليوم اللي بعده كله «وفّرته»
-  function valueLossOn(kind, d) { return !d ? null : (kind === 'loss' ? Math.max(0, (d.spend || 0) - (d.sales || 0)) : (d.spend || 0)); }
-  // أرقام إعلان المشكلة في يوم: أيام الفترة المختارة في الكارت (pd)، ثم أسبوع الكارت، ثم اللي اتجاب من المنصة — وإلا undefined
-  function valueDayOf(source, ad, c) {
-    var cache = (valueDayCache[source] || {})[ad] || {};
-    return function (day) {
-      if (c && c.pd && c.pd.dates) { var i = c.pd.dates.indexOf(day); if (i > -1) return { spend: (c.pd.spend || [])[i] || 0, sales: (c.pd.sales || [])[i] || 0 }; }
-      if (c && c.dailyDates) { var j = c.dailyDates.indexOf(day); if (j > -1) return { spend: (c.daily || [])[j] || 0, sales: (c.dailySales || [])[j] || 0 }; }
-      return cache[day];
-    };
-  }
-  // ← { saved, lost, base, final, need: [الأيام اللي أرقامها ناقصة] } — أو null (يوم التنبيه مش معروف). saved = null لو اتعالجت وب مش معروفة
-  function valueAmountsOf(ep, tz, today, dayOf) {
-    var d0 = DX._.keyInTz(ep.firstAt, tz);
-    if (!d0) return null;
-    var da = ep.handledAt ? DX._.keyInTz(ep.handledAt, tz) : null, de = ep.endedAt ? DX._.keyInTz(ep.endedAt, tz) : null;
-    var last = shiftKey(today, -1), need = [], k;
-    var loss = function (day) { var v = valueLossOn(ep.kind, dayOf(day)); if (v == null) need.push(day); return v || 0; };
-    // ب من الأيام الثلاثة قبل يوم التصرّف — كل يوم لوحده (خ اليوم، مش إنفاق الأيام ناقص مبيعاتها مجمّعة)
-    var base = null;
-    if (da) {
-      var sum = 0, miss = false;
-      [shiftKey(da, -3), shiftKey(da, -2), shiftKey(da, -1)].forEach(function (day) {
-        var v = valueLossOn(ep.kind, dayOf(day));
-        if (v == null) { need.push(day); miss = true; return; }
-        sum += v;
-      });
-      base = miss ? null : sum / 3;
-    }
-    var lost = 0, lostEnd = [da, de, last].filter(Boolean).sort()[0];
-    for (k = shiftKey(d0, 1); k <= lostEnd; k = shiftKey(k, 1)) lost += loss(k);
-    var saved = 0;
-    if (da) {
-      var saveEnd = shiftKey(da, VALUE_SAVE_DAYS) < last ? shiftKey(da, VALUE_SAVE_DAYS) : last;
-      for (k = shiftKey(da, 1); k <= saveEnd; k = shiftKey(k, 1)) { var v = loss(k); if (base != null) saved += Math.max(0, base - v); }
-    }
-    return { saved: da && base == null ? null : saved, lost: lost, base: base, need: need,
-      final: da ? shiftKey(da, VALUE_SAVE_DAYS) <= last : (!!de && de <= last) };
-  }
-  // المحفوظ على الخادم لو موجود (أيامها كملت)، وإلا المحسوب دلوقتي من أرقام المنصة
-  function valueEpisodeMoney(source, ep, tz, today) {
-    if (ep.amountsAt && ep.saved != null && ep.lost != null) return { saved: ep.saved, lost: ep.lost, final: true, stored: true, need: [] };
-    return valueAmountsOf(ep, tz, today, valueDayOf(source, ep.ad, valueAdOf(source, ep.ad)));
-  }
-  // الأيام الناقصة من المنصة (Meta وSnapchat وGoogle — يوم مالوش صف في المدى المطلوب = مصرفش)، وبعدين مبالغ المشكلات اللي أيامها كملت
-  // بتتحفظ على الخادم مرة واحدة. كل يوم بيتطلب مرة واحدة في الجلسة (tried) — فشل الطلب مبيعملش لفّة
-  function valueLoadMoney(source) {
-    var st = valueState[source] = valueState[source] || {}, tz = valueTz(source), today = todayKeyInTz(tz), cur = valueCurrency(source);
-    st.tried = st.tried || {};
-    var need = {}, finals = [];
-    (valueEpisodes[source] || []).forEach(function (ep) {
-      var m = valueEpisodeMoney(source, ep, tz, today);
-      if (!m || m.stored) return;
-      var fresh = m.need.filter(function (d) { return !st.tried[ep.ad + '|' + d]; });
-      if (fresh.length) { var n = need[ep.ad] = need[ep.ad] || {}; fresh.forEach(function (d) { n[d] = 1; }); return; }
-      if (m.final && !m.need.length && m.saved != null && cur && (!ep.cur || ep.cur === cur)) {
-        finals.push({ id: ep.id, saved: round2(m.saved), lost: round2(m.lost), cur: cur });
-      }
-    });
-    // المبالغ على خادمنا بعد الموافقة الجديدة بس (قبلها بتتحسب وتتعرض في المتصفح ومبتتحفظش)
-    if (finals.length && !st.storing && valueAcked()) valueStore(source, finals);
-    var ads = Object.keys(need);
-    if (!ads.length || st.moneyBusy) return;
-    var days = [];
-    ads.forEach(function (ad) { Object.keys(need[ad]).forEach(function (d) { if (days.indexOf(d) < 0) days.push(d); st.tried[ad + '|' + d] = 1; }); });
-    days.sort();
-    // مديات بحد ٣١ يوم (حد Snapchat اليومي)، ورا بعض
-    var spans = [], s = null;
-    days.forEach(function (d) { if (!s || keyDiffDays(s.since, d) > 30) { s = { since: d, until: d }; spans.push(s); } else s.until = d; });
-    var p = platformOfSource(source), account = source.slice(p.length + 1);
-    var put = function (ad, day, v) { var a = (valueDayCache[source] = valueDayCache[source] || {})[ad] = (valueDayCache[source][ad] || {}); a[day] = v; };
-    // كل يوم في المدى لكل إعلان اتطلب بيبقى معروف (صفر لو مفيش صف) — بس لو الطلب نجح
-    var fillZeros = function (span, list) {
-      list.forEach(function (ad) { for (var k = span.since; k <= span.until; k = shiftKey(k, 1)) { var a = (valueDayCache[source] || {})[ad] || {}; if (!a[k]) put(ad, k, { spend: 0, sales: 0 }); } });
-    };
-    var fetchSpan = function (span) {
-      if (p === 'meta') {
-        return metaObjectDaily(account, [{ level: 'ad', ids: ads }], span.since, span.until).then(function (out) {
-          Object.keys(out || {}).forEach(function (id) { out[id].forEach(function (b) { put(id, b.date, { spend: b.spend || 0, sales: b.rev || 0 }); }); });
-          fillZeros(span, ads);
-        });
-      }
-      if (p === 'snapchat') {
-        return snapDailyMoney(account, ads.slice(0, 200), span.since, span.until).then(function (r) {
-          if (!r) return;
-          Object.keys(r.spend || {}).forEach(function (id) { Object.keys(r.spend[id]).forEach(function (d) { put(id, d, { spend: r.spend[id][d] || 0, sales: ((r.sales || {})[id] || {})[d] || 0 }); }); });
-          fillZeros(span, ads.slice(0, 200));
-        });
-      }
-      // Google: الإعلان بمفتاح «المجموعة-الإعلان» وحملة PMax برقمها — من الكارت (من غيره منعرفش المجموعة)
-      var keyOf = {}, adKeys = [], camps = [];
-      ads.forEach(function (ad) {
-        var c = valueAdOf(source, ad);
-        if (!c) return;
-        if (c.campaignLevel) { camps.push(ad); keyOf[ad] = ad; } else if (c.adGroupId) { var k = c.adGroupId + '-' + ad; adKeys.push(k); keyOf[k] = ad; }
-      });
-      if (!adKeys.length && !camps.length) return Promise.resolve();
-      return googleDailyMoney(account, adKeys, camps, span.since, span.until).then(function (daily) {
-        if (!daily) return;
-        Object.keys(daily).forEach(function (k) { var ad = keyOf[k]; if (ad) Object.keys(daily[k]).forEach(function (d) { put(ad, d, { spend: daily[k][d].spend || 0, sales: daily[k][d].sales || 0 }); }); });
-        fillZeros(span, Object.keys(keyOf).map(function (k) { return keyOf[k]; }));
-      });
-    };
-    var done = function () { st.moneyBusy = false; renderValueAgain(); valueLoadMoney(source); };
-    st.moneyBusy = true;
-    spans.reduce(function (q, span) { return q.then(function () { return fetchSpan(span).catch(function () { /* اليوم ده بيفضل ناقص */ }); }); }, Promise.resolve()).then(done, done);
-  }
-  // مبالغ المشكلات اللي أيامها كملت → الخادم (مرة واحدة لكل مشكلة — قرار صاحب المنتج ٢٦ نوفمبر: «على خادمنا بعد اكتمالها»)
-  function valueStore(source, finals) {
-    var st = valueState[source];
-    st.storing = true;
-    accountCall('episodes.amounts', source, { amounts: finals.slice(0, 100) }).then(function () {
-      st.storing = false;
-      var at = new Date().toISOString();
-      finals.slice(0, 100).forEach(function (f) {
-        (valueEpisodes[source] || []).forEach(function (ep) {
-          if (ep.id !== f.id) return;
-          ep.amountsAt = at; ep.saved = f.saved; ep.lost = f.lost; ep.cur = f.cur;
-        });
-      });
-    }, function () { st.storing = false; });
-  }
+  // سجل التعديلات وصل (meta.js / snapchat.js / google.js): الحساب بيتسجّل تاني بيه (التصرّف ووقته الحقيقي)
+  function valueActionsArrived(source) { if (valueReady(source)) valueSync(source); loadExtraAlerts(source); }
   // عدد المشكلات جوه جملة: «مشكلة واحدة» / «مشكلتين» (مرفوعة: «مشكلتان») / «٣ مشكلات» / «١١ مشكلة» — «١ مشكلة» و«٢ مشكلة» مش فصحى
   // (فحص حي ١٢ نوفمبر ٢٠٢٦: «٢ مشكلة تنتظر نظرتك»). بالإنجليزي زي ما هو
   function problemsText(n, nominative) {
@@ -3800,11 +3688,12 @@
     if (isAr() && n === 2) return nominative ? 'مشكلتان' : 'مشكلتين';
     return ar(n) + ' ' + noun(n, 'n.problem');
   }
-  // أرقام اللوحة للمنصات المختارة: المشكلات اللي يومها جوه فترة البيانات المختارة (بأيام كل حساب بتوقيته — resolvePeriodFor زي باقي
-  // الأداة) وما وفّره العميل وما ضاع عليها، والإجمالي من أول مشكلة (life). المشكلة الواحدة مرة واحدة: السيرفر بيقفل المشكلة لما تختفي
-  // وبيفتح واحدة جديدة لما ترجع (حساب حقيقي ٣٠ أكتوبر: مشكلتين بفارق ساعة ونص واتعالجوا بنفس التعديل) — التجميع بالإعلان + يوم
-  // التصرّف (أو يوم المشكلة لو لسه)، وأكبر مبلغ في المجموعة مش مجموعهم. النهارده لو برّه الفترة: اللي اتعالج فيه سطر لوحده.
-  // و«تنتظر نظرتك» دلوقتي مش في الفترة
+  function valueStatusOf(x) { return x.status === 'handled' ? 'handled' : (x.status === 'ended' ? 'ended' : 'open'); }
+  // أرقام اللوحة للمنصات المختارة من سجل كل حساب على الخادم:
+  //  - المشكلات اللي رصدناها في الفترة المختارة (بيوم رصدها بتوقيت حسابها) بحالاتها: عولجت · تحتاج تدخّلك · انتهت دون تصرّف
+  //  - «توفير تقديري» و«ضاع قبل التصرّف» = مبالغ أيام الفترة نفسها (من الخادم — period)، حتى لو المشكلة اترصدت قبلها
+  //  - من بدايتك (life): كل المشكلات بمبالغها كلها
+  //  - «تنتظر نظرتك» دلوقتي (من التنبيهات نفسها) — مش في الفترة
   function valueData(pick, alerts) {
     var byAd = {}, pending = { n: 0, daily: {} };
     alerts.forEach(function (a) {
@@ -3813,48 +3702,121 @@
       x.d = Math.max(x.d, (a.money && a.money.daily) || 0);
     });
     Object.keys(byAd).forEach(function (id) { var x = byAd[id]; pending.n++; pending.daily[x.cur] = (pending.daily[x.cur] || 0) + x.d; });
-    var d = { pending: pending, acked: valueAcked(), sources: 0, period: { n: 0, saved: {}, lost: {} }, life: { n: 0, saved: {}, lost: {}, since: null },
-      today: 0, any: 0, range: null };
-    var add = function (map, cur, v) { map[cur] = (map[cur] || 0) + (v || 0); };
+    var d = { pending: pending, acked: valueAcked(), sources: 0, period: { n: 0, handled: 0, open: 0, ended: 0, saving: {}, lost: {}, sum: false },
+      life: { n: 0, saving: {}, lost: {}, since: null }, any: 0, range: null, items: [], track: [] };
+    var add = function (map, cur, v) { if (v > 0) map[cur] = (map[cur] || 0) + v; };
     VALUE_PLATFORMS.forEach(function (p) {
       var source = sourceOf(p);
       if (!source || (pick && pick.indexOf(p) === -1)) return;
       d.sources++;
-      var tz = valueTz(source), r = resolvePeriodFor(tz), today = todayKeyInTz(tz), cur = valueCurrency(source);
+      var tz = valueTz(source), r = resolvePeriodFor(tz), rec = valueRec[source];
       // أيام كل الحسابات (التدقيق الشامل ١٣ نوفمبر ٢٠٢٦، النتيجة ٦٣): العنوان كان بأيام أول حساب بس. نسخة جديدة — r نفسه بيتشارك
       if (!d.range) d.range = { since: r.since, until: r.until };
       else {
         if (r.since < d.range.since) d.range.since = r.since;
         if (r.until > d.range.until) d.range.until = r.until;
       }
-      var groups = {}, keys = [];
-      (valueEpisodes[source] || []).forEach(function (ep) {
-        var day = DX._.keyInTz(ep.firstAt, tz);
-        if (!day) return;
-        var k = ep.ad + '|' + (ep.handledAt ? 'h:' + DX._.keyInTz(ep.handledAt, tz) : 'd:' + day);
-        var g = groups[k];
-        if (!g) { g = groups[k] = { day: day, handled: false, saved: 0, lost: 0, cur: ep.cur || cur || '' }; keys.push(k); }
-        if (day < g.day) g.day = day;
-        if (ep.handledAt) g.handled = true;
-        var m = valueEpisodeMoney(source, ep, tz, today);
-        if (m) {
-          if (m.saved != null && m.saved > g.saved) g.saved = m.saved;
-          if (m.lost > g.lost) g.lost = m.lost;
-        }
-      });
-      keys.forEach(function (k) {
-        var g = groups[k];
-        d.any++;
-        d.life.n++; add(d.life.saved, g.cur, g.saved); add(d.life.lost, g.cur, g.lost);
-        if (!d.life.since || g.day < d.life.since) d.life.since = g.day;
-        if (g.day < r.since || g.day > r.until) {
-          if (g.day === today && g.handled) d.today++;
-          return;
-        }
-        d.period.n++; add(d.period.saved, g.cur, g.saved); add(d.period.lost, g.cur, g.lost);
+      if (!rec) return;
+      d.track.push({ source: source, tracked: rec.tracked, track: rec.track, consent: rec.consent });
+      // مبالغ الفترة من الخادم بس لو الرد لنفس الفترة (التغيير بيعمل طلب جديد — لحد ما يوصل مفيش مبالغ قديمة لفترة تانية)
+      var same = rec.since === r.since && rec.until === r.until;
+      rec.problems.forEach(function (x) {
+        var cur = x.currency || valueCurrency(source) || '';
+        d.any++; d.life.n++;
+        add(d.life.lost, cur, x.lost); add(d.life.saving, cur, x.saving || 0);
+        if (x.startedOn && (!d.life.since || x.startedOn < d.life.since)) d.life.since = x.startedOn;
+        var day = DX._.keyInTz(x.detectedAt || x.alertedAt, x.tz || tz);
+        if (day && day >= r.since && day <= r.until) { d.period.n++; d.period[valueStatusOf(x)]++; }
+        if (same && x.period) { d.period.sum = true; add(d.period.lost, cur, x.period.lost); add(d.period.saving, cur, x.period.saving); }
+        d.items.push({ source: source, x: x, cur: cur });
       });
     });
+    d.items.sort(function (a, b) { var ka = a.x.detectedAt || a.x.alertedAt || '', kb = b.x.detectedAt || b.x.alertedAt || ''; return ka < kb ? 1 : (ka > kb ? -1 : 0); });
     return d;
+  }
+  var VALUE_ACTION_KEYS = { pause: 'val.act.pause', budget: 'val.act.budget', targeting: 'val.act.targeting', creative: 'val.act.creative', bid: 'val.act.bid' };
+  var VALUE_LEVEL_KEYS = { ad: 'val.lvl.ad', adset: 'val.lvl.adset', campaign: 'val.lvl.campaign' };
+  var VALUE_SOURCE_KEYS = { app: 'val.src.app', email: 'val.src.email', server: 'val.src.server' };
+  // صف مشكلة في القائمة التفصيلية: الإعلان وحالته، والأوقات (بدأت، رصدناها، وصلتك، تصرّفت، انتهت)، وضاع قبل تنبيهنا وبعده، والتوفير التقديري،
+  // والأيام الناقصة صراحةً (انقطاع القراءة — من غير تخمين)، وزرار الأيام
+  function valueRowHtml(item) {
+    var x = item.x, tz = x.tz || valueTz(item.source), key = item.source + '|' + x.id, st = valueStatusOf(x);
+    var m = function (v) { return money(v || 0, item.cur || null); };
+    var times = [t('val.row.started', { d: fmtKey(x.startedOn) })];
+    if (x.source === 'server') times.push(t('val.row.detected', { d: whenText(x.detectedAt || x.alertedAt, tz) }));
+    else times.push(t('val.row.alerted', { d: whenText(x.alertedAt, tz), via: t(VALUE_SOURCE_KEYS[x.source] || 'val.src.app') }));
+    if (x.handledAt) {
+      times.push(t('val.row.acted', { d: whenText(x.handledAt, tz), what: t(VALUE_ACTION_KEYS[x.actionKind] || 'val.act.other'),
+        level: t(VALUE_LEVEL_KEYS[x.actionLevel] || 'val.lvl.ad') }));
+    }
+    if (x.endedOn) times.push(t('val.row.ended', { d: fmtKey(x.endedOn) }));
+    var after = Math.max(0, (x.lost || 0) - (x.lostBefore || 0));
+    var money3 = [t('val.row.lostBefore', { v: m(x.lostBefore) }), t('val.row.lostAfter', { v: m(after) })];
+    if (x.saving != null) money3.push(t('val.row.saving', { v: m(x.saving) }));
+    var html = '<li class="value-row value-row-' + st + '"><div class="value-row-head"><b>' + esc(x.adName || x.ad) + '</b> ' +
+      '<span class="value-badge value-badge-' + st + '">' + esc(t('val.st.' + st)) + '</span></div>' +
+      '<p class="value-row-meta">' + esc([x.campaignName, PLATFORM_NAMES[platformOfSource(item.source)]].filter(Boolean).join(' · ')) + '</p>' +
+      '<p class="value-row-times">' + esc(times.join(' · ')) + '</p>' +
+      '<p class="value-row-money">' + esc(money3.join(' · ')) + '</p>';
+    if (x.kind === 'below_target' && !(x.lost > 0)) html += '<p class="value-row-note">' + esc(t('val.row.belowTarget')) + '</p>';
+    if (x.missing > 0) html += '<p class="value-row-note">' + esc(t('val.row.missing', { n: ar(x.missing) })) + '</p>';
+    var days = valueView.days[key];
+    html += '<button type="button" class="value-days-btn" data-value-days="' + esc(key) + '" aria-expanded="' + (days ? 'true' : 'false') + '">' +
+      esc(t(days ? 'val.days.hide' : (valueView.busy[key] ? 'val.days.loading' : 'val.days.show'))) + '</button>';
+    if (days) html += valueDaysHtml(days, item);
+    return html + '</li>';
+  }
+  // أيام المشكلة (من الخادم): الإنفاق والنتائج والمبيعات والخسارة والتوفير لكل يوم، واليوم اللي لسه بيتنسب متعلّم
+  function valueDaysHtml(days, item) {
+    if (!days.length) return '<p class="value-row-note">' + esc(t('val.days.none')) + '</p>';
+    var m = function (v) { return money(v || 0, item.cur || null); };
+    var rows = days.map(function (d) {
+      return '<tr><td>' + esc(fmtKey(d.day)) + (d.settled ? '' : ' <span class="value-unsettled" title="' + esc(t('val.days.unsettled')) + '">*</span>') + '</td>' +
+        '<td>' + esc(m(d.spend)) + '</td><td>' + esc(ar(d.results || 0)) + '</td><td>' + esc(m(d.sales)) + '</td><td>' + esc(m(d.loss)) + '</td>' +
+        '<td>' + (d.saving == null ? '—' : esc(m(d.saving))) + '</td></tr>';
+    }).join('');
+    return '<div class="value-days"><table><thead><tr><th>' + esc(t('val.days.day')) + '</th><th>' + esc(t('val.days.spend')) + '</th><th>' + esc(t('val.days.results')) +
+      '</th><th>' + esc(t('val.days.sales')) + '</th><th>' + esc(t('val.days.loss')) + '</th><th>' + esc(t('val.days.saving')) + '</th></tr></thead><tbody>' + rows +
+      '</tbody></table>' + (days.some(function (d) { return !d.settled; }) ? '<p class="value-row-note">* ' + esc(t('val.days.unsettled')) + '</p>' : '') + '</div>';
+  }
+  // القائمة التفصيلية بالفلاتر: الحالة، والحساب (لو أكتر من حساب)
+  function valueListHtml(d) {
+    var accts = [];
+    d.items.forEach(function (it) { if (accts.indexOf(it.source) < 0) accts.push(it.source); });
+    if (valueView.acct !== 'all' && accts.indexOf(valueView.acct) < 0) valueView.acct = 'all';
+    var shown = d.items.filter(function (it) {
+      return (valueView.status === 'all' || valueStatusOf(it.x) === valueView.status) && (valueView.acct === 'all' || it.source === valueView.acct);
+    });
+    var chip = function (v) {
+      return '<button type="button" class="chip' + (valueView.status === v ? ' active' : '') + '" aria-pressed="' + (valueView.status === v ? 'true' : 'false') +
+        '" data-value-status="' + v + '">' + esc(t('val.st.' + v)) + '</button>';
+    };
+    var html = '<details class="value-list"' + (valueView.open ? ' open' : '') + '><summary>' + esc(t('val.list', { n: ar(d.items.length) })) + '</summary>' +
+      '<div class="value-filters">' + ['all', 'open', 'handled', 'ended'].map(chip).join('');
+    if (accts.length > 1) {
+      html += '<select class="value-acct" data-value-acct aria-label="' + esc(t('val.list.acct')) + '"><option value="all">' + esc(t('val.list.allAccts')) + '</option>' +
+        accts.map(function (s) { return '<option value="' + esc(s) + '"' + (valueView.acct === s ? ' selected' : '') + '>' + esc(PLATFORM_NAMES[platformOfSource(s)] + ' — ' + accountLabelOf(s)) + '</option>'; }).join('') +
+        '</select>';
+    }
+    html += '</div>';
+    html += shown.length ? '<ul class="value-rows">' + shown.map(valueRowHtml).join('') + '</ul>' : '<p class="value-empty">' + esc(t('val.list.none')) + '</p>';
+    return html + '</details>';
+  }
+  // اسم الحساب زي ما ظاهر في المنتقي (من غير رقمه)
+  function accountLabelOf(source) {
+    var p = platformOfSource(source), id = source.slice(p.length + 1);
+    var o = (platformOptions[p] || []).filter(function (x) { return x.value === id; })[0];
+    return o ? acctName(o.label) : id;
+  }
+  // سطر المتابعة اليومية: نتابع الحساب يومياً (آخر قراءة)، أو منتابعوش (Google لسه — والسبب)، أو الوصول ضاع
+  function valueTrackHtml(d) {
+    var lines = d.track.filter(function (x) { return x.consent; }).map(function (x) {
+      var name = PLATFORM_NAMES[platformOfSource(x.source)] + ' — ' + accountLabelOf(x.source), tr = x.tracked;
+      if (tr && tr.status === 'ok') return t(tr.readOn ? 'val.track.on' : 'val.track.soon', { name: name, d: tr.readOn ? fmtKey(tr.readOn) : '' });
+      if (tr && tr.status === 'lost') return t('val.track.lost', { name: name });
+      return t(platformOfSource(x.source) === 'google' ? 'val.track.google' : 'val.track.off', { name: name });
+    });
+    return lines.length ? '<p class="value-empty value-track">' + lines.map(esc).join('<br>') + '</p>' : '';
   }
   function valuePanelHtml(d) {
     if (!d.sources && !d.pending.n) return '';
@@ -3867,13 +3829,15 @@
       html += '<p class="value-notice">' + esc(t('val.notice')) + ' <a href="/privacy" target="_blank" rel="noopener">' + esc(t('val.notice.link')) + '</a> ' +
         '<button type="button" class="value-ack" data-value-ack>' + esc(t('val.notice.ok')) + '</button></p>';
     }
-    // مفيش ولا مشكلة في الفترة: لو السجل فيه مشكلات في أيام تانية «لا تنبيهات في هذه الفترة»، وإلا لسه بنبدأ
-    if (d.sources && !d.period.n) html += '<p class="value-empty">' + esc(t(d.any ? 'val.noneInPeriod' : (d.acked ? 'val.start' : 'val.startAfter'))) + '</p>';
-    if (d.period.n) {
-      html += '<div class="value-tiles">' + tile(t('val.found.k'), ar(d.period.n), t('val.found.s')) +
-        tile(t('val.saved.k'), moneyByCur(d.period.saved), t('val.saved.s')) + tile(t('val.lost.k'), moneyByCur(d.period.lost), t('val.lost.s'), 'value-tile-lost') + '</div>';
+    var hasMoney = d.period.sum && (Object.keys(d.period.lost).length || Object.keys(d.period.saving).length);
+    // مفيش ولا مشكلة ولا مبلغ في الفترة: لو السجل فيه مشكلات في أيام تانية «لا تنبيهات في هذه الفترة»، وإلا لسه بنبدأ
+    if (d.sources && !d.period.n && !hasMoney) html += '<p class="value-empty">' + esc(t(d.any ? 'val.noneInPeriod' : (d.acked ? 'val.start' : 'val.startAfter'))) + '</p>';
+    if (d.period.n || hasMoney) {
+      html += '<div class="value-tiles">' +
+        tile(t('val.found.k'), ar(d.period.n), t('val.found.states', { h: ar(d.period.handled), o: ar(d.period.open), e: ar(d.period.ended) })) +
+        tile(t('val.saving.k'), moneyByCur(d.period.saving), t('val.saving.s')) +
+        tile(t('val.lost.k'), moneyByCur(d.period.lost), t('val.lost.s'), 'value-tile-lost') + '</div>';
     }
-    if (d.today) html += '<p class="value-empty value-today">' + esc(t('val.today', { n: problemsText(d.today) })) + '</p>';
     if (d.pending.n) {
       // المثنى ليه جملته (الفعلين بيتثنّوا: «مشكلتان تنتظران… وتهدران…»). ومن غير أي مبلغ يومي (إعلانات مصرفتش في آخر أيام) الجملة من غير
       // «وتهدر نحو ٠ … يومياً»
@@ -3886,24 +3850,27 @@
     // من أول مشكلة اتسجّلت (قرار صاحب المنتج ٢٦ نوفمبر: «يظل العميل يشعر بقيمة الأداة من وقت تسجيله») — لو فيه أكتر من مشكلات الفترة
     if (d.life.n > d.period.n) {
       html += '<p class="value-empty value-life">' + esc(t('val.life', { since: fmtKey(d.life.since), n: problemsText(d.life.n),
-        saved: moneyByCur(d.life.saved), lost: moneyByCur(d.life.lost) })) + '</p>';
+        saved: moneyByCur(d.life.saving), lost: moneyByCur(d.life.lost) })) + '</p>';
     }
+    html += valueTrackHtml(d);
+    if (d.items.length) html += valueListHtml(d);
     if (d.sources) {
       html += '<details class="value-how"><summary>' + esc(t('val.how')) + '</summary><ul>' +
-        ['val.how.problem', 'val.how.handled', 'val.how.saved', 'val.how.lost', 'val.how.scope'].map(function (k) { return '<li>' + esc(t(k)) + '</li>'; }).join('') +
+        ['val.how.problem', 'val.how.bad', 'val.how.handled', 'val.how.lost', 'val.how.saving', 'val.how.period', 'val.how.scope'].map(function (k) { return '<li>' + esc(t(k)) + '</li>'; }).join('') +
         '</ul></details>';
     }
     return html + '</div>';
   }
   var valueLast = null;
-  // «كيف نحسبها؟» بتفضل مفتوحة لو كانت مفتوحة (الأرقام بتوصل في الخلفية وبترسم اللوحة تاني)
+  // «كيف نحسبها؟» بتفضل مفتوحة لو كانت مفتوحة (الأرقام بتوصل في الخلفية وبترسم اللوحة تاني)، والقائمة التفصيلية كمان
   function paintValue() {
     var el = document.getElementById('dxWaste');
     if (!el || !valueLast) return;
-    var how = !!el.querySelector('.value-how[open]');
+    var how = !!el.querySelector('.value-how[open]'), list = el.querySelector('.value-list');
+    if (list) valueView.open = list.open;
     el.innerHTML = valuePanelHtml(valueData(valueLast.pick, valueLast.alerts));
-    var d = how && el.querySelector('.value-how');
-    if (d) d.open = true;
+    var h = how && el.querySelector('.value-how');
+    if (h) h.open = true;
   }
   function renderWastePanel(pick, alerts) {
     valueLast = { pick: pick, alerts: alerts };
@@ -3911,6 +3878,21 @@
     paintValue();
   }
   function renderValueAgain() { paintValue(); }
+  // أيام مشكلة واحدة من الخادم (value.list — القائمة التفصيلية لما الأيام تتفتح). الضغطة التانية بتقفلها
+  function valueToggleDays(key) {
+    if (valueView.days[key]) { delete valueView.days[key]; renderValueAgain(); return; }
+    if (valueView.busy[key]) return;
+    var i = key.lastIndexOf('|'), source = key.slice(0, i), id = Number(key.slice(i + 1));
+    if (!source || !(id > 0)) return;
+    valueView.busy[key] = true;
+    renderValueAgain();
+    accountCall('value.list', source, { problem: id }).then(function (res) {
+      valueView.busy[key] = false;
+      var x = res && Array.isArray(res.problems) ? res.problems.filter(function (p) { return p.id === id; })[0] : null;
+      valueView.days[key] = x && Array.isArray(x.days) ? x.days : [];
+      renderValueAgain();
+    }, function () { valueView.busy[key] = false; renderValueAgain(); });
+  }
   // «تحتاج مراجعة» بيفلتر الإعلانات دي وينزل لها، و«معرّض للهدر» بيفتح التنبيهات اللي وراه
   // plat = المنصة المختارة في الملخص (الشارة جت من شريحتها) — الإعلانات بتتفلتر بيها هي كمان
   // المنصة: اختيار الصفحة نفسه (platSel) — الإعلانات بتتفلتر بيه من غير ما نغيّره
@@ -3927,8 +3909,16 @@
   document.getElementById('dxWaste').addEventListener('click', function (e) {
     var el = e.target.closest('[data-kpi]');
     if (el) { kpiAction(el.dataset.kpi); return; }
-    // ملاحظة التسجيل («حسناً»): التسجيل بيبدأ من دلوقتي
-    if (e.target.closest('[data-value-ack]')) { ackValue(); valueTick(); renderValueAgain(); }
+    // ملاحظة التسجيل («موافق»): التسجيل بيبدأ من دلوقتي
+    if (e.target.closest('[data-value-ack]')) { ackValue(); valueTick(); renderValueAgain(); return; }
+    // القائمة التفصيلية: أيام المشكلة، والفلتر بالحالة
+    if ((el = e.target.closest('[data-value-days]'))) { valueToggleDays(el.getAttribute('data-value-days')); return; }
+    if ((el = e.target.closest('[data-value-status]'))) { valueView.status = el.getAttribute('data-value-status'); renderValueAgain(); }
+  });
+  // الفلتر بالحساب (لو أكتر من حساب في السجل المعروض)
+  document.getElementById('dxWaste').addEventListener('change', function (e) {
+    var el = e.target.closest('[data-value-acct]');
+    if (el) { valueView.acct = el.value; renderValueAgain(); }
   });
   document.getElementById('topAlerts').addEventListener('click', function (e) {
     var el;

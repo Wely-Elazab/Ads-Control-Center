@@ -919,6 +919,29 @@
   .value-how { margin-top: 10px; font-size: 12px; color: var(--ink-soft); }
   .value-how summary { cursor: pointer; font-weight: 700; color: var(--ink-soft); }
   .value-how ul { margin: 6px 0 0; padding-inline-start: 18px; line-height: 1.7; }
+  /* «ما حققته» على الخادم (تصميم ٦ ديسمبر ٢٠٢٦): سطر القراءة اليومية، والقائمة التفصيلية بالحالة والحساب، وأيام كل مشكلة */
+  .value-track { margin: 10px 0 0; font-size: 12px; }
+  .value-list { margin-top: 10px; font-size: 13px; }
+  .value-list > summary { cursor: pointer; font-weight: 700; color: var(--ink); }
+  .value-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0; }
+  .value-acct { font-family: inherit; font-size: 12.5px; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; max-width: 100%; }
+  .value-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+  .value-row { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+  .value-row-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+  .value-row-head b { font-size: 13.5px; color: var(--ink); overflow-wrap: anywhere; }
+  .value-badge { font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--sending-bg); color: var(--ink-soft); }
+  .value-badge-handled { background: var(--verified-bg); color: var(--verified); }
+  .value-badge-open { background: var(--alert-bg); color: var(--alert); }
+  .value-badge-ended { background: var(--pending-bg); color: var(--pending); }
+  .value-row-meta, .value-row-times, .value-row-note { margin: 4px 0 0; font-size: 12px; line-height: 1.7; color: var(--ink-soft); overflow-wrap: anywhere; }
+  .value-row-money { margin: 4px 0 0; font-size: 12px; line-height: 1.7; color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
+  .value-days-btn { margin-top: 6px; font-family: inherit; font-size: 12px; font-weight: 700; color: var(--verified); background: none; border: 1px solid var(--line); border-radius: 999px; padding: 3px 12px; cursor: pointer; }
+  .value-days-btn:focus-visible { outline: 2px solid var(--verified); outline-offset: 2px; }
+  .value-days { margin-top: 8px; overflow-x: auto; }
+  .value-days table { border-collapse: collapse; font-size: 12px; min-width: 100%; }
+  .value-days th, .value-days td { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: start; white-space: nowrap; }
+  .value-days th { color: var(--ink-soft); font-weight: 700; }
+  .value-unsettled { color: var(--pending); font-weight: 800; }
   .top-alert-money { flex-shrink: 0; margin-inline-start: auto; font-size: 12px; font-weight: 800; padding: 3px 10px; border-radius: 999px; color: var(--ink-soft); background: var(--sending-bg); white-space: nowrap; }
   .top-alert-money.bad { color: var(--alert); background: var(--alert-bg); }
   /* الشاشة الضيقة: المبلغ بينزل سطر لوحده بدل ما يضغط العنوان في ٤ سطور (هاتف — ١٠ أكتوبر ٢٠٢٦) */

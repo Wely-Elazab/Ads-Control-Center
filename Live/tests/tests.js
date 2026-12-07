@@ -9504,29 +9504,6 @@
       }, function (e) { restore(); throw e; });
     });
 
-    // لوحة «ما حققته مع الأداة» مكان لوحة الهدر (قرار صاحب المنتج ٢٥ أكتوبر ٢٠٢٦). التصرّف (قرارات ٢٦ نوفمبر ٢٠٢٦ — التدقيق الشامل ١٣٢):
-    // إيقاف أو خفض ميزانية أو تعديل على الإعلان أو مجموعته أو حملته في أي وقت بعد التنبيه والمشكلة قايمة — مش في الـ ٢٤ ساعة بس، ومن غير
-    // «لم تُعالج» نهائي (كانت المشكلة اللي اتعالجت في اليوم التاني بتختفي من الفلوس كلها)
-    test('قيمة الأداة: التصرّف = إيقاف أو خفض ميزانية أو تعديل على الإعلان أو مجموعته أو حملته، في أي وقت بعد التنبيه والمشكلة قايمة', function () {
-      var first = Date.parse('2026-10-20T10:00:00Z'), H = 3600000, at = function (h) { return new Date(first + h * H).toISOString(); };
-      var ep = { id: 1, ad: '11', kind: 'waste', firstAt: at(0) }, objs = { ad: '11', adset: '22', campaign: '33' };
-      var acts = function (list) { return { since: first - 8 * 24 * H, complete: true, list: list }; };
-      eq(valueDecision(ep, objs, acts([{ kind: 'pause', level: 'adset', id: '22', time: at(3) }]), first + 4 * H), { handledAt: at(3), action: 'pause' });
-      // رفع الميزانية مش تصرّف، والخفض تصرّف — والتعديل قبل التنبيه مش «بعده»
-      eq(valueDecision(ep, objs, acts([{ kind: 'budget', level: 'campaign', id: '33', time: at(1), from: 50, to: 100 },
-        { kind: 'pause', level: 'ad', id: '11', time: at(-2) }, { kind: 'budget', level: 'campaign', id: '33', time: at(5), from: 100, to: 50 }]), first + 6 * H),
-        { handledAt: at(5), action: 'budget' });
-      eq(valueDecision(ep, objs, acts([{ kind: 'creative', level: 'ad', id: '99', time: at(1) }]), first + 6 * H), null, 'another ad: nothing');
-      eq(valueDecision(ep, objs, acts([{ kind: 'targeting', level: 'ad', id: '11', time: at(72) }]), first + 73 * H), { handledAt: at(72), action: 'targeting' },
-        'three days later still counts (it was «not handled» after 24 hours)');
-      eq(valueDecision(ep, objs, acts([]), first + 25 * H), null, 'no action yet = no decision, not a final «not handled»');
-      // بعد ما المشكلة خلصت مبقاش ردّ على التنبيه، والتصرّف اللي خلّصها بيتحسب؛ ووقت في المستقبل مبيتصدّقش
-      var ended = Object.assign({}, ep, { endedAt: at(10) });
-      eq(valueDecision(ended, objs, acts([{ kind: 'pause', level: 'ad', id: '11', time: at(12) }]), first + 13 * H), null, 'after the problem ended');
-      eq(valueDecision(ended, objs, acts([{ kind: 'pause', level: 'ad', id: '11', time: at(9) }]), first + 13 * H), { handledAt: at(9), action: 'pause' }, 'the action that ended it');
-      eq(valueDecision(ep, objs, acts([{ kind: 'pause', level: 'ad', id: '11', time: at(48) }]), first + 2 * H), null, 'a time in the future');
-      eq(valueDecision({ id: 2, ad: '11', firstAt: 'bad' }, objs, acts([]), first), null, 'no start time');
-    });
     // ---------- «ما حققته» على الخادم: الوحدة المشتركة js/value.js (تصميم ٦ ديسمبر ٢٠٢٦ — Live/audit/2026-12-06-value-panel-redesign.md) ----------
     // كل رقم هنا محسوب باليد من الأيام نفسها
     var V = window.PauseProofValue;
@@ -9589,79 +9566,17 @@
       eq(V.amounts(Object.assign({}, p, { alertAt: '2026-11-30T22:30:00Z' }), days, { tz: 'Asia/Riyadh', today: '2026-12-12' }).lostBefore, 200, 'the alert day in the account time zone (22:30 UTC = 1 Dec in Riyadh)');
     });
 
-    // مبالغ المشكلة (قرارات صاحب المنتج ٢٦ نوفمبر ٢٠٢٦): ضاع = خسارة كل يوم بعد يوم التنبيه لحد يوم التصرّف (هو معاه)، ووفّرته = ب − خسارة
-    // اليوم لسبعة أيام بعد يوم التصرّف — كل رقم هنا من الأيام نفسها باليد
-    test('قيمة الأداة: ضاع قبل التصرّف ووفّرته بعده (٧ أيام) من أرقام كل يوم، وب = متوسط خسارة الأيام الثلاثة قبل يوم التصرّف', function () {
-      var today = '2026-11-20', tz = 'UTC', r;
-      // الإعلان بيصرف ١٠٠ في اليوم (ومبيعاته ٤٠) لحد يوم stop، وبعده صفر؛ برّه المدى مفيش أرقام
-      var run = function (stop) {
-        return function (d) { return d >= '2026-10-25' && d <= '2026-11-19' ? (d <= stop ? { spend: 100, sales: 40 } : { spend: 0, sales: 0 }) : undefined; };
-      };
-      var dayOf = run('2026-11-08');
-      var ep = { id: 1, ad: 'a', kind: 'waste', firstAt: '2026-11-05T09:00:00Z' };
-      // مفتوحة من غير تصرّف: ضاع = إنفاق كل يوم من ٦ لحد أمس (٦ و٧ و٨ صرفوا ١٠٠، والباقي صفر)، ومفيش توفير، ومش نهائية
-      r = valueAmountsOf(ep, tz, today, dayOf);
-      eq([r.lost, r.saved, r.final, r.need], [300, 0, false, []]);
-      // اتعالجت يوم ٨ (الإيقاف صفّر الإنفاق من ٩): ب = متوسط ٥ و٦ و٧ = ١٠٠، وضاع ٦–٨ = ٣٠٠، ووفّرته ٩–١٥ = ٧ × ١٠٠، ونهائية (١٥ قبل أمس)
-      r = valueAmountsOf(Object.assign({}, ep, { handledAt: '2026-11-08T15:00:00Z' }), tz, today, dayOf);
-      eq([r.base, r.lost, r.saved, r.final], [100, 300, 700, true], '3 lost days, 7 saved days × 100');
-      // التصرّف في يوم التنبيه نفسه: ب = الأيام قبل التنبيه (٢–٤)، ومفيش «ضاع»، ووفّرته ٦–١٢ كلها (الإعلان وقف بعد ٥)
-      r = valueAmountsOf(Object.assign({}, ep, { handledAt: '2026-11-05T20:00:00Z' }), tz, today, run('2026-11-05'));
-      eq([r.base, r.lost, r.saved, r.final], [100, 0, 700, true]);
-      // الإعلان وقف لوحده (من ٩) قبل التصرّف يوم ١٧: ب = ١٤–١٦ = صفر، فالتصرّف موفّرش حاجة — كان ٢ × ١٠٠ بمعدّل يوم التنبيه
-      r = valueAmountsOf(Object.assign({}, ep, { handledAt: '2026-11-17T10:00:00Z' }), tz, today, dayOf);
-      eq([r.base, r.lost, r.saved, r.final], [0, 300, 0, false]);
-      // الحالة الحقيقية اللي غيّرت الحسبة (تحقق حي ٢٦ نوفمبر ٢٠٢٦، قرار صاحب المنتج ٢٧ نوفمبر): الإنفاق نزل من ٤١ لـ٤٫٥ بين التنبيه (١٩)
-      // والإيقاف (٢٣) — ب = (٣٤٫٤٦ + ١٨٫١١ + ٤٫٤٨) ÷ ٣ = ١٩٫٠٢، فوفّرته ٢٤–٢٥ = ٣٨٫٠٣ (كان ٩٠٫٥٨ على ٤٥٫٢٩ قبل التنبيه)، وضاع ٢٠–٢٣ = ٥٧٫٠٥
-      var real = { '2026-11-16': 35.19, '2026-11-17': 51.62, '2026-11-18': 49.06, '2026-11-19': 41.07, '2026-11-20': 34.46, '2026-11-21': 18.11,
-        '2026-11-22': 4.48, '2026-11-23': 0, '2026-11-24': 0, '2026-11-25': 0 };
-      var r2 = function (x) { return Math.round(x * 100) / 100; };
-      r = valueAmountsOf({ id: 9, ad: 'a', kind: 'waste', firstAt: '2026-11-19T10:00:00Z', handledAt: '2026-11-23T08:00:00Z' }, tz, '2026-11-26',
-        function (d) { return d in real ? { spend: real[d], sales: 0 } : undefined; });
-      eq([r2(r.base), r2(r.lost), r2(r.saved), r.final, r.need], [19.02, 57.05, 38.03, false, []], 'the rate right before the action');
-      // الحد بالظبط (طفرة ٢٦ نوفمبر ٢٠٢٦ عاشت: «≤» بقت «<» من غير ما حاجة تقع): التصرّف يوم ١٢ = آخر يوم توفير (١٩) هو أمس، فنهائية؛
-      // ويوم ١٣ = آخر يوم توفير النهارده، فلسه (٦ أيام بس)
-      r = valueAmountsOf(Object.assign({}, ep, { handledAt: '2026-11-12T10:00:00Z' }), tz, today, run('2026-11-12'));
-      eq([r.lost, r.saved, r.final], [700, 700, true], 'the seventh day is yesterday: complete');
-      r = valueAmountsOf(Object.assign({}, ep, { handledAt: '2026-11-13T10:00:00Z' }), tz, today, run('2026-11-13'));
-      eq([r.lost, r.saved, r.final], [800, 600, false], 'the seventh day is today: not yet');
-      // ومن غير تصرّف: انتهت أمس = نهائية، وانتهت النهارده = لسه
-      eq(valueAmountsOf(Object.assign({}, ep, { endedAt: '2026-11-19T23:00:00Z' }), tz, today, dayOf).final, true, 'ended yesterday');
-      eq(valueAmountsOf(Object.assign({}, ep, { endedAt: '2026-11-20T01:00:00Z' }), tz, today, dayOf).final, false, 'ended today');
-      // الخسارة (المبيعات أقل من الإنفاق): خسارة اليوم = الإنفاق ناقص المبيعات، وب = متوسط ٣ و٤ و٥ = ٦٠
-      var loss = { id: 2, ad: 'a', kind: 'loss', firstAt: '2026-11-05T09:00:00Z', handledAt: '2026-11-06T09:00:00Z' };
-      r = valueAmountsOf(loss, tz, today, dayOf);
-      eq([r.base, r.lost, r.saved, r.final], [60, 60, 300, true], 'day 6 lost 60; days 9–13 saved 60 each');
-      // ب = متوسط خسارة كل يوم لوحده (زي خ نفسها): يوم كسبان (٣: مبيعات ٢٠٠ على إنفاق ١٠٠) خسارته صفر — مش يطرح كسبه من الأيام التانية
-      // (مجمّعة كانت تبقى (٣٠٠ − ٢٨٠) ÷ ٣ = ٦٫٦٧)
-      r = valueAmountsOf(loss, tz, today, function (d) { return d === '2026-11-03' ? { spend: 100, sales: 200 } : dayOf(d); });
-      eq([r.base, r.lost, r.saved], [40, 60, 200], '(0 + 60 + 60) ÷ 3 = 40');
-      // خلصت من غير تصرّف: ضاع لحد يوم انتهائها بس، ونهائية بعد ما يومها يكمل
-      r = valueAmountsOf({ id: 3, ad: 'a', kind: 'waste', firstAt: '2026-11-05T09:00:00Z', endedAt: '2026-11-07T12:00:00Z' }, tz, today, dayOf);
-      eq([r.lost, r.saved, r.final], [200, 0, true]);
-      // أيام ناقصة بتتطلب (need)، وب مش معروفة = «وفّرته» مش معروف (null) مش صفر
-      r = valueAmountsOf(loss, tz, today, function (d) { return d === '2026-11-03' || d === '2026-11-06' ? undefined : dayOf(d); });
-      eq([r.saved, r.need.sort()], [null, ['2026-11-03', '2026-11-06']]);
-      eq(valueAmountsOf({ ad: 'a', kind: 'waste', firstAt: 'bad' }, tz, today, dayOf), null);
-      // أرقام اليوم: أيام الفترة في الكارت أول، ثم أسبوعه، ثم اللي اتجاب من المنصة
-      var c = { pd: { dates: ['2026-11-10'], spend: [5], sales: [2] }, dailyDates: ['2026-11-10', '2026-11-11'], daily: [9, 7], dailySales: [0, 1] };
-      valueDayCache['meta:x'] = { a: { '2026-11-12': { spend: 3, sales: 0 } } };
-      try {
-        var f = valueDayOf('meta:x', 'a', c);
-        eq([f('2026-11-10'), f('2026-11-11'), f('2026-11-12'), f('2026-11-13')], [{ spend: 5, sales: 2 }, { spend: 7, sales: 1 }, { spend: 3, sales: 0 }, undefined]);
-      } finally { delete valueDayCache['meta:x']; }
-    });
     // التدقيق الشامل ١٣ نوفمبر ٢٠٢٦ (النتيجة ٦٣): حسابين يومهم مختلف — العنوان كان بأيام أول حساب بس. Kiritimati (+14) وPago_Pago (-11)
     // بينهم ٢٥ ساعة، فيومهم مختلف في أي وقت يتشغّل فيه الاختبار
     test('قيمة الأداة: عنوان اللوحة بأيام كل الحسابات لما توقيتهم مختلف — مش أول حساب بس', function () {
       var m = 'meta:act_7', s = 'snapchat:sc9', old = { act: activeSources.meta, snap: activeSources.snapchat, info: accountInfo[m], tzs: valueTzOf[s],
-        period: period, cands: candidates, em: valueEpisodes[m], es: valueEpisodes[s] };
+        period: period, cands: candidates, rm: valueRec[m], rs: valueRec[s] };
       var put = function (obj, k, v) { if (v === undefined) delete obj[k]; else obj[k] = v; };
       try {
         period = { preset: 'today' };
         activeSources.meta = 'act_7'; activeSources.snapchat = 'sc9';
         accountInfo[m] = { timeZone: 'Pacific/Kiritimati', currency: 'USD' }; valueTzOf[s] = 'Pacific/Pago_Pago';
-        candidates = []; valueEpisodes[m] = []; valueEpisodes[s] = [];
+        candidates = []; delete valueRec[m]; delete valueRec[s];
         var a = todayKeyInTz('Pacific/Kiritimati'), b = todayKeyInTz('Pacific/Pago_Pago');
         ok(a !== b, 'the two accounts are on different days');
         var d = valueData(null, []);
@@ -9669,119 +9584,18 @@
         eq([resolvePeriodFor('Pacific/Kiritimati').since, resolvePeriodFor('Pacific/Kiritimati').until], [a, a], 'the shared period is not changed');
       } finally {
         put(activeSources, 'meta', old.act); put(activeSources, 'snapchat', old.snap); put(accountInfo, m, old.info); put(valueTzOf, s, old.tzs);
-        put(valueEpisodes, m, old.em); put(valueEpisodes, s, old.es); period = old.period; candidates = old.cands;
+        put(valueRec, m, old.rm); put(valueRec, s, old.rs); period = old.period; candidates = old.cands;
       }
     });
     test('رسالة «لا يمكن جمع» بسبب الأيام صحيحة في «اليوم» و«هذا الشهر» كمان — مش «آخر يوم مكتمل» (النتيجة ٦٣)', function () {
       withLang('ar', function () { var x = t('dx.view.blockedPeriod', { platforms: 'Meta وSnapchat' }); ok(x.indexOf('آخر يوم مكتمل') < 0 && x.indexOf('أيام مختلفة') > -1, x); });
       withLang('en', function () { var x = t('dx.view.blockedPeriod', { platforms: 'Meta and Snapchat' }); ok(x.indexOf('last complete day') < 0 && x.indexOf('different days') > -1, x); });
     });
-    // الأيام اللي برّه أرقام الكارت (مشكلة من شهر، أو ب لمشكلة قديمة من غير ب محفوظة) بتتجاب من المنصة نفسها — Meta وSnapchat وGoogle —
-    // كل يوم مرة واحدة في الجلسة، ويوم من غير صف في المدى = مصرفش؛ والمشكلة اللي أيامها كملت مبالغها بتروح للخادم مرة واحدة
-    // (قرار صاحب المنتج ٢٦ نوفمبر ٢٠٢٦: «على خادمنا بعد اكتمالها»)
-    testAsync('قيمة الأداة: الأيام الناقصة من Meta وSnapchat وGoogle (يوم بلا صف = صفر، ومرة واحدة)، ومبالغ المشكلة المكتملة للخادم مرة واحدة', function () {
-      var today = todayKeyInTz('UTC'), at = function (k, h) { return k + 'T' + (h || '12') + ':00:00.000Z'; }, D = shiftKey(today, -30);
-      var srcs = ['meta:act_7', 'snapchat:sn7', 'google:1234567890'], keep = {};
-      srcs.forEach(function (s) { keep[s] = { info: accountInfo[s], eps: valueEpisodes[s], st: valueState[s], tz: valueTzOf[s], cache: valueDayCache[s] }; });
-      var old = { act: activeSources.meta, snap: activeSources.snapchat, goo: activeSources.google, cands: candidates, mod: window.metaObjectDaily,
-        sdm: window.snapDailyMoney, gdm: window.googleDailyMoney, rva: window.renderValueAgain, sync: window.syncCall, tok: window.platformTokenOf,
-        ack: valueAckNow, state: userSetState, set: userSet };
-      var put = function (obj, k, v) { if (v === undefined) delete obj[k]; else obj[k] = v; };
-      var calls = [], syncs = [], finished;
-      // ٣٠ يومياً قبل التنبيه ويومه، ويوم التصرّف (بعده بيوم) ٣٠، وأول يوم بعده ٦، وباقي الأسبوع مفيش صفوف (الإعلان اتوقف)
-      var rows = {};
-      rows[shiftKey(D, -2)] = 30; rows[shiftKey(D, -1)] = 30; rows[D] = 30; rows[shiftKey(D, 1)] = 30; rows[shiftKey(D, 2)] = 6;
-      var inRange = function (since, until) { var o = {}; Object.keys(rows).forEach(function (k) { if (k >= since && k <= until) o[k] = rows[k]; }); return o; };
-      var restore = function () {
-        put(activeSources, 'meta', old.act); put(activeSources, 'snapchat', old.snap); put(activeSources, 'google', old.goo); candidates = old.cands;
-        window.metaObjectDaily = old.mod; window.snapDailyMoney = old.sdm; window.googleDailyMoney = old.gdm; window.renderValueAgain = old.rva;
-        window.syncCall = old.sync; window.platformTokenOf = old.tok;
-        valueAckNow = old.ack; userSetState = old.state; userSet = old.set;
-        srcs.forEach(function (s) { put(accountInfo, s, keep[s].info); put(valueEpisodes, s, keep[s].eps); put(valueState, s, keep[s].st); put(valueTzOf, s, keep[s].tz); put(valueDayCache, s, keep[s].cache); });
-      };
-      var waitRender = function () { return new Promise(function (r) { finished = r; }); };
-      var ep = function (id, ad) { return { id: id, ad: ad, kind: 'waste', firstAt: at(D), decided: true, handledAt: at(shiftKey(D, 1), '13'), action: 'pause', cur: null }; };
-      try {
-        activeSources.meta = 'act_7'; activeSources.snapchat = 'sn7'; activeSources.google = '1234567890';
-        // Google محتاج الكارت عشان مفتاح «المجموعة-الإعلان» (من غير أرقام أيام في المدى)
-        candidates = [{ id: 'g-77-g1', nativeId: 'g1', adGroupId: '77', source: 'google:1234567890', currency: 'USD' }];
-        accountInfo['meta:act_7'] = { timeZone: 'UTC', currency: 'SAR' }; valueTzOf['snapchat:sn7'] = 'UTC';
-        accountInfo['snapchat:sn7'] = { currency: 'USD' }; accountInfo['google:1234567890'] = { timeZone: 'UTC', currency: 'USD', loginCustomerId: '9999999999' };
-        srcs.forEach(function (s) { delete valueState[s]; delete valueDayCache[s]; });
-        window.renderValueAgain = function () { if (finished) finished(); };
-        window.platformTokenOf = function () { return 'tok_abcdefghijklmnopqrstuvwxyz'; };
-        window.syncCall = function (body) { syncs.push(body); return Promise.resolve({ ok: true, saved: (body.amounts || []).length }); };
-        window.metaObjectDaily = function (account, groups, since, until) {
-          calls.push(['meta', account, groups[0].ids.slice(), since, until]);
-          var o = inRange(since, until), out = { a1: Object.keys(o).map(function (k) { return { date: k, spend: o[k], rev: 0 }; }) };
-          return Promise.resolve(out);
-        };
-        window.snapDailyMoney = function (account, ids, since, until) { calls.push(['snap', account, ids.slice(), since, until]); return Promise.resolve({ spend: { s1: inRange(since, until) }, sales: {} }); };
-        window.googleDailyMoney = function (account, adKeys, camps, since, until) {
-          calls.push(['google', account, adKeys.slice(), camps.slice(), since, until]);
-          var o = inRange(since, until), out = { '77-g1': {} };
-          Object.keys(o).forEach(function (k) { out['77-g1'][k] = { spend: o[k], results: 0, sales: 0 }; });
-          return Promise.resolve(out);
-        };
-        valueEpisodes['meta:act_7'] = [ep(501, 'a1')];
-        valueEpisodes['snapchat:sn7'] = [ep(502, 's1')];
-        valueEpisodes['google:1234567890'] = [ep(503, 'g1')];
-        // الموافقة على النسخة الأولى من الملاحظة بس (٢٦ نوفمبر ٢٠٢٦): المبالغ بتتحسب وبتتعرض، ومبتتحفظش على الخادم قبل الموافقة الجديدة
-        valueAckNow = false; userSetState = 'ready'; userSet = { prefs: { valueAck: true } };
-        var p = waitRender();
-        valueLoadMoney('meta:act_7');
-        return p.then(function () { return sleep(10); }).then(function () {
-          // ب من الأيام الثلاثة قبل يوم التصرّف (٣٠)، وضاع يوم التصرّف (٣٠)، ووفّرته ٧ أيام: (٣٠ − ٦) + ٦ × ٣٠ = ٢٠٤
-          eq(calls, [['meta', 'act_7', ['a1'], shiftKey(D, -2), shiftKey(D, 8)]], 'one request for every missing day of the problem');
-          var m = valueEpisodeMoney('meta:act_7', valueEpisodes['meta:act_7'][0], 'UTC', today);
-          eq([syncs.length, m.saved, m.lost, m.final], [0, 204, 30, true], 'old consent only: computed and shown, not stored');
-          // بعد الموافقة الجديدة: الأيام معروفة (مفيش طلب تاني) والمبلغ بيتحفظ
-          calls.length = 0;
-          userSet = { prefs: { valueAck: true, valueAck2: true } };
-          valueLoadMoney('meta:act_7');
-          // رد الحفظ بيوصل بعد خطوة
-          return sleep(10);
-        }).then(function () {
-          eq(calls.length, 0, 'the days are already known');
-          var store = syncs.filter(function (s) { return s.action === 'episodes.amounts'; });
-          eq(store.map(function (s) { return [s.platform, s.accountId, s.amounts]; }), [['meta', 'act_7', [{ id: 501, saved: 204, lost: 30, cur: 'SAR' }]]], 'stored once complete, no daily loss');
-          eq([valueEpisodes['meta:act_7'][0].amountsAt != null, valueEpisodes['meta:act_7'][0].saved], [true, 204], 'kept as stored');
-          // تاني مرة: كله معروف ومحفوظ — مفيش طلب ولا حفظ تاني
-          calls.length = 0; syncs.length = 0;
-          valueLoadMoney('meta:act_7');
-          eq([calls.length, syncs.length], [0, 0], 'nothing asked or stored twice');
-          var q = waitRender();
-          valueLoadMoney('snapchat:sn7');
-          return q;
-        }).then(function () {
-          eq(calls, [['snap', 'sn7', ['s1'], shiftKey(D, -2), shiftKey(D, 8)]]);
-          eq(syncs.filter(function (s) { return s.action === 'episodes.amounts'; })[0].amounts, [{ id: 502, saved: 204, lost: 30, cur: 'USD' }], 'Snapchat: the same measure');
-          calls.length = 0; syncs.length = 0;
-          var q = waitRender();
-          valueLoadMoney('google:1234567890');
-          return q;
-        }).then(function () {
-          eq(calls, [['google', '1234567890', ['77-g1'], [], shiftKey(D, -2), shiftKey(D, 8)]], 'Google: the ad-group key from the card');
-          var g = syncs.filter(function (s) { return s.action === 'episodes.amounts'; })[0];
-          eq([g.loginCustomerId, g.amounts], ['9999999999', [{ id: 503, saved: 204, lost: 30, cur: 'USD' }]], 'with the manager account for the server check');
-          // فشل الطلب: الأيام بتفضل ناقصة ومبتتطلبش تاني في الجلسة (مفيش لفّة)، والمبلغ مبيتحفظش
-          calls.length = 0; syncs.length = 0;
-          valueEpisodes['meta:act_7'] = [Object.assign(ep(504, 'a9'), { firstAt: at(shiftKey(D, -10)), handledAt: at(shiftKey(D, -9), '13') })];
-          window.metaObjectDaily = function (account, groups, since, until) { calls.push(['meta', groups[0].ids.slice(), since, until]); return Promise.reject(new Error('down')); };
-          var q = waitRender();
-          valueLoadMoney('meta:act_7');
-          return q;
-        }).then(function () {
-          eq(calls.length, 1, 'one failed request');
-          valueLoadMoney('meta:act_7');
-          eq([calls.length, syncs.filter(function (s) { return s.action === 'episodes.amounts'; }).length], [1, 0], 'not asked again, nothing stored');
-        }).then(restore, function (e) { restore(); throw e; });
-      } catch (e) { restore(); throw e; }
-    });
-    // التدقيق الشامل ١٣ نوفمبر ٢٠٢٦ (٦٧): ضغطة «حسناً» نفسها (ackValue) مكانتش اتنفّذت في أي اختبار — رسم الملاحظة بس كان مختبر
-    test('«حسناً» في ملاحظة لوحة «ما حققته» (ackValue): بتتحفظ على الجهاز وفي سجل المستخدم مرة واحدة، والتسجيل بيبدأ واللوحة بتترسم من غير الملاحظة', function () {
+    // التدقيق الشامل ١٣ نوفمبر ٢٠٢٦ (٦٧): ضغطة «حسناً» نفسها (ackValue). ومن ٧ ديسمبر ٢٠٢٦ النسخة التالتة (valueAck3 — «ما حققته» على خادمنا):
+    // الموافقات القديمة مبتكفيش، وبعد ما تتحفظ في سجل المستخدم الحسابات بتتسجّل تاني على طول (الطلب اللي راح مع الضغطة كان قبلها)
+    testAsync('«حسناً» في ملاحظة لوحة «ما حققته» (ackValue): النسخة التالتة على الجهاز وفي سجل المستخدم مرة واحدة، وبعد حفظها الحسابات بتتسجّل تاني على طول', function () {
       var old = { ack: valueAckNow, stored: localStorage.getItem(VALUE_ACK_KEY), write: window.writeUserSettings, tick: window.valueTick, rva: window.renderValueAgain,
-        state: userSetState, set: userSet };
+        state: userSetState, set: userSet, st: valueState['meta:act_x'] };
       var writes = [], calls = [];
       window.writeUserSettings = function (w) { writes.push(w); return Promise.resolve({}); };
       window.valueTick = function () { calls.push('tick'); };
@@ -9789,33 +9603,37 @@
       var btn = document.createElement('button');
       btn.type = 'button'; btn.setAttribute('data-value-ack', '');
       document.getElementById('dxWaste').appendChild(btn);
-      try {
-        localStorage.removeItem(VALUE_ACK_KEY); valueAckNow = false;
-        userSetState = 'ready'; userSet = { prefs: {} };
-        btn.click();
-        eq([valueAckNow, localStorage.getItem(VALUE_ACK_KEY), writes, calls], [true, '1', [{ changes: { prefs: { valueAck2: true } } }], ['tick', 'render:accepted']],
-          'first click: this device, the user record, logging starts, the panel redraws without the notice');
-        userSet = { prefs: { valueAck2: true } };
-        btn.click();
-        eq(writes.length, 1, 'already in the user record: not written again');
-        // ٢٦ نوفمبر ٢٠٢٦: الموافقة على النسخة الأولى من الملاحظة (valueAck — من غير مبالغ ولمدة ٩٠ يوم) مبقتش بتكفي: التسجيل اتوسّع،
-        // فالملاحظة الجديدة بتظهر وضغطتها بتكتب valueAck2 (والجهاز القديم v1 مبيتحسبش)
-        valueAckNow = false; userSet = { prefs: { valueAck: true, currency: 'SAR' } };
-        localStorage.setItem('pauseproof.value.ack.v1', '1');
-        eq([VALUE_ACK_KEY, valueAcked()], ['pauseproof.value.ack.v2', false], 'old consent only = the new notice shows');
-        localStorage.removeItem('pauseproof.value.ack.v1');
-        btn.click();
-        eq(writes[1], { changes: { prefs: { valueAck2: true } } }, 'old consent only: the new one is written (prefs merge by key in the DB — currency stays)');
-        // إعدادات المستخدم لسه متحمّلتش: الجهاز بس، من غير كتابة على سجل مش معروف
-        localStorage.removeItem(VALUE_ACK_KEY); valueAckNow = false; userSetState = 'loading'; userSet = null;
-        btn.click();
-        eq([valueAckNow, localStorage.getItem(VALUE_ACK_KEY), writes.length], [true, '1', 2], 'settings not loaded yet: this device only');
-      } finally {
+      var restore = function () {
         btn.remove();
         window.writeUserSettings = old.write; window.valueTick = old.tick; window.renderValueAgain = old.rva;
         userSetState = old.state; userSet = old.set; valueAckNow = old.ack;
+        if (old.st === undefined) delete valueState['meta:act_x']; else valueState['meta:act_x'] = old.st;
         if (old.stored == null) localStorage.removeItem(VALUE_ACK_KEY); else localStorage.setItem(VALUE_ACK_KEY, old.stored);
-      }
+      };
+      try {
+        eq(VALUE_ACK_KEY, 'pauseproof.value.ack.v3');
+        localStorage.removeItem(VALUE_ACK_KEY); valueAckNow = false;
+        // الموافقات القديمة (الأولى والتانية) مبتكفيش: التسجيل اتوسّع (أرقام الأيام وأسماء الإعلانات وسجل التعديلات والقراءة اليومية)
+        userSetState = 'ready'; userSet = { prefs: { valueAck: true, valueAck2: true, currency: 'SAR' } };
+        localStorage.setItem('pauseproof.value.ack.v2', '1');
+        eq(valueAcked(), false, 'the older consents only = the new notice shows');
+        localStorage.removeItem('pauseproof.value.ack.v2');
+        valueState['meta:act_x'] = { key: 'old', at: Date.now() };
+        btn.click();
+        eq([valueAckNow, localStorage.getItem(VALUE_ACK_KEY), writes, calls], [true, '1', [{ changes: { prefs: { valueAck3: true } } }], ['tick', 'render:accepted']],
+          'first click: this device, the user record (merged by key in the DB — the others stay), logging starts, the panel redraws without the notice');
+      } catch (e) { restore(); throw e; }
+      return sleep(0).then(function () {
+        eq([calls, valueState['meta:act_x'].key], [['tick', 'render:accepted', 'tick'], null], 'once saved: every account is sent again right away');
+        userSet = { prefs: { valueAck3: true } };
+        btn.click();
+        eq(writes.length, 1, 'already in the user record: not written again');
+        // إعدادات المستخدم لسه متحمّلتش: الجهاز بس، من غير كتابة على سجل مش معروف
+        localStorage.removeItem(VALUE_ACK_KEY); valueAckNow = false; userSetState = 'loading'; userSet = null;
+        btn.click();
+        eq([valueAckNow, localStorage.getItem(VALUE_ACK_KEY), writes.length], [true, '1', 1], 'settings not loaded yet: this device only');
+        restore();
+      }, function (e) { restore(); throw e; });
     });
     // التدقيق الشامل ١٣ نوفمبر ٢٠٢٦ (٦٧): سجل عناصر Snapchat اللي وقفت (snapchat.js snapValueChanges) وإنفاق إعلانات بعينها يوم بيوم
     // (snapDailySpend — snapDailyMoney من ٢٦ نوفمبر ٢٠٢٦) مكانوش اتنفّذوا في أي اختبار. الطلب للخادم بس هو البديل — جلب السجل ونشره للوحة بالكود الحقيقي
@@ -9872,158 +9690,168 @@
         eq(r, null, 'network down: null');
       }).then(restore, function (e) { restore(); throw e; });
     });
-    // من ٢٥ أكتوبر (قرار صاحب المنتج): اللوحة بتتبع فترة البيانات المختارة واختيار المنصات زي باقي الأداة
-    test('قيمة الأداة: اللوحة بفترة البيانات المختارة — مشكلات رصدناها ووفّرته وضاع، و«منذ بدأت»، والنهارده سطر لوحده، و«تنتظر نظرتك» من غير أي نسبة، والملاحظة قبل أول تسجيل', function () {
-      var src = 'meta:act_7', old = { act: activeSources.meta, snap: activeSources.snapchat, info: accountInfo[src], eps: valueEpisodes[src], ack: valueAckNow,
-        stored: localStorage.getItem(VALUE_ACK_KEY), cands: candidates, period: period };
-      var now = Date.now(), H = 3600000, today = todayKeyInTz('UTC');
-      var at = function (key) { return key + 'T12:00:00.000Z'; }, yesterday = shiftKey(today, -1), monthAgo = shiftKey(today, -40);
+    // «ما حققته» من سجل الخادم (تصميم ٦ ديسمبر ٢٠٢٦): المشكلات اللي رصدناها في الفترة بحالاتها الثلاث، و«توفير تقديري» و«ضاع قبل التصرّف»
+    // من مبالغ أيام الفترة نفسها (حتى لمشكلة اترصدت قبلها)، و«منذ بدأت»، وسطر القراءة اليومية، والقائمة التفصيلية بالفلتر — من غير أي نسبة
+    test('قيمة الأداة: اللوحة من سجل الخادم — المشكلات بحالاتها الثلاث، والمبالغ من أيام الفترة، و«منذ بدأت»، والقراءة اليومية، والقائمة التفصيلية', function () {
+      var src = 'meta:act_7', old = { act: activeSources.meta, snap: activeSources.snapchat, goo: activeSources.google, info: accountInfo[src], rec: valueRec[src], ack: valueAckNow,
+        stored: localStorage.getItem(VALUE_ACK_KEY), period: period, cands: candidates, status: valueView.status, acct: valueView.acct, opts: platformOptions.meta };
       try {
         period = { preset: 'last7' };
-        localStorage.removeItem(VALUE_ACK_KEY); valueAckNow = false;
-        activeSources.meta = 'act_7'; delete activeSources.snapchat;
+        activeSources.meta = 'act_7'; delete activeSources.snapchat; delete activeSources.google;
         accountInfo[src] = { timeZone: 'UTC', currency: 'SAR' };
-        // أمس: a1 وa2 صرفوا وa3 لأ — إعلانات اليوم من أرقامه هو (٣ نوفمبر ٢٠٢٦)، مش الشغّالة دلوقتي
-        var dd = [shiftKey(today, -2), yesterday, today];
-        candidates = [{ id: 'a1', source: src, active: true, dailyDates: dd, daily: [10, 10, 10] }, { id: 'a2', source: src, active: true, dailyDates: dd, daily: [10, 10, 10] },
-          { id: 'a3', source: src, active: false, dailyDates: dd, daily: [10, 0, 0] }];
-        valueEpisodes[src] = [];
-        var risk = [{ level: 'critical', atRisk: true, amount: 300, adId: 'a1', currency: 'SAR', money: { daily: 100 } },
-          { level: 'warning', atRisk: false, amount: 50, adId: 'a2', currency: 'SAR', money: { daily: 20 } }];
-        var html = function (pick, alerts) { return withLang('ar', function () { return valuePanelHtml(valueData(pick || null, alerts || [])); }); };
-        var h = html(null, risk);
-        // الملاحظة بتقول اللي بيتسجّل فعلاً (من ٢٦ نوفمبر ٢٠٢٦: المبالغ بعد اكتمالها، والسجل طول عمر الحساب — والخسارة اليومية وقت التنبيه
-        // مبقتش بتتحفظ من ٢٧ نوفمبر)
-        ok(/data-value-ack/.test(h) && /ثم ما وفّرته وما ضاع بعد اكتمال أيام المشكلة/.test(h) && !/يخسره يومياً عند التنبيه/.test(h) &&
-          /طوال بقاء حسابك/.test(h) && !/٩٠ يوماً/.test(h) &&
-          /بعد ما تضغط «حسناً» فوق/.test(h), 'notice first: ' + h);
-        ok(/مشكلة واحدة تنتظر نظرتك، وتضيّع حوالي ١٠٠ ر\.س كل يوم/.test(h) && /data-kpi="risk"/.test(h), 'pending: the urgent one only');
-        // فحص حي ١٢ نوفمبر ٢٠٢٦: «٢ مشكلة تنتظر نظرتك، وتهدر نحو ٠ $ يومياً» — المثنى بصيغته، ومن غير مبلغ يومي مفيش «نحو ٠»
-        var two = [{ level: 'critical', atRisk: true, amount: 300, adId: 'a1', currency: 'SAR', money: { daily: 100 } },
-          { level: 'critical', atRisk: true, amount: 90, adId: 'a2', currency: 'SAR', money: { daily: 30 } }];
-        ok(/مشكلتان تنتظران نظرتك، وتضيّعان حوالي ١٣٠ ر\.س كل يوم/.test(html(null, two)), 'two: the dual');
-        var dry = two.map(function (a) { return Object.assign({}, a, { money: { daily: 0 } }); });
-        var hd = html(null, dry);
-        // سطر «تنتظر نظرتك» نفسه (الشرح والملاحظة فيهم «يومياً» عن قصد من ٢٦ نوفمبر ٢٠٢٦)
-        ok(/مشكلتان تنتظران نظرتك\./.test(hd) && !/حوالي ٠/.test(hd) && !/value-pending"><span>[^<]*كل يوم/.test(hd), 'no daily amount: no "about 0 a day": ' + hd);
-        ok(/مشكلة واحدة تنتظر نظرتك\./.test(html(null, dry.slice(0, 1))), 'one, no daily amount');
-        ok(/3 problems waiting for you\./.test(withLang('en', function () { return valuePanelHtml(valueData(null, dry.concat([Object.assign({}, dry[0], { adId: 'a9' })]))); })), 'English');
-        // عنوان اللوحة بأيام الفترة (آخر ٧ أيام = أيام مكتملة لأمس)
-        ok(h.indexOf('<span class="value-period">' + fmtRange(shiftKey(today, -7), yesterday) + '</span>') > -1, 'period dates in the title: ' + h);
+        platformOptions.meta = [{ value: 'act_7', label: 'Meta — متجر النخبة' }];
+        candidates = [];
+        var r = resolvePeriodFor('UTC'), inP = r.since + 'T10:00:00.000Z', before = shiftKey(r.since, -5);
+        var P = function (o) {
+          return Object.assign({ tz: 'UTC', currency: 'SAR', settings: {}, campaignName: 'Camp', adset: 's1', campaign: 'c1', type: 'results', kind: 'no_result',
+            startedOn: r.since, detectedAt: inP, alertedAt: inP, source: 'app', handledAt: null, actionKind: null, actionLevel: null, endedOn: null, final: false,
+            lost: 0, lostBefore: 0, saving: null, missing: 0, period: { lost: 0, lostBefore: 0, saving: 0 } }, o);
+        };
+        valueRec[src] = { consent: true, track: 'ok', tracked: { status: 'ok', readOn: r.until, mine: true }, since: r.since, until: r.until, problems: [
+          P({ id: 1, ad: '11', adName: 'Ad one', status: 'handled', handledAt: shiftKey(r.since, 1) + 'T09:30:00.000Z', actionKind: 'pause', actionLevel: 'ad', source: 'email',
+            lost: 300, lostBefore: 100, saving: 120, period: { lost: 200, lostBefore: 50, saving: 120 } }),
+          P({ id: 2, ad: '12', adName: 'Ad two', status: 'open', lost: 80, period: { lost: 80, lostBefore: 0, saving: 0 }, missing: 2 }),
+          P({ id: 3, ad: '13', adName: 'Ad three', status: 'ended', type: 'sales', kind: 'below_target', endedOn: shiftKey(r.since, 2) }),
+          // اترصدت قبل الفترة وأيامها جوّاها: مش من عدد الفترة، بس مبلغها في يومه
+          P({ id: 4, ad: '14', adName: 'Ad four', status: 'ended', startedOn: before, detectedAt: before + 'T08:00:00.000Z', alertedAt: before + 'T08:00:00.000Z', source: 'server',
+            endedOn: shiftKey(r.since, 1), lost: 90, period: { lost: 40, lostBefore: 0, saving: 0 } })
+        ] };
+        var d = valueData(null, []);
+        eq([d.period.n, d.period.handled, d.period.open, d.period.ended, d.period.lost, d.period.saving], [3, 1, 1, 1, { SAR: 320 }, { SAR: 120 }],
+          'three detected in the period by state; the amounts are the period days of all four');
+        eq([d.life.n, d.life.lost, d.life.saving, d.life.since], [4, { SAR: 470 }, { SAR: 120 }, before]);
+        var html = function (lang) { return withLang(lang, function () { return valuePanelHtml(valueData(null, [])); }); };
+        valueAckNow = false; localStorage.removeItem(VALUE_ACK_KEY);
+        var h = html('ar');
+        ok(/data-value-ack/.test(h), 'the notice until accepted');
         valueAckNow = true;
-        // ثلاثة أرقام (قرارات صاحب المنتج ٢٦ نوفمبر ٢٠٢٦). a1 اتوقف من ٥ أيام (صرف ١٠٠ يومياً قبلها)، وa2 مفتوحة وبتصرف ٥٠ يومياً
-        var days10 = [], d1 = [], d2 = [];
-        for (var i = 9; i >= 0; i--) { var kk = shiftKey(today, -i); days10.push(kk); d1.push(kk < shiftKey(today, -4) ? 100 : 0); d2.push(50); }
-        candidates = [{ id: 'a1', source: src, active: false, dailyDates: days10, daily: d1, dailySales: d1.map(function () { return 0; }) },
-          { id: 'a2', source: src, active: true, dailyDates: days10, daily: d2, dailySales: d2.map(function () { return 0; }) }];
-        var t6 = shiftKey(today, -6), t5 = shiftKey(today, -5), t3 = shiftKey(today, -3);
-        valueEpisodes[src] = [
-          // تنبيه من ٦ أيام، وإيقاف تاني يوم: ضاع يوم الإيقاف (١٠٠)، ووفّرته ٤ أيام لحد أمس (٤ × ١٠٠)
-          { id: 101, ad: 'a1', kind: 'waste', firstAt: at(t6), decided: true, handledAt: at(t5), action: 'pause' },
-          // مفتوحة من ٣ أيام: ضاع أمس وأول أمس (٢ × ٥٠)
-          { id: 102, ad: 'a2', kind: 'waste', firstAt: at(t3), decided: false, handledAt: null, action: null },
-          // من ٤٠ يوم ومبالغها محفوظة على الخادم: في «منذ بدأت» بس
-          { id: 103, ad: 'a3', kind: 'waste', firstAt: at(monthAgo), decided: true, handledAt: at(monthAgo), action: 'pause', amountsAt: at(monthAgo), saved: 999, lost: 555, cur: 'SAR' },
-          // النهارده واتعالجت: برّه «آخر ٧ أيام» (أيام مكتملة) — سطر لوحده
-          { id: 104, ad: 'a2', kind: 'loss', firstAt: new Date(now - 60000).toISOString(), decided: true, handledAt: new Date(now).toISOString(), action: 'budget' }];
-        h = html();
+        h = html('ar');
         ok(!/data-value-ack/.test(h), 'no notice once accepted');
-        ok(/مشكلات اكتشفناها<\/span><b class="value-v">٢<\/b>/.test(h), 'two problems in the period (40 days ago and today left out): ' + h);
-        ok(/وفّرته بعد تنبيه Ads Center<\/span><b class="value-v">٤٠٠ ر\.س<\/b>/.test(h), 'saved: 4 days × 100: ' + h);
-        ok(/value-tile value-tile-lost"><span class="value-k">ضاع قبل التصرّف<\/span><b class="value-v">٢٠٠ ر\.س<\/b>/.test(h), 'lost: 100 + 2 × 50, in red: ' + h);
-        ok(!/وقت وفّرناه/.test(h) && !/مشكلات عالجتها/.test(h), 'the old tiles are gone');
-        ok(/اليوم لحد الآن \(ما يدخل في أرقام الفترة\): عالجت مشكلة واحدة بعد تنبيهنا/.test(h), h);
-        // منذ البداية: الأربعة، و٤٠٠ + ٩٩٩ المحفوظة، و٢٠٠ + ٥٥٥
-        ok(h.indexOf('من بدايتك مع Ads Center (' + fmtKey(monthAgo) + '): اكتشفنا ٤ مشكلات، ووفّرت ١٬٣٩٩ ر.س، وضاع ٧٥٥ ر.س.') > -1, 'since the start: ' + h);
-        ok(/كيف نحسبها؟/.test(h) && /الأيام السبعة اللي بعد يوم تصرّفك/.test(h) && /قبل تصرّفك مباشرة \(متوسط آخر ٣ أيام قبل يوم التصرّف\)/.test(h) &&
-          /لحد يوم تصرّفك نفسه أو يوم انتهاء المشكلة/.test(h) && /وما نحسب أي يوم بأقل من صفر/.test(h) && /Meta وSnapchat وGoogle/.test(h), 'how we count');
-        // «اليوم»: مشكلة النهارده جوه الفترة (وأرقامها لسه صفر)، وأمس برّه
-        period = { preset: 'today' };
-        h = html();
-        ok(/مشكلات اكتشفناها<\/span><b class="value-v">١<\/b>/.test(h) && !/اليوم لحد الآن/.test(h), 'period today: ' + h);
-        period = { preset: 'last7' };
-        // نفس الإعلان ونفس يوم التصرّف مرتين (السيرفر بيقفل المشكلة لما تختفي وبيفتحها لما ترجع — حساب حقيقي ٣٠ أكتوبر):
-        // مشكلة واحدة، وأكبر مبلغ في المجموعة مش مجموعهم
-        valueEpisodes[src].push({ id: 107, ad: 'a1', kind: 'waste', firstAt: new Date(Date.parse(at(t6)) + 2 * H).toISOString(), decided: true,
-          handledAt: new Date(Date.parse(at(t5)) + 2 * H).toISOString(), action: 'bid' });
-        h = html();
-        ok(/مشكلات اكتشفناها<\/span><b class="value-v">٢<\/b>/.test(h) && /<b class="value-v">٤٠٠ ر\.س<\/b>/.test(h) && !/٧٢٠/.test(h),
-          'the same ad acted on the same day counts once, with the bigger amount: ' + h);
-        valueEpisodes[src].pop();
-        // فيه مشكلات في السجل بس مش في الفترة: «لم نسجّل تنبيهات عاجلة في هذه الفترة» (مش «نبدأ العدّ»)، وسطر «منذ بدأت» لوحده
-        valueEpisodes[src] = [valueEpisodes[src][2]];
-        h = html();
-        ok(/ما سجّلنا تنبيهات عاجلة في هذه الفترة/.test(h) && !/نبدأ العدّ/.test(h) && /من بدايتك مع Ads Center/.test(h), h);
-        // الفترة فيها كل المشكلات: مفيش سطر «منذ بدأت» (نفس الأرقام)
-        valueEpisodes[src] = [];
-        ok(!/من بدايتك/.test(html()), 'nothing since the start beyond the period');
-        eq(html(['snapchat']), '', 'Snapchat only and not connected: nothing to show');
-        // بالإنجليزي
-        valueEpisodes[src] = [{ id: 102, ad: 'a2', kind: 'waste', firstAt: at(t3), decided: false, handledAt: null, action: null }];
-        var en = withLang('en', function () { return valuePanelHtml(valueData(null, [])); });
-        ok(/Problems we found/.test(en) && /Saved after Ads Center&#39;s alert/.test(en) && /Lost before action/.test(en), en);
+        ok(h.indexOf('١ عولجت · ١ تحتاج تدخّلك · ١ انتهت بدون تصرّف') > -1, 'the three states: ' + h.slice(0, 700));
+        ok(/value-tile value-tile-lost"><span class="value-k">ضاع قبل التصرّف<\/span><b class="value-v">٣٢٠ ر\.س<\/b>/.test(h), 'lost in the period');
+        ok(/<span class="value-k">توفير تقديري<\/span><b class="value-v">١٢٠ ر\.س<\/b>/.test(h), 'estimated savings in the period');
+        ok(h.indexOf('رصدنا ٤ مشكلات') > -1, 'since you started');
+        ok(h.indexOf('نقرأ Meta — متجر النخبة كل يوم') > -1, 'the daily read line');
+        ok(h.indexOf('المشكلات بالتفصيل (٤)') > -1 && (h.match(/class="value-row /g) || []).length === 4, 'the detailed list: four rows');
+        ok(h.indexOf('ضاع قبل تنبيهنا ١٠٠ ر.س · بعد تنبيهنا وقبل تصرّفك ٢٠٠ ر.س · توفير تقديري ١٢٠ ر.س') > -1, 'before and after our alert, and the savings');
+        ok(h.indexOf('بالبريد') > -1 && h.indexOf('إيقاف (الإعلان)') > -1, 'alerted by email, the action and its level');
+        ok(h.indexOf('ما قدرنا نقرأ أرقام ٢ من أيامها') > -1, 'missing days said plainly');
+        ok(h.indexOf('الإعلان باع أكثر مما صرف لكن عائده تحت هدفك') > -1, 'below target with zero loss: said');
+        ok(h.indexOf('رصدناها') > -1, 'detected by our server and never reached the user: said as detected');
+        ok(!/%|٪/.test(h.replace(/<details class="value-how"[\s\S]*<\/details>/, '')), 'no ratio on the user');
+        // الفلتر بالحالة
+        valueView.status = 'handled';
+        eq((html('ar').match(/class="value-row /g) || []).length, 1, 'handled only');
+        valueView.status = 'all';
+        var en = html('en');
+        ok(en.indexOf('1 handled · 1 need you · 1 ended without action') > -1 && en.indexOf('Estimated savings') > -1, en.slice(0, 700));
+        // رد لفترة تانية (الطلب الجديد لسه موصلش): مفيش مبالغ قديمة
+        valueRec[src].since = shiftKey(r.since, -30);
+        d = valueData(null, []);
+        eq([d.period.sum, d.period.lost], [false, {}], 'no amounts from another period');
       } finally {
-        period = old.period;
         activeSources.meta = old.act; if (old.act === undefined) delete activeSources.meta;
         if (old.snap !== undefined) activeSources.snapchat = old.snap;
+        if (old.goo !== undefined) activeSources.google = old.goo;
         if (old.info === undefined) delete accountInfo[src]; else accountInfo[src] = old.info;
-        if (old.eps === undefined) delete valueEpisodes[src]; else valueEpisodes[src] = old.eps;
-        valueAckNow = old.ack; candidates = old.cands;
+        if (old.rec === undefined) delete valueRec[src]; else valueRec[src] = old.rec;
+        valueAckNow = old.ack; period = old.period; candidates = old.cands; platformOptions.meta = old.opts; valueView.status = old.status; valueView.acct = old.acct;
         if (old.stored == null) localStorage.removeItem(VALUE_ACK_KEY); else localStorage.setItem(VALUE_ACK_KEY, old.stored);
       }
     });
-    // من أول التسجيل للمبلغ: المشكلات بتتبعت للسيرفر (بعد الملاحظة بس) ومعاها خسارتها اليومية، والتصرّف من سجل التعديلات، والمبالغ من
-    // أرقام الكارت (قرارات صاحب المنتج ٢٦ نوفمبر ٢٠٢٦)
-    testAsync('قيمة الأداة: تسجيل المشكلات بعد الموافقة بس ومعاها خسارتها اليومية، والتصرّف من سجل التعديلات، ووفّرته من أيام الكارت', function () {
-      // أوقات ثابتة على حدود الأيام: التنبيه من ٣ أيام الساعة ١٠، والإيقاف الساعة ١٢ (نفس اليوم)، والأيام اللي بعده مصرفتش (اتوقف)
-      var src = 'meta:act_9', calls = [], H = 3600000, now = Date.now(), day0 = shiftKey(todayKeyInTz('UTC'), -3);
-      var firstAt = day0 + 'T10:00:00.000Z', pausedAt = day0 + 'T12:00:00.000Z', afterDay = shiftKey(day0, 1);
-      var old = { act: activeSources.meta, cands: candidates, analysis: analysis, analysisNow: analysisNow, sync: window.syncCall, tok: window.platformTokenOf, ack: valueAckNow,
-        stored: localStorage.getItem(VALUE_ACK_KEY), load: loadingPlatforms.meta, pend: numbersPending.meta };
-      var dates = [], daily = [], dailyCut = [];
-      for (var i = 9; i >= 0; i--) { var k = shiftKey(todayKeyInTz('UTC'), -i); dates.push(k); daily.push(k >= afterDay ? 0 : 90); dailyCut.push(k >= afterDay ? 72 : 90); }
+    // أيام المشكلة لما القائمة التفصيلية تتفتح: من الخادم (value.list برقمها)، والضغطة التانية بتقفلها
+    testAsync('قيمة الأداة: أيام المشكلة في القائمة التفصيلية من الخادم برقمها، واليوم اللي لسه بيتنسب متعلّم', function () {
+      var src = 'meta:act_7', key = src + '|9', calls = [], old = { act: activeSources.meta, info: accountInfo[src], rec: valueRec[src], sync: window.syncCall,
+        tok: window.platformTokenOf, last: valueLast, period: period };
       var restore = function () {
         activeSources.meta = old.act; if (old.act === undefined) delete activeSources.meta;
-        candidates = old.cands; analysis = old.analysis; analysisNow = old.analysisNow; window.syncCall = old.sync; window.platformTokenOf = old.tok; valueAckNow = old.ack;
-        loadingPlatforms.meta = old.load; numbersPending.meta = old.pend;
-        delete accountInfo[src]; delete valueEpisodes[src]; delete valueActions[src]; delete valueState[src]; delete valueDayCache[src];
-        if (old.stored == null) localStorage.removeItem(VALUE_ACK_KEY); else localStorage.setItem(VALUE_ACK_KEY, old.stored);
+        if (old.info === undefined) delete accountInfo[src]; else accountInfo[src] = old.info;
+        if (old.rec === undefined) delete valueRec[src]; else valueRec[src] = old.rec;
+        window.syncCall = old.sync; window.platformTokenOf = old.tok; valueLast = old.last; period = old.period;
+        delete valueView.days[key]; delete valueView.busy[key];
+        document.getElementById('dxWaste').innerHTML = '';
       };
       try {
-        localStorage.removeItem(VALUE_ACK_KEY); valueAckNow = false;
-        activeSources.meta = 'act_9'; accountInfo[src] = { timeZone: 'UTC', currency: 'SAR' };
-        loadingPlatforms.meta = false; numbersPending.meta = false;
-        candidates = [{ id: '111', nativeId: '111', source: src, active: true, currency: 'SAR', adsetId: '222', campaignId: '333', dailyDates: dates, daily: daily },
-          { id: '112', nativeId: '112', source: src, active: true, currency: 'SAR', adsetId: '223', campaignId: '334', dailyDates: dates, daily: dailyCut }];
-        // سجل المشكلات على «الآن» (analysisNow) من ٣ نوفمبر ٢٠٢٦ — أيّاً كانت الفترة
-        analysisNow = analysis = { alerts: [{ level: 'critical', atRisk: true, amount: 300, adId: '111', code: 'waste-week', currency: 'SAR', money: { daily: 90 } }], byAd: {} };
+        period = { preset: 'last7' };
+        activeSources.meta = 'act_7'; accountInfo[src] = { timeZone: 'UTC', currency: 'SAR' };
+        var r = resolvePeriodFor('UTC');
+        valueRec[src] = { consent: true, since: r.since, until: r.until, problems: [{ id: 9, ad: '19', adName: 'Ad nine', tz: 'UTC', currency: 'SAR', status: 'open', kind: 'no_result',
+          startedOn: r.since, detectedAt: r.since + 'T10:00:00.000Z', alertedAt: r.since + 'T10:00:00.000Z', source: 'app', lost: 50, lostBefore: 0, saving: null, missing: 0, final: false }] };
         window.platformTokenOf = function () { return 'tok_abcdefghijklmnopqrstuvwxyz'; };
         window.syncCall = function (body) {
           calls.push(body);
-          if (body.action === 'episodes.sync') return Promise.resolve({ episodes: [{ id: 55, ad: '111', kind: 'waste', firstAt: firstAt, decided: false, handledAt: null, action: null },
-            { id: 56, ad: '112', kind: 'waste', firstAt: firstAt, decided: false, handledAt: null, action: null }] });
-          return Promise.resolve({ ok: true, saved: 1 });
+          return Promise.resolve({ consent: true, problems: [{ id: 9, days: [{ day: r.since, spend: 50, results: 0, sales: 0, loss: 50, saving: null, settled: false }] }] });
         };
-        valueActions[src] = { since: now - 8 * 24 * H, complete: true, list: [{ kind: 'pause', level: 'campaign', id: '333', time: pausedAt },
-          { kind: 'budget', level: 'ad', id: '112', from: 100, to: 80, time: pausedAt }] };
-        valueState[src] = {};
-        valueTick();
+        valueLast = { pick: null, alerts: [] };
+        paintValue();
+        document.querySelector('#dxWaste [data-value-days="' + key + '"]').click();
       } catch (e) { restore(); throw e; }
       return sleep(30).then(function () {
-        eq(calls[0] && [calls[0].action, calls[0].platform, calls[0].accountId, calls[0].open], ['episodes.sync', 'meta', 'act_9', null], 'before the notice: read only');
-        valueAckNow = true; valueState[src] = {}; calls.length = 0;
+        eq([calls.length, calls[0].action, calls[0].problem, calls[0].accountId], [1, 'value.list', 9, 'act_7']);
+        var t0 = document.getElementById('dxWaste').innerHTML;
+        ok(/<table>/.test(t0) && t0.indexOf('value-unsettled') > -1, 'the days table, with the unsettled day marked');
+        document.querySelector('#dxWaste [data-value-days="' + key + '"]').click();
+        ok(!/<table>/.test(document.getElementById('dxWaste').innerHTML) && calls.length === 1, 'the second click hides them, no new request');
+        restore();
+      }, function (e) { restore(); throw e; });
+    });
+    // التسجيل (value.sync — تصميم ٦ ديسمبر ٢٠٢٦): الأداة بتبعت أيام إعلانات المشكلات (دلوقتي واللي لسه بتتحسب) برقم الإعلان ورقم الكارت، والتنبيهات
+    // العاجلة برقم الكارت، وسجل التعديلات لعناصر المشكلات اللي لسه من غير تصرّف بس، والفترة المختارة — ومرة واحدة لنفس الحالة. عنصر سجله مجاش
+    // (Snapchat بيجيب الشغّالة بس) = سجل التعديلات مش معروف
+    testAsync('قيمة الأداة: التسجيل في الخادم — أيام إعلانات المشكلات والتنبيهات برقم الكارت وسجل التعديلات لعناصرها بس، ومرة واحدة لنفس الحالة', function () {
+      var src = 'meta:act_9', calls = [], today = todayKeyInTz('UTC');
+      var old = { act: activeSources.meta, cands: candidates, analysis: analysis, analysisNow: analysisNow, sync: window.syncCall, tok: window.platformTokenOf,
+        load: loadingPlatforms.meta, pend: numbersPending.meta, period: period, state: userSetState, set: userSet };
+      var dates = [];
+      for (var i = 7; i >= 0; i--) dates.push(shiftKey(today, -i));
+      var restore = function () {
+        activeSources.meta = old.act; if (old.act === undefined) delete activeSources.meta;
+        candidates = old.cands; analysis = old.analysis; analysisNow = old.analysisNow; window.syncCall = old.sync; window.platformTokenOf = old.tok;
+        loadingPlatforms.meta = old.load; numbersPending.meta = old.pend; period = old.period; userSetState = old.state; userSet = old.set;
+        delete accountInfo[src]; delete valueRec[src]; delete valueActions[src]; delete valueState[src];
+      };
+      try {
+        period = { preset: 'last7' };
+        activeSources.meta = 'act_9'; accountInfo[src] = { timeZone: 'UTC', currency: 'SAR' };
+        loadingPlatforms.meta = false; numbersPending.meta = false; userSetState = 'ready'; userSet = { prefs: { valueAck3: true }, all: {}, plat: {}, acct: {} };
+        var cand = function (id, spend) {
+          return { id: 'a' + id, nativeId: id, source: src, active: true, currency: 'SAR', adsetId: 's' + id, campaignId: 'c' + id, offer: 'Ad ' + id, campaignName: 'Camp',
+            dailyDates: dates, daily: dates.map(function () { return spend; }), dailyResults: dates.map(function () { return 0; }), dailySales: dates.map(function () { return 0; }) };
+        };
+        candidates = [cand('111', 90), cand('222', 50), cand('333', 10)];
+        analysisNow = analysis = { alerts: [{ level: 'critical', atRisk: true, amount: 300, adId: 'a111', code: 'waste-week', currency: 'SAR', money: { daily: 90 } },
+          { level: 'warning', adId: 'a333', code: 'waste' }], byAd: {} };
+        window.platformTokenOf = function () { return 'tok_abcdefghijklmnopqrstuvwxyz'; };
+        // سجل الحساب: مشكلة لسه بتتحسب على ٢٢٢ (من غير تصرّف)
+        valueRec[src] = { consent: true, problems: [{ id: 5, ad: '222', adset: 's222', campaign: 'c222', handledAt: null, final: false, status: 'open' }] };
+        var t1 = new Date(Date.now() - 3600000).toISOString();
+        valueActions[src] = { since: Date.parse(shiftKey(today, -8) + 'T00:00:00Z'), complete: true, list: [
+          { kind: 'pause', level: 'adset', id: 's222', time: t1 }, { kind: 'pause', level: 'ad', id: '999', time: t1 }, { kind: 'launch', level: 'campaign', id: 'c111', time: t1 }] };
+        window.syncCall = function (body) {
+          calls.push(JSON.parse(JSON.stringify(body)));
+          return Promise.resolve({ consent: true, track: 'ok', tracked: null, problems: [{ id: 5, ad: '222', adset: 's222', campaign: 'c222', status: 'open', final: false, handledAt: null },
+            { id: 6, ad: '111', adset: 's111', campaign: 'c111', status: 'open', final: false, handledAt: null }] });
+        };
+        valueState[src] = {};
         valueTick(); valueTick();
+      } catch (e) { restore(); throw e; }
+      return sleep(30).then(function () {
+        eq(calls.length, 1, 'one request for the same state (the problem the reply recorded was already sent): ' + JSON.stringify(calls.map(function (c) { return [c.action, c.accountId, (c.ads || []).map(function (a) { return a.id; }), c.actions ? c.actions.list.length : null, c.since, c.until]; })));
+        var b = calls[0], r = resolvePeriodFor('UTC');
+        eq([b.action, b.platform, b.accountId, b.tz, b.currency, b.sales, b.since, b.until], ['value.sync', 'meta', 'act_9', 'UTC', 'SAR', false, r.since, r.until]);
+        eq(b.ads.map(function (a) { return [a.id, a.card, a.adset, a.campaign, a.name, a.days.length]; }), [['111', 'a111', 's111', 'c111', 'Ad 111', 8], ['222', 'a222', 's222', 'c222', 'Ad 222', 8]],
+          'the alert ad and the still-counted problem ad, with their card ids and days');
+        eq(b.ads[0].days[0], [dates[0], 90, 0, 0]);
+        eq(b.urgent, [{ code: 'waste-week', adId: 'a111', setMerged: [] }], 'urgent only, by card id');
+        eq(b.actions, { since: shiftKey(today, -8) + 'T00:00:00.000Z', list: [{ level: 'adset', id: 's222', kind: 'pause', time: t1, from: null, to: null }] },
+          'only the change log of the still-unhandled problem\'s ad, set and campaign');
+        eq(valueRec[src].problems.length, 2, 'the record from the server');
+        // سجل عنصر من عناصر المشكلة مجاش (Snapchat بيجيب الشغّالة بس): التعديلات مش معروفة — مفيش حكم من الأداة
+        valueActions[src].objects = { 'ad:222': 1 };
+        valueSync(src, true);
         return sleep(30);
       }).then(function () {
-        var syncs = calls.filter(function (c) { return c.action === 'episodes.sync'; }), dec = calls.filter(function (c) { return c.action === 'episodes.decide'; })[0];
-        eq(syncs.length, 1, 'the same problems again: no second request');
-        eq(syncs[0].open, [{ ad: '111', kind: 'waste', cur: 'SAR' }], 'with the account currency only, no daily loss');
-        eq(dec && dec.decisions, [{ id: 55, handledAt: pausedAt, action: 'pause' }, { id: 56, handledAt: pausedAt, action: 'budget' }], 'the campaign was paused 2 hours after the alert');
-        eq(valueEpisodes[src][0].handledAt, pausedAt);
-        // التصرّف في يوم التنبيه: مفيش «ضاع»، ووفّرته من اليوم اللي بعده لحد أمس (يومين): الإيقاف ٢ × ٩٠، والخفض ٢ × (٩٠ − ٧٢)
-        var d = valueData(null, analysisNow.alerts);
-        eq([d.period.n, d.period.saved, d.period.lost], [2, { SAR: 216 }, { SAR: 0 }]);
-        eq(calls.filter(function (c) { return c.action === 'episodes.amounts'; }).length, 0, 'the seven days are not over: nothing stored yet');
+        eq([calls.length, calls[1].actions], [2, null], 'a missing object log: unknown');
         restore();
       }, function (e) { restore(); throw e; });
     });
@@ -12846,7 +12674,7 @@
       return fetch('/js/auth.js?t=' + Date.now()).then(function (r) { return r.text(); }).then(function (src) {
         var keys = JSON.parse((/var DEVICE_KEYS = (\[[^\]]*\])/.exec(src) || [])[1].replace(/'/g, '"'));
         eq(keys, ['acc.renew.v1', 'acc.lastAccount.v1', 'acc.dx.fb.v1', 'pauseproof.value.money.v1', 'pauseproof.value.money.v2', 'pauseproof.value.ack.v1',
-          'pauseproof.value.ack.v2', 'acc.digestHint', 'acc.welcome.accounts.v1', 'pauseproof.alertSettings.v1', 'acc.store.v1']);
+          'pauseproof.value.ack.v2', 'pauseproof.value.ack.v3', 'acc.digestHint', 'acc.welcome.accounts.v1', 'pauseproof.alertSettings.v1', 'acc.store.v1']);
         // التدقيق الشامل ١٢ نوفمبر ٢٠٢٦: نسخة الجهاز القديمة من إعدادات التنبيهات بتتنقل لسجل أول مستخدم مالوش سجل (legacyMerge) — لازم تتمسح
         // مع الخروج وتغيّر صاحب الدخول
         eq(SETTINGS_KEY, 'pauseproof.alertSettings.v1', 'same key as ui.js');
@@ -12856,7 +12684,7 @@
         // من ٣١ أكتوبر (كل حاجة لكل مستخدم): إجابات التشخيص وموافقة لوحة القيمة على الجهاز بتتمسح كمان — نفس أسماء ui.js. مبالغ اللوحة
         // القديمة على الجهاز (v1 وv2) بتتمسح هنا ومع فتح الأداة: المبالغ بقت على الخادم بعد اكتمالها (٢٦ نوفمبر ٢٠٢٦). والموافقة بقت النسخة
         // التانية (v2) — الأولى بتتمسح برضه
-        eq([DX_FB_KEY, VALUE_ACK_KEY], ['acc.dx.fb.v1', 'pauseproof.value.ack.v2'], 'same keys as ui.js');
+        eq([DX_FB_KEY, VALUE_ACK_KEY], ['acc.dx.fb.v1', 'pauseproof.value.ack.v3'], 'same keys as ui.js');
         eq([RENEW_KEY, LAST_ACCOUNT_KEY], ['acc.renew.v1', 'acc.lastAccount.v1'], 'same keys as core.js');
       });
     });
@@ -16656,13 +16484,13 @@
           // التبديل: إعدادات المتجر التاني وسجل «ما حققته» بتاعه
           storeList = [{ id: S1, name: 'متجر أ', role: 'owner' }, { id: S2, name: 'متجر ب', role: 'manager' }];
           activeStore = storeList[0]; teamData = people(); storeState = 'ready'; userSetState = 'ready';
-          valueEpisodes['meta:act_1'] = [{ id: 1 }];
+          valueRec['meta:act_1'] = { problems: [{ id: 1 }] };
           renderTeamCard();
           calls.length = 0;
           var sw = team().querySelector('[data-team-switch]');
           sw.value = S2;
           sw.dispatchEvent(new Event('change', { bubbles: true }));
-          eq([activeStore.id, localStorage.getItem(STORE_KEY), valueEpisodes['meta:act_1']], [S2, S2, undefined], 'the other store, remembered, with its own record');
+          eq([activeStore.id, localStorage.getItem(STORE_KEY), valueRec['meta:act_1']], [S2, S2, undefined], 'the other store, remembered, with its own record');
           eq(calls.map(function (c) { return [c.action, c.store]; }).filter(function (x) { return x[0] === 'usettings.get'; }), [['usettings.get', S2]], 'its settings');
           return settle();
         }).then(function () { showView('summary'); }, function (e) { showView('summary'); throw e; });
