@@ -453,6 +453,7 @@ export async function notifyProblems(owner: Owner, platform: string, account: st
 //                   window + spent: النافذة اللي اتحمّلت كاملة واللي صرفوا فيها؛ shares: { رقم المشكلة: نصيب يوم التصرّف من الساعات }
 //   value.untrack ← { platform, accountId } → { ok }   إيقاف القراءة اليومية للحساب (من غير مفتاح منصة — الوصول ممكن يكون ضاع أصلاً): بتفضل
 //                   واقفة (status 'off') لحد ما المستخدم يستأنفها بنفسه، وصلاحيته بتتمسح لو الحساب مش في الملخص بالبريد
+//   value.stop    ← {} → { ok }   «أوقف التسجيل كله»: سحب الموافقة في كل الحسابات، والمتابعات كلها وصلاحياتها (stopAll تحت)
 export type ValueEngine = () => Promise<{
   V: ValueLib;
   settingsOf: (owner: Owner, platform: string, account: string, currency: string | null) => Promise<Record<string, unknown> | null>;
@@ -553,12 +554,13 @@ export function cleanSync(b: any, V: ValueLib, nowMs: number): SyncInput | null 
 
 // وافق على النسخة الجديدة من ملاحظة «ما حققته» (prefs.valueAck3 — تصميم ٦ ديسمبر: أرقام أيام إعلانات المشكلات وأسماؤها وسجل التعديلات
 // وصلاحية القراءة المحفوظة لكل حساب). من سجل المستخدم نفسه — مش من الطلب. المُشغّل بيسأل نفس السؤال (runner.ts): مفيش كتابة في «ما حققته»
-// بسبب مستخدم موافقش
+// بسبب مستخدم موافقش. valueOff = وقّف التسجيل كله بعدها (stopAll تحت) — بتغلب أي موافقة، ومنها اللي بتتضاف لوحدها من طلب الانضمام
+// (settings.ts usettings.get). رد مش مفهوم = خطأ مش «موافقش»: المُشغّل بيشيل متابعة اللي مش موافق
 export async function valueConsent(user: string): Promise<boolean> {
-  const r = await db('user_settings?user_id=eq.' + user + '&select=settings', GET);
-  const rows = await r.json().catch(() => null);
-  const s = Array.isArray(rows) && rows[0] ? rows[0].settings : null;
-  return !!(s && s.prefs && s.prefs.valueAck3 === true);
+  const rows = await (await db('user_settings?user_id=eq.' + user + '&select=settings', GET)).json();
+  if (!Array.isArray(rows)) throw new Error('settings reply');
+  const p = rows[0] && rows[0].settings && rows[0].settings.prefs;
+  return !!p && p.valueAck3 === true && p.valueOff !== true;
 }
 
 // صلاحية القراءة اليومية للحساب (بعد الموافقة): Meta = المفتاح الطويل بنفس طريقة الملخص (digest.ts storeToken — صف واحد للحساب بيشاركه
@@ -566,7 +568,8 @@ export async function valueConsent(user: string): Promise<boolean> {
 // تحديث)، وSnapchat لو انتهاؤها عندنا لسه أكتر من ٥٩ يوم (المُشغّل بيدوّر النسخة مع كل استخدام من غير ما يمد الانتهاء — فوقت التحديث مش
 // بيقول حاجة). والحساب في value_accounts بمتجره وتوقيته. Google مع «Google في البريد» (الخطوة ٥ من البناء).
 // المستخدم وقّفها (status 'off' — untrack تحت): فتح الحساب مبيرجّعهاش ومفيش صلاحية بتتحفظ، لحد ما هو يستأنفها (resume). والكتابة بشرط «لسه مش
-// واقفة»: ضغط «أوقف» (أو فصل المنصة) والطلب ده شغّال = مفيش كتابة، والصلاحية اللي لسه اتحفظت بتتمسح
+// واقفة»: ضغط «أوقف» (أو فصل المنصة) والطلب ده شغّال = مفيش كتابة، والصلاحية اللي لسه اتحفظت بتتمسح. وبعد الكتابة الموافقة بتتسأل تاني:
+// «أوقف التسجيل كله» والطلب شغّال = المتابعة اللي لسه اتكتبت بتتشال هي وصلاحيتها
 const RENEW_MS = 86400000, SEALED_KEEP_MS = 60 * 86400000;
 // الصلاحية المحفوظة للحساب بتتمسح لو مش محتاجها الملخص بالبريد (نفس الصف للاتنين)
 async function dropAccess(user: string, platform: string, account: string): Promise<void> {
@@ -575,6 +578,12 @@ async function dropAccess(user: string, platform: string, account: string): Prom
   if (Array.isArray(rows) && rows.length) return;
   if (platform === 'meta') await rpc('vault_user_delete', { p_user: user, p_account: account });
   else await rpc('vault_sealed_delete', { p_user: user, p_platform: platform, p_account: account });
+}
+// متابعة حساب صاحبها مش موافق (وقّف التسجيل كله، أو سجله اتمسح بعد ١٢ شهر): بتتشال هي وصلاحيتها. اللي المستخدم وقّف قراءته بنفسه ('off') صفّه
+// بيفضل — لو رجع شغّل التسجيل، الحساب ده لسه واقف زي ما سابه. والمُشغّل بينادي نفس الدالة (runner.ts valueRead): خطوة وقعت في نص الإيقاف بتكمّل
+export async function dropTrack(user: string, platform: string, account: string): Promise<void> {
+  await db('value_accounts?user_id=eq.' + user + accountFilter(platform, account) + '&status=neq.off', { method: 'DELETE' });
+  await dropAccess(user, platform, account);
 }
 export async function trackAccount(user: string, owner: Owner, platform: string, account: string, body: any, tz: string): Promise<'ok' | 'failed' | 'skip' | 'off'> {
   if (platform !== 'meta' && platform !== 'snapchat') return 'skip';
@@ -607,11 +616,10 @@ export async function trackAccount(user: string, owner: Owner, platform: string,
     : await db('value_accounts?on_conflict=user_id,platform,account_id', { method: 'POST', headers: { prefer: 'resolution=ignore-duplicates,return=representation' },
       body: JSON.stringify({ user_id: user, platform, account_id: account, ...up }) });
   const wrote = await w.json().catch(() => null);
-  if (Array.isArray(wrote) && wrote.length) return 'ok';
   // مكتبناش: جهاز تاني سجّله في نفس اللحظة (شغّال = تمام)، أو المستخدم وقّفها أو فصل المنصة والطلب ده شغّال
-  const later = await rowNow();
-  if (later && later.status !== 'off') return 'ok';
-  await dropAccess(user, platform, account);
+  const later = Array.isArray(wrote) && wrote.length ? wrote[0] : await rowNow();
+  if (later && later.status !== 'off' && (await valueConsent(user))) return 'ok';
+  await dropTrack(user, platform, account);
   return 'off';
 }
 
@@ -686,9 +694,20 @@ async function untrack(body: any, user: string, origin: string | null): Promise<
   return reply(200, { ok: true }, origin);
 }
 
+// «أوقف التسجيل كله» — سحب الموافقة لازم يبقى بسهولة إعطائها (GDPR المادة ٧(٣)، واللائحة التنفيذية لنظام حماية البيانات الشخصية السعودي المادة
+// ١٢). العلامة في سجل المستخدم الأول (valueConsent بيشوفها في الأداة والبريد والقراءة اليومية)، وبعدها المتابعات كلها وصلاحياتها (إلا اللي
+// الملخص بالبريد محتاجها). اللي اتسجّل بيفضل — حذفه بطلب (سياسة الخصوصية)، وسجل المتجر بتاع المتجر وفريقه
+async function stopAll(user: string, origin: string | null): Promise<Response> {
+  await rpc('user_settings_apply', { p_user: user, p_base: null, p_changes: { prefs: { valueOff: true } }, p_goals: null, p_asked: false });
+  const rows = await (await db('value_accounts?user_id=eq.' + user + '&select=platform,account_id', GET)).json();
+  await Promise.all((Array.isArray(rows) ? rows : []).map((x: any) => dropTrack(user, x.platform, x.account_id)));
+  return reply(200, { ok: true }, origin);
+}
+
 export async function handleValue(action: string, body: any, userId: string, origin: string | null, engine: ValueEngine): Promise<Response> {
   if (typeof userId !== 'string' || !USER_ID.test(userId)) return reply(401, { error: 'login', code: 'LOGIN' }, origin);
   if (action === 'value.untrack') return await untrack(body, userId, origin);
+  if (action === 'value.stop') return await stopAll(userId, origin);
   if (action !== 'value.sync' && action !== 'value.list') return reply(400, { error: 'action' }, origin);
   const acc = await verifyAccount(body, origin);
   if (acc instanceof Response) return acc;

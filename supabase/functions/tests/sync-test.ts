@@ -16,7 +16,7 @@ import {
 } from '../sync/runner.ts';
 import { ACCT_MAX, MAX_KEYS, acctOfStore, acctOfStoreOk, cleanAccountSettings, cleanPrefs, cleanUserSettings, cleanUserWrite, googleAccount, handleSettings, handleStoreAccount, handleUserSettings, verifyAccount, type UserWrite } from '../sync/settings.ts';
 import { amountsFinal, cleanAmounts, cleanDecisions, cleanOpen, decisionOk, handleEpisodes, moneyOf } from '../sync/episodes.ts';
-import { adOf, cleanSync, counts, firstAction, handleValue, newProblems, notifyProblems, ownerOf, problemAdsOf, problemAlertIds, recordAccount, settingsSnap, updateOf, type StoredDay, type ValueEngine, type ValueLib, type VAd, type VProblem } from '../sync/value.ts';
+import { adOf, cleanSync, counts, firstAction, handleValue, newProblems, notifyProblems, ownerOf, problemAdsOf, problemAlertIds, recordAccount, settingsSnap, updateOf, valueConsent, type StoredDay, type ValueEngine, type ValueLib, type VAd, type VProblem } from '../sync/value.ts';
 import { handle } from '../sync/handler.ts';
 import { activationMail, adminMail, handleJoin, joinReminders } from '../sync/join.ts';
 import { TEAM, handleInvite, handleStores, inviteMail, newInviteToken, storeName, tokenHash } from '../sync/stores.ts';
@@ -2440,7 +2440,9 @@ function valueWorld() {
     stores: [] as any[], members: [] as any[], storeAccounts: [] as any[],
     nextId: 1, exchanges: 0, sealedPuts: 0, dayWrites: 0, race: null as string | null, onPatch: null as { id: number; fn: (row: any) => void } | null,
     // مرة واحدة: حاجة بتحصل من جهاز تاني وصلاحية Meta لسه بتتبدّل (إيقاف أو فصل أو تسجيل في نفس اللحظة)
-    onExchange: null as (() => void) | null
+    onExchange: null as (() => void) | null,
+    // نسخة الموافقة في طلب الانضمام (settings.ts joinConsentVersion)
+    joined: null as string | null
   };
   const q = (url: string) => new URLSearchParams(url.split('?')[1] || '');
   const match = (row: any, p: URLSearchParams) => {
@@ -2521,6 +2523,12 @@ function valueWorld() {
         w.sealed = w.sealed.filter((t) => !(t.user === body.p_user && (body.p_platform == null || t.platform === body.p_platform) && (body.p_account == null || t.account === body.p_account)));
         return new Response('', { status: 200 });
       }
+      // التفضيلات بتتدمج بالمفتاح زي user_settings_merge
+      if (fn === 'user_settings_apply') {
+        const pr = Object.assign({}, w.prefs[body.p_user], (body.p_changes && body.p_changes.prefs) || {});
+        w.prefs[body.p_user] = pr;
+        return json({ all: {}, prefs: { ...pr } });
+      }
       throw new Error('rpc ' + fn);
     }
     const table = (url.split('/rest/v1/')[1] || '').split('?')[0];
@@ -2566,7 +2574,9 @@ function valueWorld() {
         hit.forEach((a) => Object.assign(a, body));
         return json(hit);
       }
+      if (method === 'DELETE') { w.accounts = w.accounts.filter((a) => !match(a, p)); return new Response(null, { status: 204 }); }
     }
+    if (table === 'pilot_requests' && method === 'GET') return json(w.joined ? [{ consent_version: w.joined }] : []);
     if (table === 'user_settings' && method === 'GET') {
       const u = (p.get('user_id') || '').slice(3);
       return json(w.prefs[u] ? [{ settings: { all: {}, prefs: w.prefs[u] } }] : []);
@@ -2846,6 +2856,43 @@ Deno.test('«ما حققته» على الخادم: «أوقف» أو فصل ا�
     w.onExchange = () => { w.accounts.push({ user_id: VU, platform: 'meta', account_id: 'act_1', store_id: null, tz: 'UTC', status: 'ok', read_on: null }); };
     [s, res] = await valueCall(VU, 'value.sync', valueBase(D));
     assertEquals([res.track, w.accounts.length, w.tokens.length], ['ok', 1, 1]);
+    // «أوقف التسجيل كله» من جهاز تاني وأول فتح للحساب لسه شغّال: المتابعة والصلاحية اللي اتكتبوا بعده بيتشالوا
+    w.accounts = []; w.tokens = [];
+    w.onExchange = () => { w.prefs[VU].valueOff = true; };
+    [s, res] = await valueCall(VU, 'value.sync', valueBase(D));
+    assertEquals([s, res.track, w.accounts.length, w.tokens.length], [200, 'off', 0, 0], 'recording was stopped meanwhile: not followed and no access left');
+  } finally { restoreFetch(); }
+});
+// سحب الموافقة على السجل كله (٧ ديسمبر ٢٠٢٦ — بسهولة إعطائها: GDPR المادة ٧(٣)، واللائحة التنفيذية لنظام حماية البيانات السعودي المادة ١٢)
+Deno.test('«ما حققته» على الخادم: «أوقف التسجيل كله» = مفيش تسجيل ولا متابعة ولا صلاحية (إلا اللي الملخص محتاجها)، وموافقة طلب الانضمام مبترجّعهوش، والمستخدم بس اللي بيشغّله تاني', async () => {
+  const w = valueWorld();
+  try {
+    const D = await valueDays();
+    // act_1 متابَع، وact_2 متابَع وفي الملخص بالبريد، وSnapchat المستخدم وقّف قراءته بنفسه قبل كده، وعضو تاني بيتابع act_1
+    w.digestAccounts.push({ user_id: VU, platform: 'meta', account_id: 'act_2' });
+    await valueCall(VU, 'value.sync', valueBase(D));
+    await valueCall(VU, 'value.sync', valueBase(D, { accountId: 'act_2' }));
+    w.accounts.push({ user_id: VU, platform: 'snapchat', account_id: SNAP_ACCT, store_id: null, tz: 'UTC', status: 'off', read_on: null });
+    await valueCall(VU2, 'value.sync', valueBase(D));
+    assertEquals([w.accounts.length, w.tokens.length, w.problems.length], [4, 3, 3]);
+    let [s, res] = await valueCall(VU, 'value.stop', {});
+    assertEquals([s, res, w.prefs[VU], w.prefs[VU2]], [200, { ok: true }, { valueAck3: true, valueOff: true }, { valueAck3: true }]);
+    assertEquals(w.accounts.map((a) => (a.user_id === VU ? 'me ' : 'other ') + a.platform + ' ' + a.status), ['me snapchat off', 'other meta ok'], 'the one stopped by hand stays stopped');
+    assertEquals(w.tokens.map((t) => (t.user === VU ? 'me ' : 'other ') + t.account), ['me act_2', 'other act_1'], 'only the access the email summary needs is kept');
+    // فتح الحساب بعدها: مفيش مشكلة جديدة ولا متابعة ولا صلاحية — واللي اتسجّل لسه بيتعرض
+    const more = valueBase(D, { ads: [{ id: '222', days: [-2, -1, 0].map((k) => [D(k), 100, 0, 0]) }], urgent: [{ code: 'waste', adId: '222' }], spent: ['222'] });
+    [s, res] = await valueCall(VU, 'value.sync', more);
+    assertEquals([s, res.consent, res.track, res.problems.length, w.problems.length, w.accounts.length, w.tokens.length], [200, false, null, 1, 3, 2, 2]);
+    // اللي انضم بالنسخة الجديدة من الشروط: موافقته بتتضاف لسجله لوحدها، والتسجيل بيفضل واقف
+    w.prefs[VU] = { valueOff: true };
+    w.joined = '2026-12-07';
+    const got = await (await handleUserSettings('usettings.get', {}, VU, null, 'a@b.co')).json();
+    assertEquals([got.settings.prefs, await valueConsent(VU)], [{ valueOff: true, valueAck2: true, valueAck3: true }, false], 'the join consent does not turn it back on');
+    // ضغطته هو في اللوحة بترجّعه
+    const back = await handleUserSettings('usettings.set', { changes: { prefs: { valueAck3: true, valueOff: false } } }, VU, null);
+    assertEquals([back.status, await valueConsent(VU)], [200, true]);
+    [s, res] = await valueCall(VU, 'value.sync', more);
+    assertEquals([res.consent, res.track, res.problems.length, w.accounts.length], [true, 'ok', 2, 3], 'recorded and followed again');
   } finally { restoreFetch(); }
 });
 // البريد بسجل الحساب بس: من غيره حكم الربح بيستنى زي الأداة (النسخة القديمة اللي كانت مع الملخص كانت ×٣/×١ غلط — اتشاف حياً)
@@ -4141,6 +4188,7 @@ async function runWorld() {
     vault_user_mark_error: (x) => { vaultErrors.push(x.p_error); return null; },
     // «ما حققته»: حجز القراءة اليومية — ctl.valueClaims بالترتيب (صفوف value_accounts زي ما value_claim بترجّعها)
     value_claim: () => { const a = (ctl.valueClaims || []).shift(); return a ? [a] : []; },
+    vault_user_delete: () => null,
     beat: () => null
   }, seen);
   const meta = fakeMeta(metaRunData(), seen, ctl);
@@ -4318,6 +4366,14 @@ Deno.test('المُشغّل — «ما حققته» القراءة اليومي�
     w.ctl.valueClaims = [valueRow({ store_id: SX })];
     const r3 = await runAll('runner-key');
     assertEquals([r3.value, w.st.value_problems.length], [{ 'meta:consent': 1 }, 0]);
+    // ومتابعته بتتشال (وقّف التسجيل كله وخطوة وقعت في النص)، وصلاحيته لسه للملخص بالبريد — وعضو المتجر التاني زي ما هو
+    assertEquals([w.st.value_accounts.map((x: Row) => x.user_id), w.seen.indexOf('POST rpc/vault_user_delete')], [[OTHER], -1]);
+    // من غير الملخص: الصلاحية بتتمسح كمان
+    w.st.value_accounts.push(valueRow({ status: 'ok' }));
+    w.st.user_digest_accounts = [];
+    w.ctl.valueClaims = [valueRow()];
+    await runAll('runner-key');
+    assertEquals([w.st.value_accounts.length, w.seen.indexOf('POST rpc/vault_user_delete') > -1], [1, true]);
     assertEquals(w.errs, []);
   });
 });
@@ -5857,6 +5913,8 @@ Deno.test('تفضيلات المستخدم: العملة كود أو null، وا
   // والتالتة (٧ ديسمبر ٢٠٢٦ — «ما حققته» على خادمنا): true بس
   assertEquals(cleanPrefs({ valueAck2: true, valueAck3: true }), { valueAck2: true, valueAck3: true });
   assertEquals(cleanPrefs({ valueAck3: 'yes' }), null);
+  // التسجيل الواقف بيرجع من هنا بس — إيقافه من value.stop (بيمسح الصلاحيات معاه)
+  assertEquals([cleanPrefs({ valueOff: true }), cleanPrefs({ valueAck3: true, valueOff: false })], [null, { valueAck3: true, valueOff: false }]);
   assertEquals(cleanUserWrite({ changes: { prefs: { valueAck2: true } } }), { base: null, changes: { prefs: { valueAck2: true } }, goals: null, asked: false });
   assertEquals(cleanUserWrite({ changes: { prefs: { currency: 'XX' } } }), null, 'bad prefs refuse the whole request');
   assertEquals(cleanUserWrite({ base: { all: { roasTarget: 5 }, acct: { 'meta:act_1': { roasTarget: 3 } } } }),
@@ -5999,6 +6057,8 @@ Deno.test('نقطة الدخول — بعد الدخول كل عملية بتو�
     assert(ep.status === 200 && Array.isArray(ep.body.episodes), 'episodes.sync: ' + JSON.stringify(ep));
     const dg = await post({ action: 'digest.get' });
     assert(dg.status === 200 && Array.isArray(dg.body.accounts) && 'current' in dg.body, 'digest.get: ' + JSON.stringify(dg));
+    // «ما حققته» (value.ts — ٧ ديسمبر ٢٠٢٦): كل عمليات «value.» بتوصل لمعالجها
+    assertEquals([await post({ action: 'value.stop' }), await post({ action: 'value.nope' })], [{ status: 200, body: { ok: true } }, { status: 400, body: { error: 'action' } }]);
     // المتجر وفريقه (stores.ts — ٢٧ نوفمبر ٢٠٢٦): عمليات «store.» بعد الدخول بتوصل لمعالجها
     const st = await post({ action: 'store.team', store: STORE });
     assert(st.status === 200 && st.body.role === 'owner' && Array.isArray(st.body.people), 'store.team: ' + JSON.stringify(st));

@@ -23,7 +23,7 @@
 import { GRAPH, SITE, MAIL_REPLY_TO, db, rpc, esc, sendEmail, mailHtml, unsubHeaders } from './lib.ts';
 import { seal, unseal, sealedAad, stopUrl, accountName, daysText, hourText } from './digest.ts';
 import { joinReminders } from './join.ts';
-import { adOf, daysOf, liveProblems, notifyProblems, ownerOf, problemAlertIds, recordAccount, valueConsent, type Owner, type VAction, type VAd, type VRow } from './value.ts';
+import { adOf, daysOf, dropTrack, liveProblems, notifyProblems, ownerOf, problemAlertIds, recordAccount, valueConsent, type Owner, type VAction, type VAd, type VRow } from './value.ts';
 // ربط المتجر (المرحلة ٤ — ٢٩ نوفمبر ٢٠٢٦): الحساب بيتقري بربط متجر المستخدم عضو فيه، والصلاحية الشخصية احتياط (checkMetaAccount وcheckSnapAccount)
 import { connOf, digestStoreFor, dropLink, linkCall, metaToken as storeMetaToken, touch } from './connect.ts';
 
@@ -2147,7 +2147,8 @@ async function valueReadSnap(a: VAcct, owner: Owner): Promise<string> {
   return 'ok';
 }
 async function valueRead(a: VAcct): Promise<string> {
-  if (!(await valueConsent(a.user_id))) { await valueDone(a, { next_at: valueNext(a.tz || 'UTC') }); return 'consent'; }
+  // صاحب المتابعة مش موافق (وقّف التسجيل كله، أو سجله اتمسح): مفيش قراءة، ولا متابعة ولا صلاحية بتفضل
+  if (!(await valueConsent(a.user_id))) { await dropTrack(a.user_id, a.platform, a.account_id); return 'consent'; }
   const owner = await ownerOf(a.user_id, a.platform, a.account_id, a.store_id);
   // حساب المتجر اتقرا النهارده من عضو تاني بيتابعه: نفس السجل — قراءة واحدة
   const today0 = g.todayKeyInTz(a.tz || 'UTC');

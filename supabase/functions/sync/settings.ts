@@ -113,6 +113,9 @@ export function cleanPrefs(v: unknown): Record<string, unknown> | null {
   if (src.valueAck2 === true) out.valueAck2 = true;
   // النسخة التالتة (٧ ديسمبر ٢٠٢٦ — «ما حققته» على خادمنا: أرقام أيام إعلانات المشكلات وأسماؤها وسجل التعديلات وصلاحية القراءة اليومية)
   if (src.valueAck3 === true) out.valueAck3 = true;
+  // التسجيل كله واقف (valueOff: true — value.ts stopAll هو اللي بيحطها، لأنها بتمسح الصلاحيات معاها). من هنا الرجوع بس: الموافقة من اللوحة بتبعت
+  // valueAck3 ومعاها valueOff: false
+  if (src.valueOff === false) out.valueOff = false;
   return Object.keys(out).length ? out : null;
 }
 // قائمة حدود أكبر من المسموح (قبل التنظيف — التنظيف بيقطع)

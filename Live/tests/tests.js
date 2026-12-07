@@ -9593,11 +9593,18 @@
     });
     // التدقيق الشامل ١٣ نوفمبر ٢٠٢٦ (٦٧): ضغطة «حسناً» نفسها (ackValue). ومن ٧ ديسمبر ٢٠٢٦ النسخة التالتة (valueAck3 — «ما حققته» على خادمنا):
     // الموافقات القديمة مبتكفيش، وبعد ما تتحفظ في سجل المستخدم الحسابات بتتسجّل تاني على طول (الطلب اللي راح مع الضغطة كان قبلها)
+    // ومن ٧ ديسمبر: ضغطة قبل ما سجل المستخدم يوصل بتتحفظ أول ما يوصل (كانت بتفضل على الجهاز بس، فالتسجيل مكانش بيبدأ قبل الجلسة الجاية)، وفشل
+    // الحفظ بيرجّع الملاحظة وبيقول، وبعد الحفظ سجل المستخدم هو اللي بيحكم (وقّف التسجيل من جهاز تاني = الصفحة دي مترجّعوش)
     testAsync('«حسناً» في ملاحظة لوحة «ما حققته» (ackValue): النسخة التالتة على الجهاز وفي سجل المستخدم مرة واحدة، وبعد حفظها الحسابات بتتسجّل تاني على طول', function () {
       var old = { ack: valueAckNow, stored: localStorage.getItem(VALUE_ACK_KEY), write: window.writeUserSettings, tick: window.valueTick, rva: window.renderValueAgain,
-        state: userSetState, set: userSet, st: valueState['meta:act_x'] };
-      var writes = [], calls = [];
-      window.writeUserSettings = function (w) { writes.push(w); return Promise.resolve({}); };
+        state: userSetState, set: userSet, st: valueState['meta:act_x'], ackState: valueView.ack };
+      var writes = [], calls = [], fail = false;
+      window.writeUserSettings = function (w) {
+        writes.push(w);
+        if (fail) return Promise.reject(new Error('down'));
+        userSet.prefs = Object.assign({}, userSet.prefs, w.changes.prefs);   // الرد بالسجل كله (adoptUserSet)
+        return Promise.resolve({});
+      };
       window.valueTick = function () { calls.push('tick'); };
       window.renderValueAgain = function () { calls.push('render:' + (valueAckNow ? 'accepted' : 'not yet')); };
       var btn = document.createElement('button');
@@ -9606,7 +9613,7 @@
       var restore = function () {
         btn.remove();
         window.writeUserSettings = old.write; window.valueTick = old.tick; window.renderValueAgain = old.rva;
-        userSetState = old.state; userSet = old.set; valueAckNow = old.ack;
+        userSetState = old.state; userSet = old.set; valueAckNow = old.ack; valueView.ack = old.ackState;
         if (old.st === undefined) delete valueState['meta:act_x']; else valueState['meta:act_x'] = old.st;
         if (old.stored == null) localStorage.removeItem(VALUE_ACK_KEY); else localStorage.setItem(VALUE_ACK_KEY, old.stored);
       };
@@ -9620,20 +9627,36 @@
         localStorage.removeItem('pauseproof.value.ack.v2');
         valueState['meta:act_x'] = { key: 'old', at: Date.now() };
         btn.click();
-        eq([valueAckNow, localStorage.getItem(VALUE_ACK_KEY), writes, calls], [true, '1', [{ changes: { prefs: { valueAck3: true } } }], ['tick', 'render:accepted']],
+        eq([valueAckNow, localStorage.getItem(VALUE_ACK_KEY), writes, calls], [true, '1', [{ changes: { prefs: { valueAck3: true, valueOff: false } } }], ['tick', 'render:accepted']],
           'first click: this device, the user record (merged by key in the DB — the others stay), logging starts, the panel redraws without the notice');
       } catch (e) { restore(); throw e; }
       return sleep(0).then(function () {
-        eq([calls, valueState['meta:act_x'].key], [['tick', 'render:accepted', 'tick'], null], 'once saved: every account is sent again right away');
+        eq([calls, valueState['meta:act_x'].key, valueAckNow, valueAcked()], [['tick', 'render:accepted', 'tick', 'render:not yet'], null, false, true],
+          'once saved: every account is sent again right away, and the user record says it');
+        userSet.prefs.valueOff = true;
+        eq(valueAcked(), false, 'stopped from another device: this page does not turn it back on');
         userSet = { prefs: { valueAck3: true } };
         btn.click();
-        eq(writes.length, 1, 'already in the user record: not written again');
-        // إعدادات المستخدم لسه متحمّلتش: الجهاز بس، من غير كتابة على سجل مش معروف
-        localStorage.removeItem(VALUE_ACK_KEY); valueAckNow = false; userSetState = 'loading'; userSet = null;
+        eq([writes.length, valueAckNow], [1, false], 'already in the user record: not written again');
+        // إعدادات المستخدم لسه متحمّلتش: الجهاز بس، من غير كتابة على سجل مش معروف — وأول ما توصل بتتحفظ
+        localStorage.removeItem(VALUE_ACK_KEY); userSetState = 'loading'; userSet = null;
         btn.click();
-        eq([valueAckNow, localStorage.getItem(VALUE_ACK_KEY), writes.length], [true, '1', 1], 'settings not loaded yet: this device only');
+        eq([valueAckNow, valueAcked(), localStorage.getItem(VALUE_ACK_KEY), writes.length], [true, true, '1', 1], 'settings not loaded yet: this device only');
+        userSetState = 'ready'; userSet = { prefs: {} };
+        fail = true;
+        old.tick();
+        eq(writes.length, 2, 'the settings arrived: saved now');
+        return sleep(0);
+      }).then(function () {
+        eq([valueAckNow, valueView.ack, valueAcked()], [false, 'err', false], 'the save failed: the notice is back and says so');
+        fail = false;
+        btn.click();
+        eq([writes.length, valueView.ack], [3, 'busy'], 'pressed again');
+        return sleep(0);
+      }).then(function () {
+        eq([valueView.ack, valueAcked()], [null, true]);
         restore();
-      }, function (e) { restore(); throw e; });
+      }).catch(function (e) { restore(); throw e; });
     });
     // التدقيق الشامل ١٣ نوفمبر ٢٠٢٦ (٦٧): سجل عناصر Snapchat اللي وقفت (snapchat.js snapValueChanges) وإنفاق إعلانات بعينها يوم بيوم
     // (snapDailySpend — snapDailyMoney من ٢٦ نوفمبر ٢٠٢٦) مكانوش اتنفّذوا في أي اختبار. الطلب للخادم بس هو البديل — جلب السجل ونشره للوحة بالكود الحقيقي
@@ -9727,6 +9750,13 @@
         valueAckNow = true;
         h = html('ar');
         ok(!/data-value-ack/.test(h), 'no notice once accepted');
+        // القراءة اليومية و«أوقف التسجيل كله» في قسم مطوي، والحساب اللي صلاحيته انتهت ظاهر برّه (محتاج تصرّف)
+        var rec = function (x) { return (/<details class="value-rec">[\s\S]*?<\/details>/.exec(x) || [''])[0]; };
+        ok(rec(h).indexOf('نقرأ Meta — متجر النخبة كل يوم') > -1 && rec(h).indexOf('data-value-stop') > -1, 'daily reads and stopping it all are folded away: ' + rec(h));
+        valueRec[src].tracked = { status: 'lost', readOn: r.until, own: 'lost', others: false };
+        var gone = html('ar');
+        ok(gone.indexOf('توقفت القراءة اليومية لـ Meta — متجر النخبة') > -1 && rec(gone).indexOf('توقفت القراءة اليومية') < 0, 'expired access is shown outside');
+        valueRec[src].tracked = { status: 'ok', readOn: r.until, own: 'ok', others: false };
         ok(h.indexOf('١ عولجت · ١ تحتاج تدخّلك · ١ انتهت بدون تصرّف') > -1, 'the three states: ' + h.slice(0, 700));
         ok(/value-tile value-tile-lost"><span class="value-k">ضاع قبل التصرّف<\/span><b class="value-v">٣٢٠ ر\.س<\/b>/.test(h), 'lost in the period');
         ok(/<span class="value-k">توفير تقديري<\/span><b class="value-v">١٢٠ ر\.س<\/b>/.test(h), 'estimated savings in the period');
@@ -9850,6 +9880,7 @@
         };
         valueLast = { pick: null, alerts: [] };
         paintValue();
+        box.querySelector('.value-rec').open = true;   // القسم مطوي — بيفضل مفتوح مع كل رسم بعدها
         btn().focus();
         eq(state(), ['أوقف القراءة اليومية', 'stop', true]);
         btn().click();
@@ -9884,6 +9915,74 @@
         eq(btn(), null, 'not followed by this user: no button');
         restore();
       }, function (e) { restore(); throw e; });
+    });
+    // «أوقف التسجيل كله» (سحب الموافقة بسهولة إعطائها — ٧ ديسمبر ٢٠٢٦): بضغطتين، والملاحظة بعدها بتقول إنه واقف ومعاها «شغّله من جديد»، والسجل لسه
+    // ظاهر، والفشل بيتقال، والتركيز بينتقل للزرار اللي بيعكسه
+    testAsync('قيمة الأداة: «أوقف التسجيل كله» بضغطتين — الملاحظة بتقول إنه واقف والسجل لسه ظاهر، و«شغّله من جديد» بيرجّعه، والفشل بيتقال', function () {
+      var src = 'meta:act_7', calls = [], writes = [], fail = true, box = document.getElementById('dxWaste'), home = box.parentNode, next = box.nextSibling;
+      var old = { act: activeSources.meta, snap: activeSources.snapchat, goo: activeSources.google, info: accountInfo[src], recs: valueRec, st: valueState, sync: window.syncCall, tok: window.platformTokenOf,
+        last: valueLast, period: period, lang: I18N.lang, state: userSetState, set: userSet, sets: ownerSets, ack: valueAckNow, stored: localStorage.getItem(VALUE_ACK_KEY), write: window.writeUserSettings };
+      var restore = function () {
+        I18N.setLang(old.lang);
+        activeSources.meta = old.act; if (old.act === undefined) delete activeSources.meta;
+        if (old.snap !== undefined) activeSources.snapchat = old.snap;
+        if (old.goo !== undefined) activeSources.google = old.goo;
+        if (old.info === undefined) delete accountInfo[src]; else accountInfo[src] = old.info;
+        valueRec = old.recs; valueState = old.st; window.syncCall = old.sync; window.platformTokenOf = old.tok; window.writeUserSettings = old.write;
+        valueLast = old.last; period = old.period; userSetState = old.state; userSet = old.set; ownerSets = old.sets; valueAckNow = old.ack;
+        valueView.read = {}; valueView.all = null; valueView.ack = null;
+        if (old.stored == null) localStorage.removeItem(VALUE_ACK_KEY); else localStorage.setItem(VALUE_ACK_KEY, old.stored);
+        box.innerHTML = '';
+        home.insertBefore(box, next);
+      };
+      var stop = function () { return box.querySelector('[data-value-stop]'); }, ack = function () { return box.querySelector('[data-value-ack]'); };
+      try {
+        I18N.setLang('ar');
+        document.body.appendChild(box);   // ظاهرة، عشان التركيز يشتغل
+        period = { preset: 'last7' };
+        activeSources.meta = 'act_7'; delete activeSources.snapchat; delete activeSources.google;
+        accountInfo[src] = { timeZone: 'UTC', currency: 'SAR' };
+        var r = resolvePeriodFor('UTC');
+        userSetState = 'ready'; userSet = { all: {}, plat: {}, acct: {}, asked: true, prefs: { currency: 'SAR', valueAck3: true } }; ownerSets = { me: { all: {}, plat: {}, acct: {}, asked: true, prefs: userSet.prefs } };
+        valueAckNow = false; valueState = {};
+        localStorage.setItem(VALUE_ACK_KEY, '1');
+        valueRec = {};
+        valueRec[src] = { consent: true, track: 'ok', tracked: { status: 'ok', readOn: r.until, own: 'ok', others: false }, since: r.since, until: r.until, problems: [{ id: 5, ad: '15', adName: 'Ad five',
+          tz: 'UTC', currency: 'SAR', status: 'open', kind: 'no_result', startedOn: r.since, detectedAt: r.since + 'T10:00:00.000Z', alertedAt: r.since + 'T10:00:00.000Z', source: 'app',
+          lost: 50, lostBefore: 0, saving: null, missing: 0, final: false }] };
+        window.platformTokenOf = function () { return null; };   // مفيش تسجيل في الاختبار ده — الإيقاف نفسه بس
+        window.syncCall = function (b) { calls.push(b); return fail ? Promise.reject(new Error('down')) : Promise.resolve({ ok: true }); };
+        window.writeUserSettings = function (w) { writes.push(w); userSet.prefs = Object.assign({}, userSet.prefs, w.changes.prefs); return Promise.resolve({}); };
+        valueLast = { pick: null, alerts: [] };
+        paintValue();
+        box.querySelector('.value-rec').open = true;
+        stop().focus();
+        eq([stop().textContent, ack()], ['أوقف التسجيل كله', null]);
+        stop().click();
+        eq([stop().textContent, calls.length, box.querySelector('.value-rec').open, document.activeElement === stop()], ['أكّد الإيقاف', 0, true, true], 'the first press only asks to confirm');
+        var gen = userSetGen;
+        stop().click();
+        eq([calls, stop().textContent, userSetGen > gen], [[{ action: 'value.stop' }], 'لحظة…', true], 'sent once, and an older settings read cannot overwrite it');
+        stop().click();
+        eq([calls.length, stop().textContent], [1, 'لحظة…'], 'busy: not sent twice, and it does not ask to confirm again');
+      } catch (e) { restore(); throw e; }
+      return sleep(30).then(function () {
+        eq([!!box.querySelector('.value-rec .value-read-err'), valueAcked(), stop().textContent], [true, true, 'أوقف التسجيل كله'], 'the failure is said and recording is still on');
+        fail = false;
+        stop().click(); stop().click();
+        return sleep(30);
+      }).then(function () {
+        eq([calls.length, valueAcked(), localStorage.getItem(VALUE_ACK_KEY), userSet.prefs, ownerSets.me.prefs.valueOff], [2, false, null, { currency: 'SAR', valueAck3: true, valueOff: true }, true]);
+        ok(box.textContent.indexOf('أوقفت التسجيل: ما نسجّل لك مشكلات جديدة') > -1 && box.textContent.indexOf('طوّرنا') < 0, 'the notice says it is stopped: ' + box.textContent.slice(0, 300));
+        ok(box.textContent.indexOf('Ad five') > -1 && !box.querySelector('.value-rec'), 'what was recorded is still shown, and nothing is read daily');
+        eq([ack().textContent, document.activeElement === ack()], ['شغّله من جديد', true], 'focus moves to the button that undoes it');
+        ack().click();
+        eq(writes, [{ changes: { prefs: { valueAck3: true, valueOff: false } } }]);
+        return sleep(30);
+      }).then(function () {
+        eq([valueAcked(), ack(), !!stop(), document.activeElement === box.querySelector('.value-rec > summary')], [true, null, true, true], 'recording again');
+        restore();
+      }).catch(function (e) { restore(); throw e; });
     });
     // فصل منصة وطلب بيحفظ صلاحيتها لسه شغّال (تسجيل «ما حققته» أو تجديد الملخص): كان ممكن يحفظها بعد ما الفصل مسحها، فالفصل بيتبعت تاني لما يخلص
     testAsync('«فصل» منصة وطلب بيحفظ صلاحيتها شغّال: الفصل بيتبعت تاني لما يخلص — ومنصة تانية مبتتأثرش', function () {

@@ -150,7 +150,7 @@ export async function handle(req: Request): Promise<Response> {
     // ومبالغ كل مشكلة بعد ما أيامها تكمل (episodes.amounts — قرار صاحب المنتج ٢٦ نوفمبر ٢٠٢٦: «على خادمنا بعد اكتمالها»)
     if (action === 'episodes.sync' || action === 'episodes.decide' || action === 'episodes.amounts') return await handleEpisodes(action, body, user.id, origin);
     // «ما حققته» على الخادم (value.ts — تصميم ٦ ديسمبر ٢٠٢٦): المشكلات بأيامها وأوقاتها الحقيقية، وقراءة الحساب اليومية بعد الموافقة الجديدة
-    if (action === 'value.sync' || action === 'value.list' || action === 'value.untrack') return await handleValue(action, body, user.id, origin, valueEngine);
+    if (typeof action === 'string' && action.indexOf('value.') === 0) return await handleValue(action, body, user.id, origin, valueEngine);
     // الملخص التلقائي لكل مستخدم (digest.ts — ٣١ أكتوبر): ملخصه هو، والعمليات اللي محتاجة مفتاح Meta بتتحقق منه جوه
     if (typeof action === 'string' && action.indexOf('digest.') === 0 && action !== 'digest.preview' && action !== 'digest.previewSummary') {
       return await handleDigest(action, body, origin, user.id);
