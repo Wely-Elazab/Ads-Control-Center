@@ -15,6 +15,7 @@
 //   meta.seal و meta.renew ← ربط Meta المحفوظ على الجهاز، عشان الهاتف ميفصلش الحسابات كل مرة (metalink.ts)
 //   usettings.get و usettings.set ← إعدادات التنبيهات لصاحب الدخول (settings.ts)، وsettings.get ← سجل الحساب القديم (للنقل)
 //   episodes.sync و episodes.decide و episodes.amounts ← سجل مشكلات التنبيه للوحة «ما حققته مع الأداة» ومبالغها (episodes.ts)
+//   value.sync و value.list و value.untrack ← «ما حققته» على الخادم: المشكلات بأيامها وأوقاتها، والقراءة اليومية للحساب (value.ts — ٦ ديسمبر ٢٠٢٦)
 //
 // الأمان: الدالة عامة (verify_jwt = false) لأن فيها عمليات من غير دخول (النبض، رابط الإيقاف، طلب الانضمام، login.*).
 // من ٦ أكتوبر ٢٠٢٦ كل العمليات التانية محتاجة دخول مكتمل للأداة (هيدر authorization: كلمة المرور + الرمز — requireLogin)،

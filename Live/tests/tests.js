@@ -14961,7 +14961,7 @@
         return files.reduce(function (p, file) { return p.then(function () { return load(file); }); }, Promise.resolve()).then(function () {
           var missing = Object.keys(names).filter(function (n) { return typeof w[n] === 'undefined'; });
           f.remove();
-          eq(files, ['i18n.js', 'alerts.js', 'core.js', 'diagnosis.js', 'meta.js', 'snapchat.js', 'google.js'], 'engine files (google.js since 4ب)');
+          eq(files, ['i18n.js', 'alerts.js', 'value.js', 'core.js', 'diagnosis.js', 'meta.js', 'snapchat.js', 'google.js'], 'engine files (google.js since 4ب, value.js since 6 Dec)');
           eq(missing, [], 'names runner.ts uses that the engine files do not define');
         }, function (e) { f.remove(); throw e; });
       });

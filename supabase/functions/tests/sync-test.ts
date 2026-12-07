@@ -16,7 +16,7 @@ import {
 } from '../sync/runner.ts';
 import { ACCT_MAX, MAX_KEYS, acctOfStore, acctOfStoreOk, cleanAccountSettings, cleanPrefs, cleanUserSettings, cleanUserWrite, googleAccount, handleSettings, handleStoreAccount, handleUserSettings, verifyAccount, type UserWrite } from '../sync/settings.ts';
 import { amountsFinal, cleanAmounts, cleanDecisions, cleanOpen, decisionOk, handleEpisodes, moneyOf } from '../sync/episodes.ts';
-import { adOf, counts, firstAction, newProblems, problemAdsOf, updateOf, type ValueLib, type VAd, type VProblem } from '../sync/value.ts';
+import { adOf, cleanSync, counts, firstAction, handleValue, newProblems, ownerOf, problemAdsOf, settingsSnap, updateOf, type StoredDay, type ValueEngine, type ValueLib, type VAd, type VProblem } from '../sync/value.ts';
 import { handle } from '../sync/handler.ts';
 import { activationMail, adminMail, handleJoin, joinReminders } from '../sync/join.ts';
 import { TEAM, handleInvite, handleStores, inviteMail, newInviteToken, storeName, tokenHash } from '../sync/stores.ts';
@@ -2299,7 +2299,7 @@ Deno.test('«ما حققته» على الخادم: حياة المشكلة — 
     vd('2026-12-04', 0), vd('2026-12-05', 0), vd('2026-12-06', 0), vd('2026-12-07', 0)];
   const pause = [{ level: 'ad', id: 'a', kind: 'pause', time: '2026-12-03T16:00:00Z' }];
   // اليوم ٥ ديسمبر: اتعالجت، والبداية الحقيقية اتصححت لـ٢٩ نوفمبر، ويوم ٤ بس توفير (٥ لسه مخلصش)
-  let u = updateOf(V, p, days, pause, { today: '2026-12-05', nowMs: Date.parse('2026-12-05T12:00:00Z') });
+  let u = updateOf(V, p, [], days, pause, { today: '2026-12-05', nowMs: Date.parse('2026-12-05T12:00:00Z'), known: true });
   assertEquals([u.patch.started_on, u.patch.status, u.patch.handled_at, u.patch.action_kind, u.patch.action_level, u.patch.ended_on, u.patch.final_at],
     ['2026-11-29', 'handled', '2026-12-03T16:00:00.000Z', 'pause', 'ad', undefined, undefined]);
   assertEquals([u.amounts.lost, u.amounts.lostBefore, u.amounts.lostAfter], [500, 200, 300], 'lost from the real start, split at the alert');
@@ -2309,16 +2309,403 @@ Deno.test('«ما حققته» على الخادم: حياة المشكلة — 
   assertEquals(u.rows.filter((r) => r.day === '2026-12-05')[0].saving_est, null, 'today not finished: no saving estimate yet');
   // اليوم ١٣ ديسمبر: التوفير خلص من ٧ أيام = نهائي، والنهاية بتتسجّل والحالة تفضل «عولجت»
   const handled: VProblem = { ...p, started_on: '2026-11-29', status: 'handled', handled_at: '2026-12-03T16:00:00.000Z', action_kind: 'pause', action_level: 'ad' };
-  u = updateOf(V, handled, days, [], { today: '2026-12-13', nowMs: Date.parse('2026-12-13T12:00:00Z') });
+  u = updateOf(V, handled, [], days, [], { today: '2026-12-13', nowMs: Date.parse('2026-12-13T12:00:00Z'), known: true });
   assertEquals([u.patch.ended_on, u.patch.status, typeof u.patch.final_at, Math.round((u.amounts.saving || 0) * 100) / 100], ['2026-12-03', undefined, 'string', 320]);
   assertEquals(u.rows.filter((r) => r.day === '2026-12-06')[0].settled, true, 'settled after the attribution days');
   // من غير تصرّف ويومين كويسين: انتهت دون تصرّف
-  u = updateOf(V, { ...p, started_on: '2026-11-29' }, days, [], { today: '2026-12-08', nowMs: Date.parse('2026-12-08T12:00:00Z') });
+  u = updateOf(V, { ...p, started_on: '2026-11-29' }, [], days, [], { today: '2026-12-08', nowMs: Date.parse('2026-12-08T12:00:00Z'), known: true });
   assertEquals([u.patch.status, u.patch.ended_on, u.patch.handled_at], ['ended', '2026-12-03', undefined], 'ended by itself');
   // إعلان رابح تحت الهدف: مشكلة، وخسارته صفر
   const below: VProblem = { ...p, ad_type: 'sales', kind: 'below_target', settings: { roasTarget: 3 } };
-  u = updateOf(V, below, [vd('2026-12-01', 100, 200), vd('2026-12-02', 100, 200)], [], { today: '2026-12-03', nowMs: Date.parse('2026-12-03T12:00:00Z') });
+  u = updateOf(V, below, [], [vd('2026-12-01', 100, 200), vd('2026-12-02', 100, 200)], [], { today: '2026-12-03', nowMs: Date.parse('2026-12-03T12:00:00Z'), known: true });
   assertEquals([u.patch.status, u.amounts.lost], [undefined, 0], 'below target while selling: still open, loss 0');
+});
+// التحديث من المحفوظ والأحدث (٦ ديسمبر ٢٠٢٦): الأيام اللي اتغيّرت بس بتتكتب، و«مقفول» من قراءة بعد النسب بس (مش بتاريخه)، ومن غير سجل
+// التعديلات مفيش حكم بتصرّف ولا بنهاية، والنهاية بتتقدّم بس، ونصيب يوم التصرّف والمجاميع على الصف
+Deno.test('«ما حققته» على الخادم: التحديث — اللي اتغيّر بس، و«مقفول» من قراءة متأخرة بس، ومن غير سجل التعديلات مفيش حكم، والنهاية بتتقدّم بس', async () => {
+  const V = await valueLib();
+  const nowMs = Date.parse('2026-12-08T10:00:00Z');
+  const p: VProblem = { id: 9, ad_id: 'a', ad_type: 'results', kind: 'no_result', status: 'open', tz: 'UTC', settings: {}, started_on: '2026-11-29',
+    alerted_at: '2026-12-01T09:00:00Z', handled_at: null, action_kind: null, action_level: null, ended_on: null, adset_id: null, campaign_id: null };
+  const sd = (day: string, spend: number, loss: number, settled = false): StoredDay => ({ day, spend, results: 0, sales: 0, loss, saving_est: null, settled });
+  // محفوظة من قراءة وقتها: تاريخها عدّى ٧ أيام، بس مفيش قراءة بعد النسب = مش مقفولة
+  const stored = [sd('2026-11-26', 0, 0), sd('2026-11-27', 0, 0), sd('2026-11-28', 0, 0), sd('2026-11-29', 100, 100), sd('2026-11-30', 100, 100)];
+  const fresh = [vd('2026-12-01', 100), vd('2026-12-02', 50), vd('2026-12-03', 0), vd('2026-12-04', 0), vd('2026-12-05', 0), vd('2026-12-06', 0),
+    vd('2026-12-07', 0), vd('2026-12-08', 0)];
+  let u = updateOf(V, p, stored, fresh, [], { today: '2026-12-08', nowMs, known: false });
+  assertEquals([u.patch.status, u.patch.ended_on, u.patch.handled_at], [undefined, undefined, undefined], 'no action log from the alert: no end and no action judged');
+  u = updateOf(V, p, stored, fresh, [{ level: 'ad', id: 'a', kind: 'pause', time: '2026-12-02T12:00:00Z' }], { today: '2026-12-08', nowMs, known: false });
+  assertEquals([u.patch.status, u.patch.handled_at], [undefined, undefined], 'an action from a log that starts after the alert is not taken (an earlier one could be unseen)');
+  assertEquals(u.rows.map((r) => r.day), ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07', '2026-12-08'],
+    'stored days that did not change are not rewritten');
+  assertEquals(u.rows.filter((r) => r.settled).map((r) => r.day), ['2026-12-01'], 'only a day read after its 7 attribution days is settled');
+  assertEquals([u.patch.lost, u.patch.lost_before, u.patch.saving, u.patch.missing_days], [350, 200, undefined, undefined], 'totals on the row (saving stays empty, no gaps): from the real start, before the alert day');
+  u = updateOf(V, p, stored, fresh, [], { today: '2026-12-08', nowMs, known: true });
+  assertEquals([u.patch.status, u.patch.ended_on], ['ended', '2026-12-02'], 'log known and no action: ended by itself after two days without spend');
+  // النهاية بتتقدّم بس
+  u = updateOf(V, { ...p, status: 'ended', ended_on: '2026-12-04' }, stored, fresh, [], { today: '2026-12-08', nowMs, known: true });
+  assertEquals([u.patch.ended_on, u.patch.status], ['2026-12-02', undefined]);
+  u = updateOf(V, { ...p, status: 'ended', ended_on: '2026-11-30' }, stored, fresh, [], { today: '2026-12-08', nowMs, known: true });
+  assertEquals(u.patch.ended_on, undefined, 'never later than recorded');
+  // تصرّف اتعرف بعد ما انتهت دون تصرّف: بقت «عولجت»
+  const pause = [{ level: 'ad', id: 'a', kind: 'pause', time: '2026-12-02T12:00:00Z' }];
+  u = updateOf(V, { ...p, status: 'ended', ended_on: '2026-12-02' }, stored, fresh, pause, { today: '2026-12-08', nowMs, known: true });
+  assertEquals([u.patch.status, u.patch.handled_at], ['handled', '2026-12-02T12:00:00.000Z']);
+  // نصيب يوم التصرّف من الساعات: بيتحفظ على الصف ويتحسب بيه (ربع يوم ٢ ديسمبر قبل الإيقاف)
+  u = updateOf(V, p, stored, fresh, pause, { today: '2026-12-08', nowMs, known: true, actionShare: 0.25 });
+  assertEquals([u.patch.status, u.patch.action_share, u.patch.lost, u.patch.saving], ['handled', 0.25, 312.5, 300]);
+  // أيام قديمة اتقرت وهي لسه بتتنسب: مش «نهائية» لحد ما تتقري تاني بعد النسب
+  const q: VProblem = { ...p, started_on: '2026-11-01', alerted_at: '2026-11-01T09:00:00Z' };
+  const oldDays = [sd('2026-11-01', 100, 100), sd('2026-11-02', 100, 100), sd('2026-11-03', 0, 0), sd('2026-11-04', 0, 0)];
+  u = updateOf(V, q, oldDays, [], [], { today: '2026-12-08', nowMs, known: true });
+  assertEquals([u.patch.status, u.patch.ended_on, u.patch.final_at, u.rows.length], ['ended', '2026-11-02', undefined, 0]);
+  u = updateOf(V, q, oldDays.map((d) => ({ ...d, settled: true })), [], [], { today: '2026-12-08', nowMs, known: true });
+  assertEquals(typeof u.patch.final_at, 'string', 'settled days: final');
+  u = updateOf(V, q, oldDays.map((d) => ({ ...d, settled: true })), [], [], { today: '2026-12-08', nowMs, known: false });
+  assertEquals(u.patch.final_at, undefined, 'never final while an action could still be unseen');
+  // الإعدادات اللي اتحكم بيها: الهدف وأقصى تكلفة، وحد حملة الإعلان بس من قائمة الحملات
+  assertEquals(settingsSnap({ roasTarget: 3, maxCost: { purchase: 50 }, campaignMaxCost: { '7': 40, '8': 90 }, cprWarnMultiple: 2 }, '7'),
+    { roasTarget: 3, maxCost: { purchase: 50 }, campaignMaxCost: { '7': 40 } });
+  assertEquals(settingsSnap(null, '7'), {});
+});
+Deno.test('«ما حققته» على الخادم: طلب التسجيل من الأداة — الشكل الصح بس، وأي غلط بيرفض الطلب كله (مبنسجّلش أرقام ناقصة أو غلط)', async () => {
+  const V = await valueLib();
+  const now = Date.parse('2026-12-08T10:00:00Z');
+  const ad = { id: '120', name: 'Ad' + String.fromCharCode(0x202e) + ' x', adset: '9', campaign: '7', campaignName: 'C', days: [['2026-12-08', 10, 0, 0], ['2026-12-07', 100, 1, 300]] };
+  const ok: any = {
+    tz: 'Asia/Riyadh', currency: 'SAR', sales: true, ads: [ad], urgent: [{ code: 'loss', adId: '120', setMerged: ['121'] }],
+    actions: { since: '2026-11-01T00:00:00+0000', list: [{ level: 'adsquad', id: '9', kind: 'pause', time: '2026-12-07T10:00:00+0000' }] },
+    window: { from: '2026-12-01', to: '2026-12-08' }, spent: ['120'], shares: { '5': 0.5 }
+  };
+  const x = cleanSync(ok, V, now)!;
+  assertEquals([x.tz, x.today, x.currency, x.ads['120'].adType, x.ads['120'].name, x.ads['120'].days.map((d) => d.day)],
+    ['Asia/Riyadh', '2026-12-08', 'SAR', 'sales', 'Ad x', ['2026-12-07', '2026-12-08']], 'days sorted, hidden characters out of the name');
+  assertEquals([x.actions!.list[0].level, x.actions!.since, x.window, x.spent, x.shares, x.urgent[0].level],
+    ['adset', '2026-11-01T00:00:00.000Z', { from: '2026-12-01', to: '2026-12-08' }, { '120': true }, { '5': 0.5 }, 'critical']);
+  const bad: any[] = [
+    { ...ok, tz: 'Mars/Base' }, { ...ok, tz: undefined },
+    { ...ok, ads: [{ ...ad, id: 'x y' }] }, { ...ok, ads: [ad, ad] },
+    { ...ok, ads: [{ ...ad, days: [['2026-12-10', 1, 0, 0]] }] }, { ...ok, ads: [{ ...ad, days: [['2025-01-01', 1, 0, 0]] }] },
+    { ...ok, ads: [{ ...ad, days: [['2026-12-08', -1, 0, 0]] }] }, { ...ok, ads: [{ ...ad, days: [['2026-12-08', 1, 0, 0], ['2026-12-08', 2, 0, 0]] }] },
+    { ...ok, ads: [{ ...ad, days: [['2026-02-30', 1, 0, 0]] }] }, { ...ok, ads: [{ ...ad, days: [['2026-12-08', 1, 0]] }] },
+    { ...ok, ads: [{ ...ad, adset: 'a b' }] }, { ...ok, ads: Array.from({ length: 401 }, (_, i) => ({ id: 'a' + i, days: [] })) },
+    { ...ok, urgent: [{ code: 'LOSS', adId: '120' }] }, { ...ok, urgent: [{ code: 'loss', adId: '120', setMerged: ['x y'] }] }, { ...ok, urgent: null },
+    { ...ok, actions: { since: 'yesterday', list: [] } },
+    { ...ok, actions: { since: ok.actions.since, list: [{ level: 'account', id: '9', kind: 'pause', time: '2026-12-07T10:00:00Z' }] } },
+    { ...ok, actions: { since: ok.actions.since, list: [{ level: 'ad', id: '9', kind: 'budget', time: '2026-12-07T10:00:00Z', from: -5, to: 1 }] } },
+    { ...ok, window: { from: '2026-12-08', to: '2026-12-01' } }, { ...ok, window: { from: '2026-09-01', to: '2026-12-08' } }, { ...ok, spent: undefined },
+    { ...ok, shares: { '0': 0.5 } }, { ...ok, shares: { '5': 1.5 } }, { ...ok, shares: [0.5] }
+  ];
+  bad.forEach((b, i) => assertEquals(cleanSync(b, V, now), null, 'case ' + i));
+  // العملة الغلط بتتشال بس، ومن غير قيمة مبيعات في الحساب = نتائج
+  const y = cleanSync({ ...ok, currency: 'riyal', sales: false }, V, now)!;
+  assertEquals([y.currency, y.ads['120'].adType], [null, 'results']);
+  // التوقيت بيحدد النهارده: ١٠:٣٠ مساءً بتوقيت جرينتش = اليوم اللي بعده في الرياض
+  assertEquals([cleanSync({ ...ok, tz: 'UTC' }, V, Date.parse('2026-12-08T22:30:00Z'))!.today, cleanSync(ok, V, Date.parse('2026-12-08T22:30:00Z'))!.today],
+    ['2026-12-08', '2026-12-09']);
+});
+
+// قاعدة وهمية بنفس فلاتر PostgREST اللي value.ts بيستعملها: المشكلات وأيامها والحسابات المتابَعة، والموافقة في سجل المستخدم، والمتاجر،
+// وصلاحيات القراءة (vault_*)، وMeta وSnapchat للإثبات. race = جهاز تاني بيسجّل مشكلة الإعلان ده قبلنا بلحظة؛ onPatch = تعديل بيحصل
+// على الصف قبل ما تعديلنا يوصل
+const VU = '0c0c0c0c-0000-4000-8000-000000000001', VU2 = '0c0c0c0c-0000-4000-8000-000000000002', VSTORE = '0c0c0c0c-0000-4000-8000-0000000000aa';
+const VTOK = 'EAAvalueTokenAAAAAAAAAAAAAAAAAAAAAA', VSEALED = 'v2.' + 'a'.repeat(16) + '.' + 'b'.repeat(40);
+function valueWorld() {
+  const w = {
+    problems: [] as any[], days: [] as any[], accounts: [] as any[], digestAccounts: [] as any[], tokens: [] as any[], sealed: [] as any[],
+    prefs: { [VU]: { valueAck3: true }, [VU2]: { valueAck3: true } } as Record<string, any>,
+    stores: [] as any[], members: [] as any[], storeAccounts: [] as any[],
+    nextId: 1, exchanges: 0, sealedPuts: 0, dayWrites: 0, race: null as string | null, onPatch: null as { id: number; fn: (row: any) => void } | null
+  };
+  const q = (url: string) => new URLSearchParams(url.split('?')[1] || '');
+  const match = (row: any, p: URLSearchParams) => {
+    for (const [k, v] of p.entries()) {
+      if (['select', 'order', 'limit', 'offset', 'on_conflict'].indexOf(k) > -1) continue;
+      if (v === 'is.null') { if (row[k] != null) return false; continue; }
+      if (v === 'not.is.null') { if (row[k] == null) return false; continue; }
+      if (v.indexOf('eq.') === 0) { if (String(row[k]) !== v.slice(3)) return false; continue; }
+      if (v.indexOf('in.(') === 0) { if (v.slice(4, -1).split(',').indexOf(String(row[k])) < 0) return false; continue; }
+      if (v.indexOf('gte.') === 0) { if (!(String(row[k]) >= v.slice(4))) return false; continue; }
+      if (v.indexOf('lte.') === 0) { if (!(String(row[k]) <= v.slice(4))) return false; continue; }
+      throw new Error('filter ' + k + '=' + v);
+    }
+    return true;
+  };
+  const sorted = (rows: any[], order: string | null) => {
+    if (!order) return rows;
+    const keys = order.split(',').map((s) => ({ c: s.split('.')[0], desc: s.split('.')[1] === 'desc' }));
+    return rows.slice().sort((a, b) => {
+      for (const k of keys) { if (a[k.c] < b[k.c]) return k.desc ? 1 : -1; if (a[k.c] > b[k.c]) return k.desc ? -1 : 1; }
+      return 0;
+    });
+  };
+  const page = (rows: any[], p: URLSearchParams) => {
+    const all = sorted(rows.filter((r) => match(r, p)), p.get('order'));
+    const off = Number(p.get('offset') || 0), lim = p.get('limit') == null ? all.length : Number(p.get('limit')), part = all.slice(off, off + lim);
+    return new Response(JSON.stringify(part.map((r) => ({ ...r }))), { status: 200, headers: { 'content-type': 'application/json',
+      'content-range': (part.length ? off + '-' + (off + part.length - 1) : '*') + '/' + all.length } });
+  };
+  const openClash = (a: any, b: any) => a.status === 'open' && b.status === 'open' && a.platform === b.platform && a.account_id === b.account_id &&
+    a.ad_id === b.ad_id && (a.store_id ? a.store_id === b.store_id : (!b.store_id && a.user_id === b.user_id));
+  const addProblem = (r: any) => {
+    const row = { id: w.nextId++, action_share: null, lost: 0, lost_before: 0, saving: null, missing_days: 0, final_at: null, handled_at: null,
+      action_kind: null, action_level: null, ended_on: null, ...r };
+    w.problems.push(row);
+  };
+  stubFetch((url, init) => {
+    const method = (init && init.method) || 'GET', body = init && init.body ? JSON.parse(String(init.body)) : null, p = q(url);
+    if (url.indexOf('graph.facebook.com') > -1) {
+      if (url.indexOf('/oauth/access_token') > -1) { w.exchanges++; return json({ access_token: 'LONGvalueToken_abcdefghijklmnop', expires_in: 5184000 }); }
+      if (url.indexOf('/me?') > -1) return json({ id: '777' });
+      const m = /\/(act_\d+)\?/.exec(url);
+      return m && (m[1] === 'act_1' || m[1] === 'act_2') ? json({ id: m[1], name: 'N', currency: 'SAR', timezone_name: 'UTC' }) : json({ error: { code: 100 } }, 400);
+    }
+    if (url.indexOf('adsapi.snapchat.com') > -1) {
+      const m = /adaccounts\/([^/?]+)/.exec(url);
+      return m ? json({ adaccounts: [{ adaccount: { id: decodeURIComponent(m[1]) } }] }) : json({}, 404);
+    }
+    if (url.indexOf('/rest/v1/rpc/') > -1) {
+      const fn = url.split('/rest/v1/rpc/')[1].split('?')[0], nowIso = new Date().toISOString();
+      if (fn === 'vault_user_put') {
+        w.tokens = w.tokens.filter((t) => !(t.user === body.p_user && t.account === body.p_account))
+          .concat([{ user: body.p_user, account: body.p_account, expires_at: body.p_expires, updated_at: nowIso, last_error: null }]);
+        return new Response('', { status: 200 });
+      }
+      if (fn === 'vault_user_status') return json(w.tokens.filter((t) => t.user === body.p_user).map((t) => ({ account_id: t.account, expires_at: t.expires_at, updated_at: t.updated_at, last_error: t.last_error })));
+      if (fn === 'vault_user_delete') { w.tokens = w.tokens.filter((t) => !(t.user === body.p_user && (body.p_account == null || t.account === body.p_account))); return new Response('', { status: 200 }); }
+      if (fn === 'vault_sealed_put') {
+        w.sealedPuts++;
+        w.sealed = w.sealed.filter((t) => !(t.user === body.p_user && t.platform === body.p_platform && t.account === body.p_account))
+          .concat([{ user: body.p_user, platform: body.p_platform, account: body.p_account, expires_at: body.p_expires, updated_at: nowIso, last_error: null }]);
+        return new Response('', { status: 200 });
+      }
+      if (fn === 'vault_sealed_status') return json(w.sealed.filter((t) => t.user === body.p_user).map((t) => ({ platform: t.platform, account_id: t.account, expires_at: t.expires_at, updated_at: t.updated_at, last_error: t.last_error })));
+      if (fn === 'vault_sealed_delete') {
+        w.sealed = w.sealed.filter((t) => !(t.user === body.p_user && (body.p_platform == null || t.platform === body.p_platform) && (body.p_account == null || t.account === body.p_account)));
+        return new Response('', { status: 200 });
+      }
+      throw new Error('rpc ' + fn);
+    }
+    const table = (url.split('/rest/v1/')[1] || '').split('?')[0];
+    if (table === 'value_problems') {
+      if (method === 'GET') return page(w.problems, p);
+      if (method === 'POST') {
+        const list = Array.isArray(body) ? body : [body];
+        if (w.race && list.some((r: any) => r.ad_id === w.race)) { addProblem({ ...list.filter((r: any) => r.ad_id === w.race)[0] }); w.race = null; }
+        if (list.some((r: any) => w.problems.some((x) => openClash(x, r)))) return json({ code: '23505', message: 'duplicate key' }, 409);
+        list.forEach(addProblem);
+        return new Response(null, { status: 201 });
+      }
+      if (method === 'PATCH') {
+        if (w.onPatch && p.get('id') === 'eq.' + w.onPatch.id) { const hook = w.onPatch.fn; w.onPatch = null; w.problems.filter((r) => r.id === Number(p.get('id')!.slice(3))).forEach(hook); }
+        const hit = w.problems.filter((r) => match(r, p));
+        hit.forEach((r) => Object.assign(r, body));
+        return json(hit);
+      }
+    }
+    if (table === 'value_problem_days') {
+      if (method === 'GET') return page(w.days, p);
+      if (method === 'POST') {
+        (body as any[]).forEach((r) => {
+          w.dayWrites++;
+          const had = w.days.filter((d) => d.problem_id === r.problem_id && d.day === r.day)[0];
+          if (had) Object.assign(had, r); else w.days.push({ ...r });
+        });
+        return new Response(null, { status: 201 });
+      }
+    }
+    if (table === 'value_accounts') {
+      if (method === 'GET') return page(w.accounts, p);
+      if (method === 'POST') {
+        const had = w.accounts.filter((a) => a.user_id === body.user_id && a.platform === body.platform && a.account_id === body.account_id)[0];
+        if (had) Object.assign(had, body); else w.accounts.push({ read_on: null, next_at: new Date().toISOString(), ...body });
+        return new Response(null, { status: 201 });
+      }
+      if (method === 'DELETE') { w.accounts = w.accounts.filter((a) => !match(a, p)); return new Response(null, { status: 204 }); }
+    }
+    if (table === 'user_settings' && method === 'GET') {
+      const u = (p.get('user_id') || '').slice(3);
+      return json(w.prefs[u] ? [{ settings: { all: {}, prefs: w.prefs[u] } }] : []);
+    }
+    if (table === 'user_digest_accounts' && method === 'GET') return page(w.digestAccounts, p);
+    if (table === 'stores' && method === 'GET') return page(w.stores, p);
+    if (table === 'store_members' && method === 'GET') {
+      const rows = w.members.filter((m) => match(m, p));
+      return json(rows.map((m) => ({ role: m.role, stores: { id: m.store_id, name: (w.stores.filter((s) => s.id === m.store_id)[0] || {}).name } })));
+    }
+    if (table === 'store_accounts' && method === 'GET') return page(w.storeAccounts, p);
+    throw new Error('unexpected fetch ' + method + ' ' + url);
+  });
+  return w;
+}
+const valueEngineFake: ValueEngine = async () => ({ V: await valueLib(), settingsOf: async () => ({ roasTarget: 3, maxCost: { purchase: 50 }, cprWarnMultiple: 2 }) });
+async function valueCall(user: string, action: string, b: Record<string, unknown>, engine: ValueEngine = valueEngineFake): Promise<[number, any]> {
+  const r = await handleValue(action, { action, ...b }, user, null, engine);
+  return [r.status, await r.json()];
+}
+// أيام بالنسبة للنهارده (UTC — توقيت الحسابات الوهمية)
+async function valueDays() {
+  const V = await valueLib(), today = new Date().toISOString().slice(0, 10);
+  return (k: number) => V._.shiftKey(today, k);
+}
+function valueBase(D: (k: number) => string, extra: Record<string, unknown> = {}) {
+  return {
+    platform: 'meta', accountId: 'act_1', platformToken: VTOK, tz: 'UTC', currency: 'SAR', sales: false,
+    ads: [{ id: '111', name: 'Ad one', adset: '22', campaign: '33', campaignName: 'Camp', days: [-7, -6, -5, -4, -3, -2, -1, 0].map((k) => [D(k), 100, 0, 0]) }],
+    urgent: [{ code: 'waste-week', adId: '111' }], actions: { since: D(-30) + 'T00:00:00Z', list: [] }, window: { from: D(-7), to: D(0) }, spent: ['111'], ...extra
+  };
+}
+Deno.test('«ما حققته» على الخادم: من الأداة — المشكلة ببدايتها الحقيقية وأيامها، والتصرّف بعدها بيعالجها، والفترة والقائمة التفصيلية، والصلاحية مرة في اليوم', async () => {
+  const w = valueWorld();
+  try {
+    const D = await valueDays(), base = valueBase(D);
+    let [s, res] = await valueCall(VU, 'value.sync', base);
+    assertEquals([s, res.consent, res.track, res.problems.length], [200, true, 'ok', 1]);
+    const p0 = w.problems[0];
+    assertEquals([p0.store_id, p0.user_id, p0.ad_id, p0.ad_name, p0.campaign_name, p0.started_on, p0.alert_source, p0.status, p0.settings, p0.currency, p0.tz],
+      [null, VU, '111', 'Ad one', 'Camp', D(-7), 'app', 'open', { roasTarget: 3, maxCost: { purchase: 50 } }, 'SAR', 'UTC'],
+      'personal record (no store has this account); the real start = the first known bad day; the judging settings kept');
+    assertEquals(w.days.map((d) => d.day), [-7, -6, -5, -4, -3, -2, -1, 0].map(D), 'the problem days kept');
+    assertEquals(w.days.filter((d) => d.settled).map((d) => d.day), [D(-7)], 'read 7 days after: settled');
+    assertEquals([res.problems[0].lost, res.problems[0].lostBefore, res.problems[0].saving, res.problems[0].missing, res.problems[0].status], [800, 700, null, 0, 'open']);
+    assertEquals([w.accounts.length, w.accounts[0].store_id, w.accounts[0].tz, w.accounts[0].status, w.exchanges, w.tokens.length], [1, null, 'UTC', 'ok', 1, 1],
+      'the account followed daily, its read access kept (exchanged once)');
+    // تاني تحديث: الأيام اللي متغيّرتش مبتتكتبش، ومفيش تبديل صلاحية تاني مع Meta في نفس اليوم، ومفيش مشكلة مكررة
+    const writes = w.dayWrites;
+    [s, res] = await valueCall(VU, 'value.sync', base);
+    assertEquals([s, w.problems.length, w.exchanges, w.dayWrites - writes], [200, 1, 1, 0]);
+    // يوم مقفول (اتقرا بعد ما نسبه خلص) مبيتغيّرش من الأداة — القراءة اليومية للخادم بس
+    await valueCall(VU, 'value.sync', valueBase(D, { ads: [{ ...base.ads[0], days: [[D(-7), 999, 0, 0]].concat(base.ads[0].days.slice(1)) }] }));
+    assertEquals(w.days.filter((d) => d.day === D(-7))[0].spend, 100, 'a settled day is not changed by the tool');
+    // سجل تعديلات بيبدأ بعد التنبيه: مفيش حكم بتصرّف (ممكن يكون فيه تصرّف قبل بدايته مشفناهوش)
+    const at = new Date(Date.parse(p0.alerted_at) + 1000).toISOString(), late = new Date(Date.parse(p0.alerted_at) + 500).toISOString();
+    await valueCall(VU, 'value.sync', valueBase(D, { actions: { since: late, list: [{ level: 'ad', id: '111', kind: 'pause', time: at }] } }));
+    assertEquals([w.problems[0].status, w.problems[0].handled_at], ['open', null], 'a log that starts after the alert: no action judged');
+    // التصرّف: إيقاف الإعلان بعد التنبيه → «عولجت» بوقته الحقيقي (سجل التعديلات من الأداة)
+    [s, res] = await valueCall(VU, 'value.sync', valueBase(D, { actions: { since: D(-30) + 'T00:00:00Z', list: [{ level: 'ad', id: '111', kind: 'pause', time: at }] } }));
+    assertEquals([w.problems[0].status, w.problems[0].handled_at, w.problems[0].action_kind, w.problems[0].action_level, w.problems[0].saving], ['handled', at, 'pause', 'ad', 0]);
+    // نفس التنبيه تاني والمشكلة اتعالجت ولسه مخلصتش: نفس المشكلة (مش واحدة جديدة)
+    await valueCall(VU, 'value.sync', base);
+    assertEquals(w.problems.length, 1, 'handled and not ended: the same alert is the same problem');
+    // الفترة: مجموع أيامها هي (قبل يوم التنبيه منها)، والقائمة التفصيلية بأيام المشكلة كلها
+    [s, res] = await valueCall(VU, 'value.list', { platform: 'meta', accountId: 'act_1', platformToken: VTOK, since: D(-3), until: D(0) });
+    assertEquals([s, res.problems[0].period], [200, { lost: 400, lostBefore: 300, saving: 0 }]);
+    [s, res] = await valueCall(VU, 'value.list', { platform: 'meta', accountId: 'act_1', platformToken: VTOK, problem: p0.id });
+    assertEquals([res.problems[0].days.length, res.problems[0].days[0], res.tracked],
+      [8, { day: D(-7), spend: 100, results: 0, sales: 0, loss: 100, saving: null, settled: true }, { status: 'ok', readOn: null, mine: true }]);
+  } finally { restoreFetch(); }
+});
+Deno.test('«ما حققته» على الخادم: قبل الموافقة الجديدة قراءة بس، والطلب الغلط بيترفض، والحساب لازم صاحب الدخول يكون شايفه في المنصة', async () => {
+  const w = valueWorld();
+  try {
+    w.prefs[VU] = { valueAck2: true };
+    const D = await valueDays(), base = valueBase(D);
+    let [s, res] = await valueCall(VU, 'value.sync', base);
+    assertEquals([s, res.consent, res.track, res.problems, w.problems.length, w.accounts.length, w.tokens.length, w.exchanges], [200, false, null, [], 0, 0, 0, 0],
+      'nothing recorded and no read access kept before the new consent');
+    [s] = await valueCall(VU, 'value.sync', { ...base, tz: 'Nowhere/Land' });
+    assertEquals(s, 400);
+    [s] = await valueCall(VU, 'value.sync', { ...base, accountId: 'act_9' });
+    assertEquals(s, 403, 'the platform does not show this account to the token owner');
+    [s] = await valueCall(VU, 'value.list', { platform: 'meta', accountId: 'act_1' });
+    assertEquals(s, 400, 'no platform token');
+    [s, res] = await valueCall(VU, 'value.list', { platform: 'meta', accountId: 'act_1', platformToken: VTOK }, async () => { throw new Error('engine'); });
+    assertEquals([s, res.error], [503, 'engine']);
+    [s] = await valueCall('not-a-user', 'value.list', { platform: 'meta', accountId: 'act_1', platformToken: VTOK });
+    assertEquals(s, 401);
+    [s] = await valueCall(VU, 'value.other', {});
+    assertEquals(s, 400);
+  } finally { restoreFetch(); }
+});
+Deno.test('«ما حققته» على الخادم: كل حساب بمتجره — حساب المتجر في سجل المتجر (المالك والعضو بيشوفوا نفس المشكلة)، وحساب برّه متاجره في سجله الشخصي', async () => {
+  const w = valueWorld();
+  try {
+    w.stores.push({ id: VSTORE, name: 'S', owner_id: VU, created_at: '2026-11-27' });
+    w.members.push({ store_id: VSTORE, user_id: VU2, role: 'viewer', created_at: '2026-11-28' });
+    w.storeAccounts.push({ store_id: VSTORE, platform: 'meta', account_id: 'act_1' });
+    const D = await valueDays();
+    let [s, res] = await valueCall(VU2, 'value.sync', valueBase(D));
+    assertEquals([s, w.problems[0].store_id, w.problems[0].user_id, w.accounts[0].store_id], [200, VSTORE, VU2, VSTORE], 'the member records in the store record');
+    [s, res] = await valueCall(VU, 'value.list', { platform: 'meta', accountId: 'act_1', platformToken: VTOK });
+    assertEquals([res.problems.length, res.problems[0].id, res.tracked], [1, w.problems[0].id, { status: 'ok', readOn: null, mine: false }],
+      'the owner sees the same problem, and that the account is read daily (by a team member)');
+    [s, res] = await valueCall(VU2, 'value.sync', valueBase(D, { accountId: 'act_2' }));
+    const mine = w.problems.filter((p) => p.account_id === 'act_2');
+    assertEquals([mine.length, mine[0].store_id, mine[0].user_id], [1, null, VU2], 'an account outside the store: personal record');
+    [s, res] = await valueCall(VU, 'value.list', { platform: 'meta', accountId: 'act_2', platformToken: VTOK });
+    assertEquals(res.problems, [], 'someone else\'s personal record is not shown');
+    assertEquals(await ownerOf(VU2, 'meta', 'act_2', VSTORE), { store: null, user: VU2 }, 'a store preference does not move an account that is not the store account');
+    assertEquals(await ownerOf(VU2, 'meta', 'act_1', 'random'), { store: VSTORE, user: VU2 });
+  } finally { restoreFetch(); }
+});
+Deno.test('«ما حققته» على الخادم: جهازين في نفس اللحظة — المشكلة المفتوحة مرة واحدة، والتعديل بشرط الحالة مبيكتبش فوق تصرّف اتسجّل', async () => {
+  const w = valueWorld();
+  try {
+    const D = await valueDays();
+    w.race = '111';
+    const two = valueBase(D, {
+      ads: [valueBase(D).ads[0], { id: '112', days: [-1, 0].map((k) => [D(k), 50, 0, 0]) }],
+      urgent: [{ code: 'waste-week', adId: '111' }, { code: 'waste', adId: '112' }], spent: ['111', '112']
+    });
+    const [s] = await valueCall(VU, 'value.sync', two);
+    assertEquals([s, w.problems.filter((p) => p.ad_id === '111').length, w.problems.filter((p) => p.ad_id === '112').length], [200, 1, 1]);
+    // جهاز تاني سجّل تصرّف على المشكلة قبل ما «انتهت» توصل: الصف بيفضل «عولجت»
+    const p112 = w.problems.filter((p) => p.ad_id === '112')[0];
+    const stop = valueBase(D, {
+      ads: [{ id: '112', days: [-5, -4, -3, -2, -1, 0].map((k) => [D(k), k < -2 ? 50 : 0, 0, 0]) }], urgent: [], window: undefined, spent: undefined
+    });
+    p112.alerted_at = D(-5) + 'T09:00:00.000Z';
+    p112.started_on = D(-5);
+    w.onPatch = { id: p112.id, fn: (row) => { row.handled_at = D(-4) + 'T10:00:00.000Z'; row.action_kind = 'pause'; row.action_level = 'ad'; row.status = 'handled'; } };
+    await valueCall(VU, 'value.sync', stop);
+    assertEquals([p112.status, p112.handled_at, p112.ended_on], ['handled', D(-4) + 'T10:00:00.000Z', null]);
+  } finally { restoreFetch(); }
+});
+Deno.test('«ما حققته» على الخادم: إعلان المشكلة مصرفش في النافذة — أيام صفر لو المصدر قال مين صرف، ومن غيرها أيامه بتفضل زي ما هي', async () => {
+  const w = valueWorld();
+  try {
+    const D = await valueDays();
+    await valueCall(VU, 'value.sync', valueBase(D));
+    const id = w.problems[0].id;
+    // الإعلان مش في الإعلانات: من غير «مين صرف» مفيش أيام جديدة
+    const before = w.days.length;
+    await valueCall(VU, 'value.sync', valueBase(D, { ads: [], urgent: [], window: undefined, spent: undefined }));
+    assertEquals(w.days.length, before);
+    // المصدر بيقول إنه صرف في النافذة بس أيامه موصلتش: بتفضل زي ما هي (مش صفر)
+    await valueCall(VU, 'value.sync', valueBase(D, { ads: [], urgent: [], window: { from: D(-1), to: D(0) }, spent: ['111'] }));
+    assertEquals(w.days.filter((d) => d.problem_id === id && d.day >= D(-1)).map((d) => d.spend), [100, 100], 'it spent but its days did not come: kept as they were');
+    // بالنافذة واللي صرفوا فيها (هو مش منهم): أيامه في النافذة صفر
+    await valueCall(VU, 'value.sync', valueBase(D, { ads: [], urgent: [], window: { from: D(-1), to: D(0) }, spent: ['999'] }));
+    assertEquals(w.days.filter((d) => d.problem_id === id && d.day >= D(-1)).map((d) => [d.day, d.spend, d.loss]), [[D(-1), 0, 0], [D(0), 0, 0]]);
+  } finally { restoreFetch(); }
+});
+Deno.test('«ما حققته» على الخادم: Snapchat بالنسخة المقفولة (مرة لحد ما انتهاؤها عندنا يقرب)، وإيقاف المتابعة بيمسح الصلاحية لو الحساب مش في الملخص', async () => {
+  const w = valueWorld();
+  try {
+    const D = await valueDays();
+    // صلاحية Meta محفوظة للملخص من أقل من يوم: الحساب بيتسجّل للمتابعة من غير تبديل تاني مع Meta
+    w.tokens.push({ user: VU, account: 'act_2', expires_at: new Date(Date.now() + 50 * 86400000).toISOString(), updated_at: new Date().toISOString(), last_error: null });
+    w.digestAccounts.push({ user_id: VU, platform: 'meta', account_id: 'act_2' });
+    let [s, res] = await valueCall(VU, 'value.sync', valueBase(D, { accountId: 'act_2' }));
+    assertEquals([s, res.track, w.exchanges, w.accounts.map((a) => a.platform + ':' + a.account_id)], [200, 'ok', 0, ['meta:act_2']]);
+    const snap = valueBase(D, { platform: 'snapchat', accountId: SNAP_ACCT, platformToken: 'snapAccessToken_abcdefghijklmnop' });
+    [s, res] = await valueCall(VU, 'value.sync', snap);
+    assertEquals([s, res.track, w.accounts.length, w.sealedPuts], [200, 'failed', 1, 0], 'no sealed copy: not followed (the problems are still recorded)');
+    assertEquals(w.problems.filter((p) => p.platform === 'snapchat').length, 1);
+    [s, res] = await valueCall(VU, 'value.sync', { ...snap, sealed: VSEALED });
+    assertEquals([res.track, w.accounts.length, w.accounts[1].platform, w.sealedPuts], ['ok', 2, 'snapchat', 1]);
+    [s, res] = await valueCall(VU, 'value.sync', { ...snap, sealed: VSEALED });
+    assertEquals(w.sealedPuts, 1, 'kept within a day: not stored again');
+    // إيقاف المتابعة: Snapchat من غير الملخص → الصلاحية بتتمسح؛ Meta في الملخص → بتفضل
+    [s] = await valueCall(VU, 'value.untrack', { platform: 'snapchat', accountId: SNAP_ACCT });
+    assertEquals([s, w.accounts.length, w.sealed.length], [200, 1, 0]);
+    [s] = await valueCall(VU, 'value.untrack', { platform: 'meta', accountId: 'act_2' });
+    assertEquals([s, w.accounts.length, w.tokens.length], [200, 0, 1], 'still in the email summary: its access stays');
+    [s] = await valueCall(VU, 'value.untrack', { platform: 'tiktok', accountId: 'x' });
+    assertEquals(s, 400);
+    [s] = await valueCall(VU, 'value.untrack', { platform: 'meta', accountId: 'act 1' });
+    assertEquals(s, 400);
+  } finally { restoreFetch(); }
 });
 // البريد بسجل الحساب بس: من غيره حكم الربح بيستنى زي الأداة (النسخة القديمة اللي كانت مع الملخص كانت ×٣/×١ غلط — اتشاف حياً)
 Deno.test('البريد بيقرا سجل الحساب بس — من غيره أو من غير مستهدف فيه حكم الربح بيستنى زي الأداة', () => {
@@ -2336,7 +2723,9 @@ function fakeDigestDb() {
     names: { act_1: 'Store one', act_2: 'Store two' } as Record<string, string>, legacyOwner: {} as Record<string, string>,
     // المتاجر وربطها (المرحلة ٤ — links.proof وlinks.source من connect.ts بيقروها): { id, owner_id } و{ store_id, user_id, role }
     // و{ store_id, platform, account_id } و{ store_id, platform, connected_by } — فاضية = مفيش متجر
-    stores: [] as any[], members: [] as any[], storeAccounts: [] as any[], links: [] as any[]
+    stores: [] as any[], members: [] as any[], storeAccounts: [] as any[], links: [] as any[],
+    // الحسابات المتابَعة يومياً لـ«ما حققته» (value.ts — ٦ ديسمبر ٢٠٢٦): { user_id, platform, account_id }
+    valueAccounts: [] as any[]
   };
   const q = (url: string) => new URLSearchParams(url.split('?')[1] || '');
   Deno.env.set('RESEND_API_KEY', 'test-resend-key');   // رسائل التأكيد بتروح لـ api.resend.com الوهمي تحت (بيتشال في restoreDigestEnv)
@@ -2428,10 +2817,38 @@ function fakeDigestDb() {
     if (method === 'GET' && url.indexOf('/rest/v1/stores?') > -1) {
       return json(store.stores.filter((s) => s.id === eqv(p, 'id')).map((s) => ({ owner_id: s.owner_id })));
     }
+    if (url.indexOf('/rest/v1/value_accounts') > -1) {
+      if (method === 'GET') return json(store.valueAccounts.filter((a) => a.user_id === u));
+      if (method === 'DELETE') {
+        const plat = eqv(p, 'platform');
+        store.valueAccounts = store.valueAccounts.filter((a) => !(a.user_id === u && (!plat || a.platform === plat)));
+        return new Response(null, { status: 204 });
+      }
+    }
     throw new Error('unexpected fetch ' + method + ' ' + url);
   });
   return store;
 }
+// «ما حققته» على الخادم (٦ ديسمبر ٢٠٢٦): صلاحية الحساب مشتركة بين الملخص والقراءة اليومية (نفس الصف) — خروج الحساب من الملخص أو إيقاف الملخص
+// مبيمسحش صلاحية حساب متابَع، و«فصل» المنصة بيوقف متابعتها وبيمسح صلاحياتها كلها
+Deno.test('الملخص و«ما حققته»: الحساب المتابَع يومياً بيحتفظ بصلاحيته لو خرج من الملخص أو الملخص وقف، و«فصل» المنصة بيوقف متابعته وبيمسحها', async () => {
+  const U = '33333333-2222-4111-8000-000000000001';
+  const store = fakeDigestDb();
+  try {
+    store.digests.push({ user_id: U, email: 'a@b.co', enabled: true, lang: 'ar', timezone: 'UTC', summary_days: [0], summary_hour: 9 });
+    store.accounts.push({ user_id: U, platform: 'meta', account_id: 'act_1' }, { user_id: U, platform: 'meta', account_id: 'act_2' }, { user_id: U, platform: 'meta', account_id: 'act_3' });
+    store.tokens.push({ user: U, account: 'act_1' }, { user: U, account: 'act_2' }, { user: U, account: 'act_3' });
+    store.valueAccounts.push({ user_id: U, platform: 'meta', account_id: 'act_1' });
+    let r = await handleDigest('digest.remove', { platform: 'meta', accountId: 'act_1' }, null, U);
+    assertEquals([r.status, store.tokens.map((t) => t.account).sort()], [200, ['act_1', 'act_2', 'act_3']], 'followed daily: its access stays');
+    r = await handleDigest('digest.remove', { platform: 'meta', accountId: 'act_2' }, null, U);
+    assertEquals([r.status, store.tokens.map((t) => t.account).sort()], [200, ['act_1', 'act_3']], 'not followed: deleted with it');
+    r = await handleDigest('digest.disable', {}, null, U);
+    assertEquals([r.status, store.tokens.map((t) => t.account)], [200, ['act_1']], 'the summary stopped: only the followed account keeps its access');
+    r = await handleDigest('digest.disconnect', {}, null, U);
+    assertEquals([r.status, store.valueAccounts.length, store.tokens.length], [200, 0, 0], 'disconnecting Meta stops the daily reading and deletes every Meta access');
+  } finally { restoreDigestEnv(); }
+});
 Deno.test('الملخص بربط المتجر (المرحلة ٤): عضو بلا صلاحية في المنصة بيشترك لنفسه بعضويته وحساب المتجر والربط — مفيش مفتاح بيتحفظ له، والعضوية بتتأكد كل مرة، والخروج من المتجر بيخرّج الحساب', async () => {
   const OWN = '11111111-2222-3333-4444-555555555555', MEM = '99999999-8888-7777-6666-555555555555', OUT = '55555555-4444-3333-2222-111111111111';
   const ST = '0b0b0b0b-0000-4000-8000-000000000001', ST2 = '0b0b0b0b-0000-4000-8000-000000000002';
@@ -3274,7 +3691,7 @@ Deno.test('تحميل المحرك وقع: GitHub مردّش أو المحرك �
   } finally { restoreFetch(); }
 });
 Deno.test('المحرك الحقيقي: المُشغّل بيقيّمه، وكل اسم بيستخدمه منه موجود، وبيعرف الملف اللي نسخته على الموقع أحدث (من غير فرق نهايات السطور)', async () => {
-  const FILES = ['i18n.js', 'alerts.js', 'core.js', 'diagnosis.js', 'meta.js', 'snapchat.js', 'google.js'], texts: Record<string, string> = {}, asked: string[] = [];
+  const FILES = ['i18n.js', 'alerts.js', 'value.js', 'core.js', 'diagnosis.js', 'meta.js', 'snapchat.js', 'google.js'], texts: Record<string, string> = {}, asked: string[] = [];
   for (const f of FILES) texts[f] = await repoText('Live/js/' + f);
   const runnerSrc = await repoText('supabase/functions/sync/runner.ts');
   stubFetch((url) => {
@@ -3289,7 +3706,7 @@ Deno.test('المحرك الحقيقي: المُشغّل بيقيّمه، وكل
   browserGuards();
   try {
     assertEquals(await loadEngine(), ['alerts.js'], 'only the file that really differs — not the one with other line endings');
-    assertEquals([asked.filter((a) => a.indexOf('raw:') === 0).length, asked.filter((a) => a.indexOf('site:') === 0).length], [7, 7], 'seven files from the pinned commit (google.js since stage 4ب), seven compared');
+    assertEquals([asked.filter((a) => a.indexOf('raw:') === 0).length, asked.filter((a) => a.indexOf('site:') === 0).length], [8, 8], 'eight files from the pinned commit (google.js since stage 4ب, value.js since 6 Dec), eight compared');
     // كل g.* في runner.ts (والمستوى التاني زي g.DX.pegRate) موجود بعد التحميل — إلا اللي المُشغّل بيعرّفه بنفسه
     const G = globalThis as any;
     const own = new Set(['window', 'document', 'localStorage', 'sessionStorage', 'location', 'history', 'FB']);
@@ -3443,7 +3860,7 @@ function fakeRest(tables: Record<string, Row[]>, rpcs: Record<string, (args: any
 // ملفات المحرك من المستودع (لو المحرك لسه متحمّلش في التشغيل ده)
 async function engineFiles(): Promise<(url: string) => Response | null> {
   const texts: Record<string, string> = {};
-  for (const f of ['i18n.js', 'alerts.js', 'core.js', 'diagnosis.js', 'meta.js', 'snapchat.js', 'google.js']) texts[f] = await repoText('Live/js/' + f);
+  for (const f of ['i18n.js', 'alerts.js', 'value.js', 'core.js', 'diagnosis.js', 'meta.js', 'snapchat.js', 'google.js']) texts[f] = await repoText('Live/js/' + f);
   return (url: string) => {
     const f = url.split('/').pop() as string;
     return (url.indexOf('https://raw.githubusercontent.com/') === 0 || url.indexOf('https://adscenter.online/js/') === 0) && texts[f] ? new Response(texts[f], { status: 200 }) : null;

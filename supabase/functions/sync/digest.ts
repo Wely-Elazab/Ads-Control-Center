@@ -98,7 +98,8 @@ async function metaUserId(token: string): Promise<string | null> {
   return j && j.id ? String(j.id) : null;
 }
 // يبدّل، ويتأكد إن المفتاح الطويل شايف الحساب، ويشفّر (مربوط برقم الحساب)، ويحفظ للمستخدم. بيرجّع تاريخ الانتهاء أو null
-async function storeToken(user: string, token: string, account: string): Promise<string | null> {
+// export: «ما حققته» بيحفظ صلاحية الحساب المفتوح بنفس الطريقة (value.ts — ٦ ديسمبر ٢٠٢٦)
+export async function storeToken(user: string, token: string, account: string): Promise<string | null> {
   const ll = await longLived(token);
   if (!ll || !(await metaAccount(ll.token, account))) return null;
   const sealed = await seal(ll.token, account);
@@ -112,10 +113,10 @@ async function storeToken(user: string, token: string, account: string): Promise
 // (Live/api/digest-fetch.js). بنشفّرها تاني بمفتاحنا (مربوطة بالمستخدم والمنصة والحساب)، وصلاحيتها عندنا ٦٠ يوم من آخر فتح للأداة
 // بالحساب ده — زي Meta، والمُشغّل مبيمدّهاش
 export const SNAP_ID = new RegExp('^' + UUID_SHAPE + '$', 'i');
-const SEALED = /^v2\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{20,4000}$/;   // نفس شكل _seal.js (v2 بس من ١ نوفمبر ٢٠٢٦)
+export const SEALED = /^v2\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{20,4000}$/;   // نفس شكل _seal.js (v2 بس من ١ نوفمبر ٢٠٢٦)
 const SEALED_DAYS = 60;
 export function sealedAad(user: string, platform: string, account: string): string { return 'sealed:' + platform + ':' + user + ':' + account; }
-async function storeSealed(user: string, platform: string, account: string, sealed: string): Promise<string> {
+export async function storeSealed(user: string, platform: string, account: string, sealed: string): Promise<string> {
   const expiresAt = new Date(Date.now() + SEALED_DAYS * 86400000).toISOString();
   const c = await seal(sealed, sealedAad(user, platform, account));
   await rpc('vault_sealed_put', { p_user: user, p_platform: platform, p_account: account, p_cipher: c.ct, p_iv: c.iv, p_expires: expiresAt });
@@ -347,18 +348,41 @@ async function mailDisabled(user: string, s: any): Promise<void> {
     await logSend(user, '', 'disabled', 'failed', null, String((e as Error).message || e));
   }
 }
-// الإيقاف: الصلاحيات والملخص وحساباته (on delete cascade) وبصماته بتتمسح فوراً
+// القراءة اليومية لـ«ما حققته» (value.ts — ٦ ديسمبر ٢٠٢٦): صلاحية الحساب مشتركة مع الملخص (نفس الصف للمستخدم والحساب)، فخروج الحساب من
+// الملخص أو إيقاف الملخص مبيمسحهاش طول ما الحساب متابَع (value_accounts) — بتتمسح لما المتابعة تقف (value.untrack، أو «فصل» المنصة تحت).
+// عطل في السؤال = بنمسح زي الأول (الصلاحية مبتفضلش من غير سبب مؤكد)
+async function valueTracked(user: string): Promise<{ platform: string; account_id: string }[]> {
+  const r = await db('value_accounts?user_id=eq.' + user + '&select=platform,account_id', { method: 'GET' }).catch(() => null);
+  const rows = r ? await r.json().catch(() => null) : null;
+  return Array.isArray(rows) ? rows : [];
+}
+// الإيقاف: الصلاحيات (إلا صلاحيات الحسابات المتابَعة لـ«ما حققته») والملخص وحساباته (on delete cascade) وبصماته بتتمسح فوراً
 async function removeDigest(user: string): Promise<void> {
-  await rpc('vault_user_delete', { p_user: user, p_account: null });
-  await rpc('vault_sealed_delete', { p_user: user, p_platform: null, p_account: null });
+  const keep = await valueTracked(user);
+  if (!keep.length) {
+    await rpc('vault_user_delete', { p_user: user, p_account: null });
+    await rpc('vault_sealed_delete', { p_user: user, p_platform: null, p_account: null });
+  } else {
+    const held = (platform: string, account: string) => keep.some((k) => k.platform === platform && k.account_id === account);
+    const metas = await rpc('vault_user_status', { p_user: user });
+    for (const t of Array.isArray(metas) ? metas : []) {
+      if (!held('meta', t.account_id)) await rpc('vault_user_delete', { p_user: user, p_account: t.account_id });
+    }
+    const sealed = await rpc('vault_sealed_status', { p_user: user });
+    for (const t of Array.isArray(sealed) ? sealed : []) {
+      if (!held(t.platform, t.account_id)) await rpc('vault_sealed_delete', { p_user: user, p_platform: t.platform, p_account: t.account_id });
+    }
+  }
   await db('user_alert_marks?user_id=eq.' + user, { method: 'DELETE' });
   await db('user_digests?user_id=eq.' + user, { method: 'DELETE' });
 }
-// حساب واحد بيخرج من الملخص (صلاحيته وبصماته معاه). آخر حساب = الملخص كله بيقف (رسالة الإيقاف)
+// حساب واحد بيخرج من الملخص (صلاحيته — لو مش متابَع لـ«ما حققته» — وبصماته معاه). آخر حساب = الملخص كله بيقف (رسالة الإيقاف)
 async function removeAccount(user: string, platform: string, account: string): Promise<boolean> {
   await db('user_digest_accounts?user_id=eq.' + user + '&platform=eq.' + platform + '&account_id=eq.' + encodeURIComponent(account), { method: 'DELETE' });
-  if (platform === 'meta') await rpc('vault_user_delete', { p_user: user, p_account: account });
-  else await rpc('vault_sealed_delete', { p_user: user, p_platform: platform, p_account: account });
+  if (!(await valueTracked(user)).some((k) => k.platform === platform && k.account_id === account)) {
+    if (platform === 'meta') await rpc('vault_user_delete', { p_user: user, p_account: account });
+    else await rpc('vault_sealed_delete', { p_user: user, p_platform: platform, p_account: account });
+  }
   await db('user_alert_marks?user_id=eq.' + user + '&platform=eq.' + platform + '&account_id=eq.' + encodeURIComponent(account), { method: 'DELETE' });
   // نتايجه المستنية الإرسال (runner.ts digest_outbox) — الحساب خرج من الملخص فمتظهرش في الرسالة الجاية
   await db('digest_outbox?user_id=eq.' + user + '&platform=eq.' + platform + '&account_id=eq.' + encodeURIComponent(account), { method: 'DELETE' });
@@ -486,6 +510,9 @@ export async function handleDigest(action: string, body: any, origin: string | n
     // «فصل» منصة في الأداة: كل حساباتها بتخرج من ملخص المستخدم وصلاحياتها بتتمسح (الملخص بيفضل لو فيه حسابات من منصات تانية).
     // إلا اللي بيتقري بربط المتجر (المرحلة ٤): «فصل» بيشيل ربطه الشخصي هو، وربط المتجر لسه شغّال للفريق كله
     const platform = body.platform === 'snapchat' ? 'snapchat' : 'meta';
+    // و«فصل» بيوقف القراءة اليومية لـ«ما حققته» لحسابات المنصة دي كمان (value.ts) — قبل إخراجها من الملخص، عشان صلاحياتها تتمسح معاها.
+    // فشله ميوقفش الفصل: الصلاحيات بتتمسح تحت على أي حال، والقراءة اليومية بتلاقي الوصول ضاع
+    await db('value_accounts?user_id=eq.' + user + '&platform=eq.' + platform, { method: 'DELETE' }).catch(() => null);
     const list = [];
     for (const a of await accountsOf(user)) {
       if (a.platform === platform && !(await viaStoreOf(user, platform, a.account_id, a.store_id))) list.push(a);

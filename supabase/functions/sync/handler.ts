@@ -4,11 +4,12 @@
 import { META_ID, TOKEN, corsHeaders, reply, db, rpc, metaAccount, isAppAdmin, str, stripHidden, sendEmail, mailHtml, MAIL_REPLY_TO } from './lib.ts';
 import { handleDigest } from './digest.ts';
 import { handleJoin } from './join.ts';
-import { runAll, preview, previewSummary } from './runner.ts';
+import { runAll, preview, previewSummary, valueEngine } from './runner.ts';
 import { handleLogin, requireLogin } from './auth.ts';
 import { handleMetaLink } from './metalink.ts';
 import { handleSettings, handleUserSettings, handleStoreAccount } from './settings.ts';
 import { handleEpisodes } from './episodes.ts';
+import { handleValue } from './value.ts';
 import { handleStores, handleInvite } from './stores.ts';
 import { handleConnect } from './connect.ts';
 
@@ -93,7 +94,8 @@ export async function handle(req: Request): Promise<Response> {
     const text = await req.text();
     if (text.length > MAX_BODY_SETTINGS) return reply(413, { error: 'too large' }, origin);
     body = JSON.parse(text);
-    if (text.length > MAX_BODY && !(body && body.action === 'usettings.set')) return reply(413, { error: 'too large' }, origin);
+    // «ما حققته» (value.sync) بيبعت أيام إعلانات المشكلات وسجل التعديلات — أكبر من الحد العادي (value.ts بيحدّ كل جزء لوحده)
+    if (text.length > MAX_BODY && !(body && (body.action === 'usettings.set' || body.action === 'value.sync'))) return reply(413, { error: 'too large' }, origin);
   } catch (_) {
     return reply(400, { error: 'json' }, origin);
   }
@@ -147,6 +149,8 @@ export async function handle(req: Request): Promise<Response> {
     // سجل مشكلات التنبيه لكل مستخدم على كل حساب إعلاني (episodes.ts — لوحة «ما حققته مع الأداة») بنفس إثبات الوصول؛
     // ومبالغ كل مشكلة بعد ما أيامها تكمل (episodes.amounts — قرار صاحب المنتج ٢٦ نوفمبر ٢٠٢٦: «على خادمنا بعد اكتمالها»)
     if (action === 'episodes.sync' || action === 'episodes.decide' || action === 'episodes.amounts') return await handleEpisodes(action, body, user.id, origin);
+    // «ما حققته» على الخادم (value.ts — تصميم ٦ ديسمبر ٢٠٢٦): المشكلات بأيامها وأوقاتها الحقيقية، وقراءة الحساب اليومية بعد الموافقة الجديدة
+    if (action === 'value.sync' || action === 'value.list' || action === 'value.untrack') return await handleValue(action, body, user.id, origin, valueEngine);
     // الملخص التلقائي لكل مستخدم (digest.ts — ٣١ أكتوبر): ملخصه هو، والعمليات اللي محتاجة مفتاح Meta بتتحقق منه جوه
     if (typeof action === 'string' && action.indexOf('digest.') === 0 && action !== 'digest.preview' && action !== 'digest.previewSummary') {
       return await handleDigest(action, body, origin, user.id);

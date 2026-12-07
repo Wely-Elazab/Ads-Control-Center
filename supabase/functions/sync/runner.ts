@@ -27,7 +27,8 @@ import { connOf, digestStoreFor, dropLink, linkCall, metaToken as storeMetaToken
 
 const ENGINE_COMMIT = 'd5396a71d4a1315a9f75e8e9e3e6c886105cc2a7';
 // google.js من المرحلة ٤ب (٢٩ نوفمبر ٢٠٢٦): تحويل أرقام Google لكروت (transformGoogleRows/Pmax) — نفس الأداة، فالبريد يطابقها
-const ENGINE_FILES = ['i18n.js', 'alerts.js', 'core.js', 'diagnosis.js', 'meta.js', 'snapchat.js', 'google.js'];
+// value.js من ٦ ديسمبر ٢٠٢٦: حساب «ما حققته» المشترك (value.ts — القراءة اليومية وتسجيل البريد) — بعد alerts.js زي ترتيب الأداة
+const ENGINE_FILES = ['i18n.js', 'alerts.js', 'value.js', 'core.js', 'diagnosis.js', 'meta.js', 'snapchat.js', 'google.js'];
 const ENGINE_RAW = 'https://raw.githubusercontent.com/Wely-Elazab/Ads-Control-Center/' + ENGINE_COMMIT + '/Live/js/';
 
 const QUIET_FROM = 23, QUIET_UNTIL = 7;   // مفيش رسائل بالليل بتوقيت الحساب — اللي يظهر بالليل بيتبعت ٧ الصبح لو لسه قائم
@@ -195,7 +196,7 @@ export function loadEngine(): Promise<string[]> {
       }));
       installShims();
       for (const src of texts) (0, eval)(src);
-      if (!g.PauseProofAlerts || !g.I18N || !g.DX || typeof g.transformRealAd !== 'function' || typeof g.adsPromise !== 'function' ||
+      if (!g.PauseProofAlerts || !g.PauseProofValue || !g.I18N || !g.DX || typeof g.transformRealAd !== 'function' || typeof g.adsPromise !== 'function' ||
         typeof g.metaDiagnosisInput !== 'function' || typeof g.metaActivities !== 'function' ||
         typeof g.transformSnapchatAds !== 'function' || typeof g.snapEditsOf !== 'function') throw new Error('engine incomplete');
       const live = await Promise.all(ENGINE_FILES.map((f) => fetch(SITE + '/js/' + f, { signal: AbortSignal.timeout(10000) }).then((r) => (r.ok ? r.text() : null)).catch(() => null)));
@@ -340,6 +341,19 @@ export function settingsChoice(acs: Record<string, unknown> | null): { target: T
 // إعدادات الحساب الإعلاني نفسه لو المستخدم حفظها له (من ٨ نوفمبر ٢٠٢٦ — لكل حساب)، وإلا إعداداته القديمة لكل الحسابات (alerts.js)
 function effectiveFor(us: Record<string, unknown> | null, platform: string, currency: string | null, accountId: string): { target: Target; sens: Sens } {
   return settingsChoice(us ? g.PauseProofAlerts.settingsForAccount(us, platform, currency, g.DX.pegRate, accountId) : null);
+}
+// «ما حققته» على الخادم (value.ts — ٦ ديسمبر ٢٠٢٦): الوحدة المشتركة (js/value.js) من نفس المحرك المثبّت، وإعدادات صاحب السجل للحساب بنفس
+// دالة الأداة (settingsForAccount — زي التنبيهات والبريد بالظبط). الملف لازم يبقى في ENGINE_FILES ومثبّت مع ENGINE_COMMIT، وإلا = عطل (503)
+export async function valueEngine() {
+  await loadEngine();
+  if (!g.PauseProofValue || typeof g.PauseProofValue.amounts !== 'function') throw new Error('engine incomplete');
+  return {
+    V: g.PauseProofValue,
+    settingsOf: async (owner: { store: string | null; user: string }, platform: string, account: string, currency: string | null) => {
+      const us = await userSettingsOf(owner.user, platform, account, owner.store);
+      return us ? g.PauseProofAlerts.settingsForAccount(us, platform, currency, g.DX.pegRate, account) as Record<string, unknown> : null;
+    }
+  };
 }
 // محرك الأداة بحساسية العميل (ق٥ — قبل كده الإعدادات الافتراضية هنا وحساسية العميل في متصفحه بس، فالبريد كان بيطلع بحساسية
 // «متوازن» لعميل اختار «هادي»)، والعائد المستهدف لو حدده. العاجل بس. mergeSettings في المحرك بيتحقق من حدود كل قيمة

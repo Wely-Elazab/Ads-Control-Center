@@ -68,7 +68,15 @@ create table public.value_problems (
   handled_at timestamptz,
   action_kind text check (action_kind in ('pause', 'budget', 'targeting', 'creative', 'bid')),
   action_level text check (action_level in ('ad', 'adset', 'campaign')),
+  -- نصيب يوم التصرّف قبل التصرّف من أرقام الساعات (٠–١). فاضي = يوم التصرّف كله «ضاع» (من غير أرقام الساعات)
+  action_share numeric(5, 4) check (action_share is null or action_share between 0 and 1),
   ended_on date,
+  -- المجاميع من أيامها (بتتحدّث مع كل حساب — القائمة بتقراها من غير ما تقرا الأيام): ضاع كله، وقبل يوم التنبيه منه، والتوفير التقديري
+  -- (فاضي = مفيش تصرّف أو الأساس مش معروف)، والأيام الناقصة (انقطاع القراءة — بتتعرض صراحةً)
+  lost numeric(14, 2) not null default 0 check (lost >= 0),
+  lost_before numeric(14, 2) not null default 0 check (lost_before >= 0),
+  saving numeric(14, 2) check (saving is null or saving >= 0),
+  missing_days integer not null default 0 check (missing_days >= 0),
   final_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
