@@ -81,6 +81,8 @@ create table public.value_problems (
   saving numeric(14, 2) check (saving is null or saving >= 0),
   missing_days integer not null default 0 check (missing_days >= 0),
   final_at timestamptz,
+  -- منقولة من السجل القديم (alert_episodes — ٥ تحت) بمبالغها القديمة لحد ما تتحسب تاني من أرقام المنصة
+  legacy boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   check ((handled_at is null) = (action_kind is null)),
@@ -128,6 +130,35 @@ $$;
 revoke execute on function public.value_problems_drop_orphan() from public, anon, authenticated;
 create trigger value_problems_drop_orphan after update of user_id on public.value_problems
   for each row when (new.user_id is null and new.store_id is null) execute function public.value_problems_drop_orphan();
+
+-- ٥) السجل القديم (alert_episodes — المشكلات لحد ٦ ديسمبر ٢٠٢٦) بيتنقل للسجل الجديد. التصميم المعتمد: «يُعاد حسابه بالتعريفات الجديدة من أرقام
+-- المنصة… إن تعذّر، يبقى بنسخته القديمة موسوماً»: كل مشكلة بحالتها وتصرّفها ومبالغها القديمة (ضاع ووفّرت — من غير تقسيم قبل التنبيه وبعده)،
+-- موسومة legacy. اللي من آخر ١٢٠ يوم بتفضل «لسه بتتحسب» (final_at فاضي): القراءة اليومية بتجيب أيامها من المنصة وبتحسبها بالتعريفات الجديدة،
+-- والوسم بيتشال لما أيامها تكمل (value.ts updateOf — المبالغ القديمة مبتتكتبش فوقها بأرقام ناقصة). الأقدم بيفضل بنسخته القديمة. التوقيت من
+-- الحساب (ad_accounts — Meta) ولو مش معروف لقاعدة البيانات = الرياض. المفتوحة المكررة لنفس الإعلان (نوعين قدام) = واحدة (الفهرس الفريد).
+-- alert_episodes نفسه بيفضل زي ما هو للقراءة لحد ما النقل يتأكد (ترحيل لاحق بيمسحه)
+insert into public.value_problems (store_id, user_id, platform, account_id, ad_id, ad_type, kind, status, tz, currency, settings, started_on,
+  detected_at, alerted_at, alert_source, handled_at, action_kind, ended_on, lost, lost_before, saving, final_at, legacy, created_at, updated_at)
+select e.store_id, e.user_id, e.platform, e.account_id, e.ad_id,
+       case e.kind when 'loss' then 'sales' else 'results' end,
+       case e.kind when 'loss' then 'below_target' else 'no_result' end,
+       case when e.handled_at is not null then 'handled' when e.ended_at is not null then 'ended' else 'open' end,
+       z.tz, e.amount_currency, '{}'::jsonb, (e.first_at at time zone z.tz)::date,
+       e.first_at, e.first_at, 'app', e.handled_at, e.action,
+       case when e.ended_at is not null then greatest((e.ended_at at time zone z.tz)::date, (e.first_at at time zone z.tz)::date) end,
+       coalesce(e.lost_amount, 0), 0, e.saved_amount,
+       case when e.first_at < now() - interval '120 days' then now() end,
+       true, e.first_at, now()
+  from public.alert_episodes e
+  cross join lateral (
+    select coalesce((select a.timezone from public.ad_accounts a
+                      where a.platform = e.platform and a.account_id = e.account_id
+                        and exists (select 1 from pg_timezone_names n where n.name = a.timezone)
+                      limit 1), 'Asia/Riyadh') as tz
+  ) z
+ where e.store_id is not null or e.user_id is not null
+ order by e.first_at desc
+on conflict do nothing;
 
 alter table public.value_accounts enable row level security;
 alter table public.value_problems enable row level security;

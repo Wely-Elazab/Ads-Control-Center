@@ -1951,7 +1951,8 @@ export async function assemble(users: Settings[], ensureEngine: () => Promise<vo
 // كل حساب اتفتح في Ads Center بعد الموافقة الجديدة (value.ts trackAccount) بيتقري مرة في اليوم بعد ما يومه يخلص بتوقيته، في الوقت اللي فاضل
 // من التشغيل بعد البريد (البريد أهم في وقته): الأرقام (نافذة الكروت + أيام أقدم لإعلانات المشكلات)، والمحرك بيحكم «الآن»، وسجل التعديلات من أقدم
 // تنبيه لسه من غير تصرّف، والتسجيل (value.ts recordAccount — المرجع للأيام المقفولة). حساب المتجر اللي بيتابعه أكتر من عضو = قراءة واحدة للسجل
-const VALUE_CLAIM_SECS = 180, VALUE_RETRY_MS = 3600000, VALUE_BACK_DAYS = 40, VALUE_STREAK_DAYS = 7, VALUE_ACTION_DAYS = 30, VALUE_AD_CHUNK = 50;
+// VALUE_LEGACY_DAYS: المشكلات المنقولة من السجل القديم بتتحسب تاني من أرقام المنصة لحد ١٢٠ يوم لورا (التصميم: «من تاريخ بدايتك مع Ads Center»)
+const VALUE_CLAIM_SECS = 180, VALUE_RETRY_MS = 3600000, VALUE_BACK_DAYS = 40, VALUE_LEGACY_DAYS = 120, VALUE_STREAK_DAYS = 7, VALUE_ACTION_DAYS = 30, VALUE_AD_CHUNK = 50;
 type VAcct = { user_id: string; platform: string; account_id: string; store_id: string | null; tz: string | null; read_on: string | null };
 // القراءة الجاية: الساعة ١ الصبح بتوقيت الحساب اليوم اللي بعده (اليوم اللي قبلها خلص)
 function valueNext(tz: string): string { return new Date(Date.now() + (25 - localParts(tz).hour) * 3600000).toISOString(); }
@@ -1979,9 +1980,10 @@ async function valueOlderMeta(account: string, cur: string | null, cands: any[],
   win: { from: string; to: string }, today: string, spent: Record<string, true> | null): Promise<void> {
   const cx = CAND_CTX.get(cands);
   if (!cx || !live.length) return;
-  const hi = g.shiftKey(win.from, -1), floor = g.shiftKey(today, -VALUE_BACK_DAYS);
-  if (hi < floor) return;
-  const stored = await daysOf(live.map((p) => p.id), floor, hi);
+  const hi = g.shiftKey(win.from, -1), floor = g.shiftKey(today, -VALUE_BACK_DAYS), floorLegacy = g.shiftKey(today, -VALUE_LEGACY_DAYS);
+  const low = live.some((p) => p.legacy) ? floorLegacy : floor;
+  if (hi < low) return;
+  const stored = await daysOf(live.map((p) => p.id), low, hi);
   const want: Record<string, string> = {};
   live.forEach((p) => {
     const have: Record<string, { settled: boolean }> = {};
@@ -1989,7 +1991,8 @@ async function valueOlderMeta(account: string, cur: string | null, cands: any[],
     // اليوم اللي قبل البداية جوّه نافذة الكروت = معروف (أرقامه جاية دلوقتي)؛ قبلها = معروف لو محفوظ
     const before = g.shiftKey(p.started_on, -1), edge = before < win.from && !have[before];
     let from = g.shiftKey(p.started_on, -3 - (edge ? VALUE_STREAK_DAYS : 0));
-    if (from < floor) from = floor;
+    const pFloor = p.legacy ? floorLegacy : floor;
+    if (from < pFloor) from = pFloor;
     for (let k = from; k <= hi; k = g.shiftKey(k, 1)) {
       if (!have[k] || !have[k].settled) { want[p.ad_id] = want[p.ad_id] && want[p.ad_id] < from ? want[p.ad_id] : from; break; }
     }

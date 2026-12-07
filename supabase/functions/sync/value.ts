@@ -31,6 +31,8 @@ export type VProblem = {
   adset_id: string | null; campaign_id: string | null;
   // نصيب يوم التصرّف قبل التصرّف من أرقام الساعات (٠–١)، والمجاميع المحفوظة (القائمة بتقراها من غير ما تقرا الأيام)
   action_share?: number | null; lost?: number; lost_before?: number; saving?: number | null; missing_days?: number;
+  // منقولة من السجل القديم بمبالغها القديمة (لحد ما تتحسب تاني من أرقام المنصة)
+  legacy?: boolean;
 };
 export type VRow = VProblem & {
   store_id: string | null; user_id: string | null; platform: string; account_id: string; ad_name: string | null; campaign_name: string | null;
@@ -252,7 +254,11 @@ export function updateOf(V: ValueLib, p: VProblem, stored: StoredDay[], fresh: V
   const had: Record<string, number | null> = {
     lost: r2(Number(p.lost) || 0), lost_before: r2(Number(p.lost_before) || 0), saving: p.saving == null ? null : r2(Number(p.saving)), missing_days: Number(p.missing_days) || 0
   };
-  Object.keys(totals).forEach((k) => { if (totals[k] !== had[k]) patch[k] = totals[k]; });
+  // مشكلة منقولة من السجل القديم (legacy): مبالغها القديمة بتفضل لحد ما أيامها تكمل من المنصة (أرقام ناقصة متتكتبش فوقها)، وبعدها بتتحسب
+  // بالتعريفات الجديدة والوسم بيتشال (التصميم المعتمد: «إن تعذّر، يبقى بنسخته القديمة موسوماً»)
+  const complete = !am.missing.length;
+  if (!p.legacy || complete) Object.keys(totals).forEach((k) => { if (totals[k] !== had[k]) patch[k] = totals[k]; });
+  if (p.legacy && complete) patch.legacy = false;
   if (am.final && settledAll && sure) patch.final_at = new Date(opts.nowMs).toISOString();
   return { patch, rows, amounts: am, lastDay };
 }
@@ -265,7 +271,7 @@ const PAGE = 1000;         // صفوف الصفحة الواحدة (حد PostgRE
 const WRITE_CHUNK = 500;
 const GET = { method: 'GET' };
 const PROBLEM_COLS = 'id,store_id,user_id,platform,account_id,ad_id,ad_name,adset_id,campaign_id,campaign_name,ad_type,kind,status,tz,currency,settings,' +
-  'started_on,detected_at,alerted_at,alert_source,handled_at,action_kind,action_level,action_share,ended_on,lost,lost_before,saving,missing_days,final_at';
+  'started_on,detected_at,alerted_at,alert_source,handled_at,action_kind,action_level,action_share,ended_on,lost,lost_before,saving,missing_days,final_at,legacy';
 const DAY_COLS = 'problem_id,day,spend,results,sales,loss,saving_est,settled';
 
 function ownerFilter(o: Owner): string { return o.store ? 'store_id=eq.' + o.store : 'store_id=is.null&user_id=eq.' + o.user; }
@@ -400,6 +406,13 @@ export async function recordAccount(V: ValueLib, x: RecordInput): Promise<{ crea
     const share = x.shares && x.shares[String(p.id)] != null ? x.shares[String(p.id)] : null;
     const u = updateOf(V, p, have, freshDays, known && x.actions ? x.actions.list : [], { today, nowMs: x.nowMs, known, actionShare: share });
     if (reached) { u.patch.alerted_at = nowIso; u.patch.alert_source = 'app'; }
+    // اسم الإعلان وحملته ومجموعته لو ناقصين في السجل (المنقول من السجل القديم مكانش بيحفظ أسماء، أو المصدر مكانش عارفهم وقتها)
+    if (ad) {
+      if (!p.ad_name && ad.name) u.patch.ad_name = ad.name;
+      if (!p.campaign_name && ad.campaignName) u.patch.campaign_name = ad.campaignName;
+      if (!p.adset_id && ad.adsetId) u.patch.adset_id = ad.adsetId;
+      if (!p.campaign_id && ad.campaignId) u.patch.campaign_id = ad.campaignId;
+    }
     writes.push(...u.rows);
     // الشرط على الصف بحالته وقت القراءة (p0): «لسه 'server'» لو التنبيه جزء من التعديل
     if (Object.keys(u.patch).length) patches.push({ p: p0, patch: u.patch });
@@ -594,7 +607,7 @@ function problemOut(p: VRow) {
   return {
     id: p.id, ad: p.ad_id, adName: p.ad_name, adset: p.adset_id, campaign: p.campaign_id, campaignName: p.campaign_name, type: p.ad_type, kind: p.kind,
     status: p.status, tz: p.tz, currency: p.currency, settings: p.settings || {}, startedOn: p.started_on, detectedAt: p.detected_at, alertedAt: p.alerted_at, source: p.alert_source,
-    handledAt: p.handled_at, actionKind: p.action_kind, actionLevel: p.action_level, actionShare: num(p.action_share), endedOn: p.ended_on, final: !!p.final_at,
+    handledAt: p.handled_at, actionKind: p.action_kind, actionLevel: p.action_level, actionShare: num(p.action_share), endedOn: p.ended_on, final: !!p.final_at, legacy: !!p.legacy,
     lost: Number(p.lost) || 0, lostBefore: Number(p.lost_before) || 0, saving: num(p.saving), missing: Number(p.missing_days) || 0
   };
 }

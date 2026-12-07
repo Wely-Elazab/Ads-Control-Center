@@ -9759,6 +9759,27 @@
         if (old.stored == null) localStorage.removeItem(VALUE_ACK_KEY); else localStorage.setItem(VALUE_ACK_KEY, old.stored);
       }
     });
+    // المنقولة من السجل القديم (legacy — ترحيل ٧ ديسمبر ٢٠٢٦): مبالغها القديمة زي ما اتحسبت وقتها وموسومة، من غير تقسيم قبل التنبيه وبعده
+    test('قيمة الأداة: المشكلة المنقولة من السجل القديم بمبالغها القديمة وموسومة — من غير تقسيم قبل التنبيه وبعده', function () {
+      var src = 'meta:act_7', old = { act: activeSources.meta, info: accountInfo[src], rec: valueRec[src], period: period };
+      try {
+        period = { preset: 'last7' };
+        activeSources.meta = 'act_7'; accountInfo[src] = { timeZone: 'UTC', currency: 'SAR' };
+        var r = resolvePeriodFor('UTC'), at = shiftKey(r.since, -20);
+        valueRec[src] = { consent: true, since: r.since, until: r.until, problems: [{ id: 8, ad: '18', adName: null, tz: 'UTC', currency: 'SAR', status: 'handled', kind: 'no_result',
+          startedOn: at, detectedAt: at + 'T10:00:00.000Z', alertedAt: at + 'T10:00:00.000Z', source: 'app', handledAt: at + 'T12:00:00.000Z', actionKind: 'budget',
+          actionLevel: null, endedOn: null, lost: 500, lostBefore: 0, saving: 210, missing: 0, final: false, legacy: true }] };
+        var h = withLang('ar', function () { return valuePanelHtml(valueData(null, [])); });
+        ok(h.indexOf('محسوبة بطريقتنا القديمة') > -1, 'marked as counted the old way');
+        ok(h.indexOf('ضاع ٥٠٠ ر.س · وفّرت ٢١٠ ر.س') > -1 && h.indexOf('ضاع قبل تنبيهنا') < 0, 'its old amounts, without the before/after split: ' + h.slice(0, 900));
+        ok(h.indexOf('خفض الميزانية (الإعلان)') > -1, 'the old action (its level was not kept: the ad by default)');
+      } finally {
+        activeSources.meta = old.act; if (old.act === undefined) delete activeSources.meta;
+        if (old.info === undefined) delete accountInfo[src]; else accountInfo[src] = old.info;
+        if (old.rec === undefined) delete valueRec[src]; else valueRec[src] = old.rec;
+        period = old.period;
+      }
+    });
     // أيام المشكلة لما القائمة التفصيلية تتفتح: من الخادم (value.list برقمها)، والضغطة التانية بتقفلها
     testAsync('قيمة الأداة: أيام المشكلة في القائمة التفصيلية من الخادم برقمها، واليوم اللي لسه بيتنسب متعلّم', function () {
       var src = 'meta:act_7', key = src + '|9', calls = [], old = { act: activeSources.meta, info: accountInfo[src], rec: valueRec[src], sync: window.syncCall,

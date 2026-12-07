@@ -3750,15 +3750,20 @@
         level: t(VALUE_LEVEL_KEYS[x.actionLevel] || 'val.lvl.ad') }));
     }
     if (x.endedOn) times.push(t('val.row.ended', { d: fmtKey(x.endedOn) }));
-    var after = Math.max(0, (x.lost || 0) - (x.lostBefore || 0));
-    var money3 = [t('val.row.lostBefore', { v: m(x.lostBefore) }), t('val.row.lostAfter', { v: m(after) })];
-    if (x.saving != null) money3.push(t('val.row.saving', { v: m(x.saving) }));
+    var after = Math.max(0, (x.lost || 0) - (x.lostBefore || 0)), money3;
+    // المنقولة من السجل القديم (legacy): مبالغها القديمة زي ما اتحسبت وقتها (من غير تقسيم قبل التنبيه وبعده — مكانش بيتحفظ) لحد ما تتحسب تاني
+    if (x.legacy) money3 = [t('val.row.lostOld', { v: m(x.lost) })].concat(x.saving != null ? [t('val.row.savedOld', { v: m(x.saving) })] : []);
+    else {
+      money3 = [t('val.row.lostBefore', { v: m(x.lostBefore) }), t('val.row.lostAfter', { v: m(after) })];
+      if (x.saving != null) money3.push(t('val.row.saving', { v: m(x.saving) }));
+    }
     var html = '<li class="value-row value-row-' + st + '"><div class="value-row-head"><b>' + esc(x.adName || x.ad) + '</b> ' +
       '<span class="value-badge value-badge-' + st + '">' + esc(t('val.st.' + st)) + '</span></div>' +
       '<p class="value-row-meta">' + esc([x.campaignName, PLATFORM_NAMES[platformOfSource(item.source)]].filter(Boolean).join(' · ')) + '</p>' +
       '<p class="value-row-times">' + esc(times.join(' · ')) + '</p>' +
       '<p class="value-row-money">' + esc(money3.join(' · ')) + '</p>';
-    if (x.kind === 'below_target' && !(x.lost > 0)) html += '<p class="value-row-note">' + esc(t('val.row.belowTarget')) + '</p>';
+    if (x.legacy) html += '<p class="value-row-note">' + esc(t('val.row.legacy')) + '</p>';
+    else if (x.kind === 'below_target' && !(x.lost > 0)) html += '<p class="value-row-note">' + esc(t('val.row.belowTarget')) + '</p>';
     if (x.missing > 0) html += '<p class="value-row-note">' + esc(t('val.row.missing', { n: ar(x.missing) })) + '</p>';
     var days = valueView.days[key];
     html += '<button type="button" class="value-days-btn" data-value-days="' + esc(key) + '" aria-expanded="' + (days ? 'true' : 'false') + '">' +

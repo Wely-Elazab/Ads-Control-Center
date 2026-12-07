@@ -2376,6 +2376,21 @@ Deno.test('«ما حققته» على الخادم: التحديث — اللي 
     { roasTarget: 3, maxCost: { purchase: 50 }, campaignMaxCost: { '7': 40 } });
   assertEquals(settingsSnap(null, '7'), {});
 });
+// السجل القديم (alert_episodes) اتنقل بمبالغه القديمة موسوم legacy (ترحيل 20261206220000 — التصميم: «إن تعذّر، يبقى بنسخته القديمة موسوماً»)
+Deno.test('«ما حققته» على الخادم: المنقولة من السجل القديم — مبالغها القديمة بتفضل لحد ما أيامها تكمل، وبعدها بتتحسب بالتعريفات الجديدة والوسم بيتشال', async () => {
+  const V = await valueLib();
+  const nowMs = Date.parse('2026-12-08T10:00:00Z');
+  const p: VProblem = { id: 3, ad_id: 'a', ad_type: 'results', kind: 'no_result', status: 'ended', tz: 'UTC', settings: {}, started_on: '2026-11-20',
+    alerted_at: '2026-11-20T09:00:00Z', handled_at: null, action_kind: null, action_level: null, ended_on: '2026-11-22', adset_id: null, campaign_id: null,
+    legacy: true, lost: 500, lost_before: 0, saving: null, missing_days: 0 };
+  let u = updateOf(V, p, [], [vd('2026-11-20', 100)], [], { today: '2026-12-08', nowMs, known: true });
+  assertEquals([u.patch.lost, u.patch.missing_days, u.patch.legacy, u.patch.final_at], [undefined, undefined, undefined, undefined],
+    'days still missing: the old amounts stay, still marked');
+  const all = [vd('2026-11-17', 0), vd('2026-11-18', 0), vd('2026-11-19', 0), vd('2026-11-20', 100), vd('2026-11-21', 100), vd('2026-11-22', 100),
+    vd('2026-11-23', 0), vd('2026-11-24', 0)];
+  u = updateOf(V, p, [], all, [], { today: '2026-12-08', nowMs, known: true });
+  assertEquals([u.patch.lost, u.patch.legacy, typeof u.patch.final_at], [300, false, 'string'], 'complete: counted the new way, the mark goes, and final once settled');
+});
 Deno.test('«ما حققته» على الخادم: طلب التسجيل من الأداة — الشكل الصح بس، وأي غلط بيرفض الطلب كله (مبنسجّلش أرقام ناقصة أو غلط)', async () => {
   const V = await valueLib();
   const now = Date.parse('2026-12-08T10:00:00Z');
@@ -2667,6 +2682,23 @@ Deno.test('«ما حققته» على الخادم: جهازين في نفس ا�
     w.onPatch = { id: p112.id, fn: (row) => { row.handled_at = D(-4) + 'T10:00:00.000Z'; row.action_kind = 'pause'; row.action_level = 'ad'; row.status = 'handled'; } };
     await valueCall(VU, 'value.sync', stop);
     assertEquals([p112.status, p112.handled_at, p112.ended_on], ['handled', D(-4) + 'T10:00:00.000Z', null]);
+  } finally { restoreFetch(); }
+});
+// المشكلة من غير اسم إعلانها أو حملتها (المنقولة من السجل القديم، أو المصدر مكانش عارفهم): بتتكمّل من أول مصدر يعرفهم
+Deno.test('«ما حققته» على الخادم: اسم الإعلان وحملته ومجموعته بيتكمّلوا لما يكونوا ناقصين في السجل', async () => {
+  const w = valueWorld();
+  try {
+    const D = await valueDays();
+    w.problems.push({ id: 77, store_id: null, user_id: VU, platform: 'meta', account_id: 'act_1', ad_id: '111', ad_name: null, adset_id: null, campaign_id: null,
+      campaign_name: null, ad_type: 'results', kind: 'no_result', status: 'ended', tz: 'UTC', currency: 'SAR', settings: {}, started_on: D(-20), detected_at: D(-20) + 'T09:00:00Z',
+      alerted_at: D(-20) + 'T09:00:00Z', alert_source: 'app', handled_at: null, action_kind: null, action_level: null, action_share: null, ended_on: D(-18), lost: 300,
+      lost_before: 0, saving: null, missing_days: 0, final_at: null, legacy: true });
+    w.nextId = 100;
+    const [s, res] = await valueCall(VU, 'value.sync', valueBase(D, { urgent: [], window: undefined, spent: undefined }));
+    const p = w.problems.filter((x) => x.id === 77)[0];
+    assertEquals([s, p.ad_name, p.campaign_name, p.adset_id, p.campaign_id, p.legacy, p.lost], [200, 'Ad one', 'Camp', '22', '33', true, 300],
+      'names filled; the old amounts stay while its days are missing');
+    assertEquals(res.problems.filter((x: any) => x.id === 77)[0].legacy, true);
   } finally { restoreFetch(); }
 });
 Deno.test('«ما حققته» على الخادم: إعلان المشكلة مصرفش في النافذة — أيام صفر لو المصدر قال مين صرف، ومن غيرها أيامه بتفضل زي ما هي', async () => {
