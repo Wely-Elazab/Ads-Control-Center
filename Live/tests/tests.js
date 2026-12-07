@@ -115,6 +115,8 @@
     alertSettings = {};
     // إعدادات المستخدم (٢٦ أكتوبر) — كل اختبار بسجل فاضي وصل خلاص (قيم البداية، ونافذة أول مرة اتسألت)، من غير طلبات للسيرفر
     useSettings({});
+    // «فصل» من اختبار قبله طلبه موصلش (ui.js resendUnlinks) ميتبعتش في اختبار بعده
+    try { localStorage.removeItem(UNLINK_KEY); } catch (e) { /* التخزين مقفول */ }
     migrating = false;
     settingsScope = ''; settingsPending = {}; settingsDirty = false; settingsSaving = false;
     extraInputs = {}; extraAt = {};
@@ -5504,9 +5506,9 @@
       });
     });
     // المرحلة ٥ (٢٩ نوفمبر ٢٠٢٦ — نصوص اعتمدها صاحب المنتج: Live/audit/2026-11-29-owner-texts-1-entry.md): الصفحة الرئيسية ونموذج الانضمام
-    // لصاحب المتجر بس — مسؤول الإعلانات والوكالة «فريقك» اللي بتدعوه، مش جمهور. وفقرة «لا نخزّن بيانات إعلاناتك» بتقول اللي ربط المتجر
-    // بيحفظه (كانت ناقصاه من ٢٨ نوفمبر)، و«ربط المتجر» مبقاش يتقال على لوحة سلة وزد (بقى اسم حاجة في الأداة)
-    testAsync('الصفحة الرئيسية ونموذج الانضمام لصاحب المتجر: مفيش «عملائك» ولا «لمسؤولي الإعلانات والوكالات»، وفقرة البيانات فيها ربط المتجر', function () {
+    // لصاحب المتجر بس — مسؤول الإعلانات والوكالة «فريقك» اللي بتدعوه، مش جمهور. وفقرة البيانات بتقول اللي بيتحفظ فعلاً: أرقام الإعلانات اللي فيها
+    // مشكلة، وصلاحية القراءة المشفّرة لسجل «ما حققته» وللملخص (٧ ديسمبر ٢٠٢٦ — «ما نخزّن بيانات إعلاناتك» مبقاش دقيق، وربط المتجر اتشال من الأداة)
+    testAsync('الصفحة الرئيسية ونموذج الانضمام لصاحب المتجر: مفيش «عملائك» ولا «لمسؤولي الإعلانات والوكالات»، وفقرة البيانات بتقول اللي بيتحفظ فعلاً', function () {
       // النص الظاهر بس: من غير تعليقات HTML (الـ Worker بيشيلها برضه)
       var visible = function (html) { return parse(html.replace(/<!--[\s\S]*?-->/g, '')).body.textContent.replace(/\s+/g, ' '); };
       return Promise.all(['/home.html', '/join.html', '/help.html'].map(getText)).then(function (pages) {
@@ -5525,8 +5527,12 @@
         ok(home.indexOf('مال إعلاناتك') === -1, 'no «مال إعلاناتك» — the campaigns\' budget');
         ok(/لأصحاب المتاجر الإلكترونية/.test(doc.querySelector('meta[name="description"]').getAttribute('content')), 'search description for store owners');
         var data = doc.querySelectorAll('#data .trust li')[1];
-        ok(/ربطت متجرك عشان فريقك يشوف أرقامه/.test(data.querySelector('.only-ar').textContent) && /connect your store so your team can read its figures/.test(data.querySelector('.only-en').textContent),
-          'the data paragraph says what the store connection keeps');
+        ok(/ما نحفظ على خوادمنا إلا أرقام الإعلانات اللي فيها مشكلة/.test(data.querySelector('.only-ar').textContent) && /our servers keep only those of ads with a problem/.test(data.querySelector('.only-en').textContent),
+          'the data paragraph says which figures we keep');
+        ok(/صلاحية قراءة حساباتك نحفظها مشفّرة/.test(data.querySelector('.only-ar').textContent) && /Read access to your accounts is kept encrypted/.test(data.querySelector('.only-en').textContent), 'and that read access is kept');
+        ok(home.indexOf('ما نخزّن بيانات إعلاناتك') === -1 && home.indexOf("We don't store your ad data") === -1, 'no longer claims nothing is stored');
+        // موافقة الانضمام بتقول نفس اللي بيتحفظ (VALUE3_CONSENT_FROM في join.ts)
+        ok(/أرقام أيامها والتعديلات عليها، وصلاحية قراءة كل حساب أفتحه فيه ليقرأه مرة كل يوم/.test(join) && /read access to each account I open in it so it can read it once a day/.test(join), 'the join consent names what is kept');
         ok(/ومتجرك وفريقه/.test(data.querySelector('.only-ar').textContent) && /your store and its team/.test(data.querySelector('.only-en').textContent), 'and the store and its team');
         ok(home.indexOf('إلى ربط المتجر نفسه') === -1 && home.indexOf('وAds Center ما يحتاج يدخل على لوحة متجرك') > -1, '«ربط المتجر» is the tool\'s own feature now');
         ok(help.indexOf('البريد الإلكتروني الذي تدخل به إلى Google Ads') === -1, 'the guide no longer lists the removed Google Ads email');
@@ -10008,6 +10014,52 @@
         restore();
       }, function (e) { restore(); throw e; });
     });
+    // «فصل» طلبه موصلش: بيتبعت تاني في الفتح الجاي — إلا لو المنصة اتربطت تاني (كان هيمسح ملخصه ومتابعاته الجديدة). ولو فيه طلب شغّال، العلامة
+    // بتفضل لحد ما آخر فصل يوصل
+    testAsync('«فصل» منصة وقع النت وقتها: بيتبعت تاني في الفتح الجاي، وربطها من جديد بيلغيه', function () {
+      var src = 'meta:act_7', calls = [], fail = true, done, stored = localStorage.getItem(UNLINK_KEY), old = { sync: window.syncCall, st: valueState[src], req: digestReq, ref: digestRefreshed, known: digestKnown,
+        has: digestHas, ui: digestUi, last: lastAccounts.meta, snap: lastAccounts.snapchat, conn: window.isConnected, state: userSetState, stores: storeState, auth: window.AuthLogin };
+      var restore = function () {
+        window.syncCall = old.sync; window.isConnected = old.conn; window.AuthLogin = old.auth; if (old.st === undefined) delete valueState[src]; else valueState[src] = old.st;
+        digestReq = old.req; digestRefreshed = old.ref; digestKnown = old.known; digestHas = old.has; digestUi = old.ui; userSetState = old.state; storeState = old.stores;
+        if (old.last === undefined) delete lastAccounts.meta; else lastAccounts.meta = old.last;
+        if (old.snap === undefined) delete lastAccounts.snapchat; else lastAccounts.snapchat = old.snap;
+        if (stored == null) localStorage.removeItem(UNLINK_KEY); else localStorage.setItem(UNLINK_KEY, stored);
+      };
+      try {
+        localStorage.removeItem(UNLINK_KEY);
+        digestReq = {}; delete valueState[src]; delete lastAccounts.meta; delete lastAccounts.snapchat;
+        window.isConnected = function () { return false; };
+        window.syncCall = function (b) { calls.push(b.action + ':' + (b.platform || 'meta')); return fail ? Promise.reject(new Error('offline')) : Promise.resolve({ ok: true }); };
+        digestDisconnect('meta');
+        digestDisconnect('snapchat');
+      } catch (e) { restore(); throw e; }
+      return sleep(20).then(function () {
+        eq([calls.length, unlinkWaiting()], [2, ['meta', 'snapchat']], 'both are kept for the next visit');
+        // الفتح الجاي: Snapchat اتربطت تاني، وMeta لأ — وطلب الإعدادات نفسه هو اللي بيبعته
+        calls = []; fail = false; lastAccounts.snapchat = 'acc-1';
+        window.AuthLogin = { read: function () { return { email: 'x@example.com' }; } };
+        userSetState = 'none'; storeState = 'ready';
+        pullUserSettings();
+        eq(calls.slice(0, 1), ['digest.disconnect:meta'], 'sent again with the first request of the visit');
+        ok(calls.indexOf('digest.disconnect:snapchat') < 0, 'reconnected since: not sent');
+        return sleep(20);
+      }).then(function () {
+        eq([unlinkWaiting(), localStorage.getItem(UNLINK_KEY)], [[], null], 'nothing left');
+        // طلب بيحفظ صلاحية شغّال: أول فصل وصل والتاني وقع = لسه محتاج يتبعت
+        calls = [];
+        valueState[src] = { busy: true, req: new Promise(function (res) { done = res; }) };
+        digestDisconnect('meta');
+        return sleep(20);
+      }).then(function () {
+        fail = true;
+        done({});
+        return sleep(20);
+      }).then(function () {
+        eq([calls.length, unlinkWaiting()], [2, ['meta']], 'the last one did not arrive: kept');
+        restore();
+      }).catch(function (e) { restore(); throw e; });
+    });
     // التسجيل (value.sync — تصميم ٦ ديسمبر ٢٠٢٦): الأداة بتبعت أيام إعلانات المشكلات (دلوقتي واللي لسه بتتحسب) برقم الإعلان ورقم الكارت، والتنبيهات
     // العاجلة برقم الكارت، وسجل التعديلات لعناصر المشكلات اللي لسه من غير تصرّف بس، والفترة المختارة — ومرة واحدة لنفس الحالة. عنصر سجله مجاش
     // (Snapchat بيجيب الشغّالة بس) = سجل التعديلات مش معروف
@@ -12887,7 +12939,7 @@
       return fetch('/js/auth.js?t=' + Date.now()).then(function (r) { return r.text(); }).then(function (src) {
         var keys = JSON.parse((/var DEVICE_KEYS = (\[[^\]]*\])/.exec(src) || [])[1].replace(/'/g, '"'));
         eq(keys, ['acc.renew.v1', 'acc.lastAccount.v1', 'acc.dx.fb.v1', 'pauseproof.value.money.v1', 'pauseproof.value.money.v2', 'pauseproof.value.ack.v1',
-          'pauseproof.value.ack.v2', 'pauseproof.value.ack.v3', 'acc.digestHint', 'acc.welcome.accounts.v1', 'pauseproof.alertSettings.v1', 'acc.store.v1']);
+          'pauseproof.value.ack.v2', 'pauseproof.value.ack.v3', 'acc.digestHint', 'acc.welcome.accounts.v1', 'pauseproof.alertSettings.v1', 'acc.store.v1', 'acc.unlink.v1']);
         // التدقيق الشامل ١٢ نوفمبر ٢٠٢٦: نسخة الجهاز القديمة من إعدادات التنبيهات بتتنقل لسجل أول مستخدم مالوش سجل (legacyMerge) — لازم تتمسح
         // مع الخروج وتغيّر صاحب الدخول
         eq(SETTINGS_KEY, 'pauseproof.alertSettings.v1', 'same key as ui.js');

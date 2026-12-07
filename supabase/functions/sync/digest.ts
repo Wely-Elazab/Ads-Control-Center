@@ -333,11 +333,11 @@ async function mailDisabled(user: string, s: any): Promise<void> {
   const subject = en ? 'Automatic summary turned off' : 'أوقفنا الملخص التلقائي';
   const lines = en ? [
     'Hello,',
-    'We turned off your automatic summary and alerts, and deleted the read access we had stored for them.',
+    'We turned off your automatic summary and alerts, and deleted the read access we no longer need.',
     'You can turn it on again at any time inside Ads Center.'
   ] : [
     'مرحباً،',
-    'أوقفنا ملخصك وتنبيهاتك التلقائية، وحذفنا صلاحية القراءة اللي كنا نحفظها لها.',
+    'أوقفنا ملخصك وتنبيهاتك التلقائية، وحذفنا صلاحيات القراءة اللي ما عاد نحتاجها.',
     'وتقدر تفعّله من جديد في أي وقت من داخل Ads Center.'
   ];
   const text = subject + '\n\n' + lines.map((l) => l.replace(/<[^>]+>/g, '')).join('\n');

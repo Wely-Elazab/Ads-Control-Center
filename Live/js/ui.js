@@ -1016,6 +1016,7 @@
     // المتجر الأول (إعداداته هي اللي بتتقري) — القراءة بتكمّل بعده
     if (storeState === 'none' || storeState === 'loading') { pullStores(pullUserSettings); return; }
     userSetState = 'loading';
+    resendUnlinks();
     var req = { action: 'usettings.get' }, sid = storeId();
     if (sid) req.store = sid;
     syncCall(req).then(function (res) {
@@ -2399,7 +2400,26 @@
       }
     }, function () { digestRefreshed[k] = false; });
   }
-  // «فصل» منصة: حساباتها بتخرج من ملخص المستخدم وقراءتها اليومية بتقف وصلاحياتها بتتمسح. لو الاتصال فشل، رابط الإيقاف في آخر كل رسالة بيوقفه.
+  // «فصل» طلبه موصلش (النت وقع): المنصة بتتعلّم على الجهاز والفصل بيتبعت تاني في الفتح الجاي (pullUserSettings) — صاحب «ما حققته» ممكن ملوش ملخص،
+  // فمفيش رابط إيقاف في رسالة يلحقه، والخادم كان هيفضل يقرا حساباته كل يوم بعد ما فصلها. ربط المنصة تاني (حساب متذكَّر أو متصل) = آخر قرار
+  // للمستخدم، فمبيتبعتش. العلامة لصاحب الدخول بس (auth.js DEVICE_KEYS)
+  var UNLINK_KEY = 'acc.unlink.v1';
+  function unlinkWaiting() {
+    try { var v = JSON.parse(localStorage.getItem(UNLINK_KEY) || '[]'); return Array.isArray(v) ? v.filter(function (p) { return p === 'meta' || p === 'snapchat'; }) : []; } catch (e) { return []; }
+  }
+  function markUnlink(platform, on) {
+    var list = unlinkWaiting().filter(function (p) { return p !== platform; });
+    if (on) list.push(platform);
+    try { if (list.length) localStorage.setItem(UNLINK_KEY, JSON.stringify(list)); else localStorage.removeItem(UNLINK_KEY); } catch (e) { /* التخزين مقفول */ }
+  }
+  function sendUnlink(platform, last) {
+    return syncCall(platform !== 'meta' ? { action: 'digest.disconnect', platform: platform } : { action: 'digest.disconnect' }).then(function () { if (last) markUnlink(platform, false); },
+      function () { /* العلامة بتفضل: الفتح الجاي بيبعته */ });
+  }
+  function resendUnlinks() {
+    unlinkWaiting().forEach(function (p) { if (lastAccounts[p] || isConnected(p)) markUnlink(p, false); else sendUnlink(p, true); });
+  }
+  // «فصل» منصة: حساباتها بتخرج من ملخص المستخدم وقراءتها اليومية بتقف وصلاحياتها بتتمسح.
   // طلب شغّال بيحفظ صلاحية للمنصة دي (تجديد صلاحية الملخص، أو تسجيل «ما حققته») ممكن يحفظها بعد ما الفصل مسحها: الفصل بيتبعت تاني لما يخلص
   function digestDisconnect(platform) {
     platform = platform || 'meta';
@@ -2409,9 +2429,9 @@
     digestKnown = {};
     digestHas = null;
     digestUi = digestFresh();
-    var send = function () { syncCall(platform !== 'meta' ? { action: 'digest.disconnect', platform: platform } : { action: 'digest.disconnect' }).catch(function () { /* رابط الإيقاف */ }); };
-    send();
-    if (open.length) Promise.all(open.map(function (r) { return r.then(function () {}, function () {}); })).then(send);
+    markUnlink(platform, true);
+    sendUnlink(platform, !open.length);
+    if (open.length) Promise.all(open.map(function (r) { return r.then(function () {}, function () {}); })).then(function () { sendUnlink(platform, true); });
   }
   document.addEventListener('click', function (e) {
     if (!e.target.closest) return;
