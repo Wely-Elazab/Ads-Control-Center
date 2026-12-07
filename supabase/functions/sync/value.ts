@@ -4,7 +4,7 @@
 //    المشكلات القايمة (البداية الحقيقية، والتصرّف، والنهاية، وأرقام كل يوم بخسارته وتوفيره التقديري). الحساب نفسه من الوحدة المشتركة
 //    Live/js/value.js (PauseProofValue) — الواجهة بتحسب بيها هي كمان، فبيتمرر هنا (V) بدل ما يتنسخ
 //  - التنفيذ على قاعدة البيانات (value_problems / value_problem_days / value_accounts — ترحيل 20261206220000_value_ledger)
-//  - العمليات من الواجهة (handleValue تحت): value.sync و value.list و value.untrack
+//  - العمليات من الواجهة (handleValue تحت): value.sync و value.list و value.untrack (إيقاف القراءة اليومية لحساب)
 // المشكلة = تنبيه «عاجل» على إعلان بيصرف من غير ولا نتيجة أو بعائد أقل من الهدف (حتى لو بيكسب — قرار ٦ ديسمبر)، والخسارة زي ما هي:
 // الإنفاق ناقص المبيعات (من غير نقطة التعادل — قرار صاحب المنتج)
 import { USER_ID, db, reply, rpc, stripHidden } from './lib.ts';
@@ -445,13 +445,14 @@ export async function notifyProblems(owner: Owner, platform: string, account: st
 //   value.list    ← { platform, accountId, platformToken, loginCustomerId?, store?, since?, until?, problem? }
 //                   → { consent, tracked, problems }: مشكلات الحساب بمجاميعها (period لما since/until يوصلوا — مبلغ كل يوم في فترته)، وأيام
 //                   مشكلة واحدة كاملة لما problem يوصل (القائمة التفصيلية)
-//   value.sync    ← نفس الإثبات + { tz, currency?, sales, ads, urgent, actions, window?, spent?, shares?, sealed? } → نفس رد value.list بعد التسجيل
+//   value.sync    ← نفس الإثبات + { tz, currency?, sales, ads, urgent, actions, window?, spent?, shares?, sealed?, resume? } → نفس رد value.list بعد
+//                   التسجيل. resume: المستخدم ضغط «استأنفها» (القراءة اليومية اللي كان وقّفها)
 //                   (بعد موافقة المستخدم الجديدة prefs.valueAck3 بس — قبلها قراءة بس، والأداة بتعرض الملاحظة)
 //                   ads: [{ id, name?, adset?, campaign?, campaignName?, days: [[يوم، إنفاق، نتائج، مبيعات]] }] — إعلانات المشكلات وإعلانات
 //                   المشكلات الشغّالة؛ urgent: [{ code, adId, setMerged? }] التنبيهات العاجلة دلوقتي؛ actions: { since, list } | null؛
 //                   window + spent: النافذة اللي اتحمّلت كاملة واللي صرفوا فيها؛ shares: { رقم المشكلة: نصيب يوم التصرّف من الساعات }
-//   value.untrack ← { platform, accountId } → { ok }   إيقاف القراءة اليومية للحساب (من غير مفتاح منصة — الوصول ممكن يكون ضاع أصلاً)؛
-//                   صلاحيته بتتمسح لو الحساب مش في الملخص بالبريد
+//   value.untrack ← { platform, accountId } → { ok }   إيقاف القراءة اليومية للحساب (من غير مفتاح منصة — الوصول ممكن يكون ضاع أصلاً): بتفضل
+//                   واقفة (status 'off') لحد ما المستخدم يستأنفها بنفسه، وصلاحيته بتتمسح لو الحساب مش في الملخص بالبريد
 export type ValueEngine = () => Promise<{
   V: ValueLib;
   settingsOf: (owner: Owner, platform: string, account: string, currency: string | null) => Promise<Record<string, unknown> | null>;
@@ -563,16 +564,31 @@ export async function valueConsent(user: string): Promise<boolean> {
 // صلاحية القراءة اليومية للحساب (بعد الموافقة): Meta = المفتاح الطويل بنفس طريقة الملخص (digest.ts storeToken — صف واحد للحساب بيشاركه
 // الملخص)، وSnapchat = النسخة المقفولة (storeSealed). بتتجدد مرة في اليوم بالكتير: Meta لو اتحفظت من أقل من يوم (مفيش طلب تبديل لـ Meta مع كل
 // تحديث)، وSnapchat لو انتهاؤها عندنا لسه أكتر من ٥٩ يوم (المُشغّل بيدوّر النسخة مع كل استخدام من غير ما يمد الانتهاء — فوقت التحديث مش
-// بيقول حاجة). والحساب في value_accounts بمتجره وتوقيته. Google مع «Google في البريد» (الخطوة ٥ من البناء)
+// بيقول حاجة). والحساب في value_accounts بمتجره وتوقيته. Google مع «Google في البريد» (الخطوة ٥ من البناء).
+// المستخدم وقّفها (status 'off' — untrack تحت): فتح الحساب مبيرجّعهاش ومفيش صلاحية بتتحفظ، لحد ما هو يستأنفها (resume). والكتابة بشرط «لسه مش
+// واقفة»: ضغط «أوقف» (أو فصل المنصة) والطلب ده شغّال = مفيش كتابة، والصلاحية اللي لسه اتحفظت بتتمسح
 const RENEW_MS = 86400000, SEALED_KEEP_MS = 60 * 86400000;
-export async function trackAccount(user: string, owner: Owner, platform: string, account: string, body: any, tz: string): Promise<'ok' | 'failed' | 'skip'> {
+// الصلاحية المحفوظة للحساب بتتمسح لو مش محتاجها الملخص بالبريد (نفس الصف للاتنين)
+async function dropAccess(user: string, platform: string, account: string): Promise<void> {
+  const r = await db('user_digest_accounts?user_id=eq.' + user + accountFilter(platform, account) + '&select=account_id', GET);
+  const rows = await r.json().catch(() => null);
+  if (Array.isArray(rows) && rows.length) return;
+  if (platform === 'meta') await rpc('vault_user_delete', { p_user: user, p_account: account });
+  else await rpc('vault_sealed_delete', { p_user: user, p_platform: platform, p_account: account });
+}
+export async function trackAccount(user: string, owner: Owner, platform: string, account: string, body: any, tz: string): Promise<'ok' | 'failed' | 'skip' | 'off'> {
   if (platform !== 'meta' && platform !== 'snapchat') return 'skip';
+  const where = 'value_accounts?user_id=eq.' + user + accountFilter(platform, account), resume = body.resume === true;
+  const rowNow = async () => {
+    const rows = await (await db(where + '&select=store_id,tz,status', GET)).json().catch(() => null);
+    return Array.isArray(rows) && rows[0] ? rows[0] : null;
+  };
+  const row = await rowNow();
+  if (row && row.status === 'off' && !resume) return 'off';
   const st = await rpc(platform === 'meta' ? 'vault_user_status' : 'vault_sealed_status', { p_user: user });
   const tok = (Array.isArray(st) ? st : []).filter((t: any) => t && t.account_id === account && (platform === 'meta' || t.platform === platform))[0];
   const now = Date.now();
   const fresh = !!tok && !tok.last_error && (platform === 'meta' ? Date.parse(tok.updated_at) > now - RENEW_MS : Date.parse(tok.expires_at) > now + SEALED_KEEP_MS - RENEW_MS);
-  const r = await db('value_accounts?user_id=eq.' + user + accountFilter(platform, account) + '&select=store_id,tz,status', GET);
-  const rows = await r.json().catch(() => null), row = Array.isArray(rows) ? rows[0] : null;
   if (fresh && row && row.status === 'ok' && row.store_id === owner.store && row.tz === tz) return 'ok';
   if (!fresh) {
     if (platform === 'meta') {
@@ -583,23 +599,35 @@ export async function trackAccount(user: string, owner: Owner, platform: string,
     }
   }
   const iso = new Date(now).toISOString();
-  const up: Record<string, unknown> = { user_id: user, platform, account_id: account, store_id: owner.store, tz, opened_at: iso, status: 'ok', error: null };
-  // جديد أو كان واقف (الوصول ضاع): القراءة الجاية دلوقتي
+  const up: Record<string, unknown> = { store_id: owner.store, tz, opened_at: iso, status: 'ok', error: null };
+  // جديد أو كان واقف (الوصول ضاع، أو المستخدم استأنفها): القراءة الجاية دلوقتي
   if (!row || row.status !== 'ok') up.next_at = iso;
-  await db('value_accounts?on_conflict=user_id,platform,account_id', { method: 'POST', headers: { prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(up) });
-  return 'ok';
+  const w = row
+    ? await db(where + (resume ? '' : '&status=neq.off'), { method: 'PATCH', headers: { prefer: 'return=representation' }, body: JSON.stringify(up) })
+    : await db('value_accounts?on_conflict=user_id,platform,account_id', { method: 'POST', headers: { prefer: 'resolution=ignore-duplicates,return=representation' },
+      body: JSON.stringify({ user_id: user, platform, account_id: account, ...up }) });
+  const wrote = await w.json().catch(() => null);
+  if (Array.isArray(wrote) && wrote.length) return 'ok';
+  // مكتبناش: جهاز تاني سجّله في نفس اللحظة (شغّال = تمام)، أو المستخدم وقّفها أو فصل المنصة والطلب ده شغّال
+  const later = await rowNow();
+  if (later && later.status !== 'off') return 'ok';
+  await dropAccess(user, platform, account);
+  return 'off';
 }
 
-// القراءة اليومية للحساب ده في السجل ده: حد من أصحابه بيقراه؟ (متجر: أي عضو تابعه؛ شخصي: صاحبه). الأحسن حالة، وآخر يوم اتقرا
-async function trackedOf(owner: Owner, platform: string, account: string): Promise<{ status: string; readOn: string | null; mine: boolean } | null> {
-  const r = await db('value_accounts?' + (owner.store ? 'store_id=eq.' + owner.store : 'user_id=eq.' + owner.user + '&store_id=is.null') +
+// القراءة اليومية للحساب ده في السجل ده: حد من أصحابه بيقراه؟ (متجر: أي عضو تابعه؛ شخصي: صاحبه). الأحسن حالة، وآخر يوم اتقرا، وown = متابعة
+// المستخدم نفسه (null = مش متابعه، و'off' = وقّفها) — بصفّه هو مهما كان متجره وقتها (الحساب ممكن يكون اتنقل لمتجر تاني بعدها)، وothers = عضو
+// تاني في المتجر بيقراه بصلاحيته
+async function trackedOf(owner: Owner, platform: string, account: string): Promise<{ status: string; readOn: string | null; own: string | null; others: boolean } | null> {
+  const r = await db('value_accounts?' + (owner.store ? 'or=(store_id.eq.' + owner.store + ',user_id.eq.' + owner.user + ')' : 'user_id=eq.' + owner.user) +
     accountFilter(platform, account) + '&select=user_id,status,read_on', GET);
   const rows: any[] = (await r.json().catch(() => null)) || [];
   if (!Array.isArray(rows) || !rows.length) return null;
-  const rank: Record<string, number> = { ok: 0, error: 1, lost: 2 };
-  rows.sort((a, b) => (rank[a.status] ?? 3) - (rank[b.status] ?? 3));
-  const reads = rows.map((x) => x.read_on).filter(Boolean).sort();
-  return { status: rows[0].status, readOn: reads.length ? reads[reads.length - 1] : null, mine: rows.some((x) => x.user_id === owner.user) };
+  const rank: Record<string, number> = { ok: 0, error: 1, lost: 2, off: 3 };
+  rows.sort((a, b) => (rank[a.status] ?? 4) - (rank[b.status] ?? 4));
+  const reads = rows.map((x) => x.read_on).filter(Boolean).sort(), own = rows.filter((x) => x.user_id === owner.user)[0];
+  return { status: rows[0].status, readOn: reads.length ? reads[reads.length - 1] : null, own: own ? own.status : null,
+    others: rows.some((x) => x.user_id !== owner.user && x.status === 'ok') };
 }
 
 function problemOut(p: VRow) {
@@ -647,17 +675,14 @@ async function listOf(V: ValueLib, owner: Owner, platform: string, account: stri
   return { tracked: await trackedOf(owner, platform, account), problems };
 }
 
+// «أوقف القراءة اليومية»: بتفضل واقفة (status 'off' — مش صف ممسوح: فتح الحساب كان هيرجّعها لوحدها)، وقراءة شغّالة دلوقتي مبتشغّلهاش تاني
+// (runner.ts valueDone). صف موجود بس — المتابعة بتبدأ من value.sync بإثبات الوصول للحساب
 async function untrack(body: any, user: string, origin: string | null): Promise<Response> {
   const platform = body && body.platform, account = body && body.accountId;
   if (PLATFORMS.indexOf(platform) < 0 || typeof account !== 'string' || !AD_ID.test(account)) return reply(400, { error: 'account' }, origin);
-  await db('value_accounts?user_id=eq.' + user + accountFilter(platform, account), { method: 'DELETE' });
-  // صلاحية القراءة مشتركة مع الملخص بالبريد (نفس الصف): بتتمسح لو الحساب مش فيه
-  const r = await db('user_digest_accounts?user_id=eq.' + user + accountFilter(platform, account) + '&select=account_id', GET);
-  const rows = await r.json().catch(() => null);
-  if (!(Array.isArray(rows) && rows.length)) {
-    if (platform === 'meta') await rpc('vault_user_delete', { p_user: user, p_account: account });
-    else await rpc('vault_sealed_delete', { p_user: user, p_platform: platform, p_account: account });
-  }
+  await db('value_accounts?user_id=eq.' + user + accountFilter(platform, account),
+    { method: 'PATCH', headers: { prefer: 'return=minimal' }, body: JSON.stringify({ status: 'off', error: null, claimed_until: null }) });
+  await dropAccess(user, platform, account);
   return reply(200, { ok: true }, origin);
 }
 

@@ -920,7 +920,11 @@
   .value-how summary { cursor: pointer; font-weight: 700; color: var(--ink-soft); }
   .value-how ul { margin: 6px 0 0; padding-inline-start: 18px; line-height: 1.7; }
   /* «ما حققته» على الخادم (تصميم ٦ ديسمبر ٢٠٢٦): سطر القراءة اليومية، والقائمة التفصيلية بالحالة والحساب، وأيام كل مشكلة */
-  .value-track { margin: 10px 0 0; font-size: 12px; }
+  .value-track { margin: 10px 0 0; padding: 0; list-style: none; font-size: 12px; }
+  .value-track li + li { margin-top: 4px; }
+  .value-read { margin-inline-start: 4px; font-family: inherit; font-size: 12px; font-weight: 700; color: var(--verified); background: none; border: none; padding: 4px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+  .value-read.armed, .value-read-err { color: var(--alert); }
+  .value-read:focus-visible { outline: 2px solid var(--verified); outline-offset: 2px; border-radius: 4px; }
   .value-list { margin-top: 10px; font-size: 13px; }
   .value-list > summary { cursor: pointer; font-weight: 700; color: var(--ink); }
   .value-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0; }

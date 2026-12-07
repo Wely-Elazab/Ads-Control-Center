@@ -2438,14 +2438,22 @@ function valueWorld() {
     problems: [] as any[], days: [] as any[], accounts: [] as any[], digestAccounts: [] as any[], tokens: [] as any[], sealed: [] as any[],
     prefs: { [VU]: { valueAck3: true }, [VU2]: { valueAck3: true } } as Record<string, any>,
     stores: [] as any[], members: [] as any[], storeAccounts: [] as any[],
-    nextId: 1, exchanges: 0, sealedPuts: 0, dayWrites: 0, race: null as string | null, onPatch: null as { id: number; fn: (row: any) => void } | null
+    nextId: 1, exchanges: 0, sealedPuts: 0, dayWrites: 0, race: null as string | null, onPatch: null as { id: number; fn: (row: any) => void } | null,
+    // مرة واحدة: حاجة بتحصل من جهاز تاني وصلاحية Meta لسه بتتبدّل (إيقاف أو فصل أو تسجيل في نفس اللحظة)
+    onExchange: null as (() => void) | null
   };
   const q = (url: string) => new URLSearchParams(url.split('?')[1] || '');
   const match = (row: any, p: URLSearchParams) => {
     for (const [k, v] of p.entries()) {
       if (['select', 'order', 'limit', 'offset', 'on_conflict'].indexOf(k) > -1) continue;
+      // or=(a.eq.v,b.eq.v) — متابعة الحساب: أي عضو في المتجر أو صفّ المستخدم نفسه
+      if (k === 'or') {
+        if (!v.slice(1, -1).split(',').some((part) => { const m = /^(\w+)\.eq\.(.+)$/.exec(part)!; return String(row[m[1]]) === m[2]; })) return false;
+        continue;
+      }
       if (v === 'is.null') { if (row[k] != null) return false; continue; }
       if (v === 'not.is.null') { if (row[k] == null) return false; continue; }
+      if (v.indexOf('neq.') === 0) { if (String(row[k]) === v.slice(4)) return false; continue; }
       if (v.indexOf('eq.') === 0) { if (String(row[k]) !== v.slice(3)) return false; continue; }
       if (v.indexOf('in.(') === 0) { if (v.slice(4, -1).split(',').indexOf(String(row[k])) < 0) return false; continue; }
       if (v.indexOf('gte.') === 0) { if (!(String(row[k]) >= v.slice(4))) return false; continue; }
@@ -2478,7 +2486,13 @@ function valueWorld() {
   stubFetch((url, init) => {
     const method = (init && init.method) || 'GET', body = init && init.body ? JSON.parse(String(init.body)) : null, p = q(url);
     if (url.indexOf('graph.facebook.com') > -1) {
-      if (url.indexOf('/oauth/access_token') > -1) { w.exchanges++; return json({ access_token: 'LONGvalueToken_abcdefghijklmnop', expires_in: 5184000 }); }
+      if (url.indexOf('/oauth/access_token') > -1) {
+        w.exchanges++;
+        const hook = w.onExchange;
+        w.onExchange = null;
+        if (hook) hook();
+        return json({ access_token: 'LONGvalueToken_abcdefghijklmnop', expires_in: 5184000 });
+      }
       if (url.indexOf('/me?') > -1) return json({ id: '777' });
       const m = /\/(act_\d+)\?/.exec(url);
       return m && (m[1] === 'act_1' || m[1] === 'act_2') ? json({ id: m[1], name: 'N', currency: 'SAR', timezone_name: 'UTC' }) : json({ error: { code: 100 } }, 400);
@@ -2540,11 +2554,18 @@ function valueWorld() {
     if (table === 'value_accounts') {
       if (method === 'GET') return page(w.accounts, p);
       if (method === 'POST') {
-        const had = w.accounts.filter((a) => a.user_id === body.user_id && a.platform === body.platform && a.account_id === body.account_id)[0];
-        if (had) Object.assign(had, body); else w.accounts.push({ read_on: null, next_at: new Date().toISOString(), ...body });
-        return new Response(null, { status: 201 });
+        // إضافة بس (resolution=ignore-duplicates): صف موجود مبيتلمسش والرد من غيره
+        assertEquals(String(((init && init.headers) as Record<string, string>).prefer), 'resolution=ignore-duplicates,return=representation');
+        if (w.accounts.some((a) => a.user_id === body.user_id && a.platform === body.platform && a.account_id === body.account_id)) return json([]);
+        const row = { read_on: null, next_at: new Date().toISOString(), ...body };
+        w.accounts.push(row);
+        return json([row], 201);
       }
-      if (method === 'DELETE') { w.accounts = w.accounts.filter((a) => !match(a, p)); return new Response(null, { status: 204 }); }
+      if (method === 'PATCH') {
+        const hit = w.accounts.filter((a) => match(a, p));
+        hit.forEach((a) => Object.assign(a, body));
+        return json(hit);
+      }
     }
     if (table === 'user_settings' && method === 'GET') {
       const u = (p.get('user_id') || '').slice(3);
@@ -2615,7 +2636,7 @@ Deno.test('«ما حققته» على الخادم: من الأداة — الم
     assertEquals([s, res.problems[0].period], [200, { lost: 400, lostBefore: 300, saving: 0 }]);
     [s, res] = await valueCall(VU, 'value.list', { platform: 'meta', accountId: 'act_1', platformToken: VTOK, problem: p0.id });
     assertEquals([res.problems[0].days.length, res.problems[0].days[0], res.tracked],
-      [8, { day: D(-7), spend: 100, results: 0, sales: 0, loss: 100, saving: null, settled: true }, { status: 'ok', readOn: null, mine: true }]);
+      [8, { day: D(-7), spend: 100, results: 0, sales: 0, loss: 100, saving: null, settled: true }, { status: 'ok', readOn: null, own: 'ok', others: false }]);
   } finally { restoreFetch(); }
 });
 Deno.test('«ما حققته» على الخادم: قبل الموافقة الجديدة قراءة بس، والطلب الغلط بيترفض، والحساب لازم صاحب الدخول يكون شايفه في المنصة', async () => {
@@ -2650,8 +2671,15 @@ Deno.test('«ما حققته» على الخادم: كل حساب بمتجره �
     let [s, res] = await valueCall(VU2, 'value.sync', valueBase(D));
     assertEquals([s, w.problems[0].store_id, w.problems[0].user_id, w.accounts[0].store_id], [200, VSTORE, VU2, VSTORE], 'the member records in the store record');
     [s, res] = await valueCall(VU, 'value.list', { platform: 'meta', accountId: 'act_1', platformToken: VTOK });
-    assertEquals([res.problems.length, res.problems[0].id, res.tracked], [1, w.problems[0].id, { status: 'ok', readOn: null, mine: false }],
+    assertEquals([res.problems.length, res.problems[0].id, res.tracked], [1, w.problems[0].id, { status: 'ok', readOn: null, own: null, others: true }],
       'the owner sees the same problem, and that the account is read daily (by a team member)');
+    // المالك وقّف قراءته هو: الحساب لسه بيتقري بصلاحية العضو، والعضو شايف متابعته هو بس شغّالة
+    await valueCall(VU, 'value.sync', valueBase(D));
+    await valueCall(VU, 'value.untrack', { platform: 'meta', accountId: 'act_1' });
+    [s, res] = await valueCall(VU, 'value.list', { platform: 'meta', accountId: 'act_1', platformToken: VTOK });
+    assertEquals(res.tracked, { status: 'ok', readOn: null, own: 'off', others: true });
+    [s, res] = await valueCall(VU2, 'value.list', { platform: 'meta', accountId: 'act_1', platformToken: VTOK });
+    assertEquals(res.tracked, { status: 'ok', readOn: null, own: 'ok', others: false });
     [s, res] = await valueCall(VU2, 'value.sync', valueBase(D, { accountId: 'act_2' }));
     const mine = w.problems.filter((p) => p.account_id === 'act_2');
     assertEquals([mine.length, mine[0].store_id, mine[0].user_id], [1, null, VU2], 'an account outside the store: personal record');
@@ -2756,7 +2784,7 @@ Deno.test('«ما حققته» على الخادم: وقت التنبيه = أو
     assertEquals([c.alert_source, c.alerted_at], ['email', emailAt], 'the email got there first: the tool does not overwrite it');
   } finally { restoreFetch(); }
 });
-Deno.test('«ما حققته» على الخادم: Snapchat بالنسخة المقفولة (مرة لحد ما انتهاؤها عندنا يقرب)، وإيقاف المتابعة بيمسح الصلاحية لو الحساب مش في الملخص', async () => {
+Deno.test('«ما حققته» على الخادم: Snapchat بالنسخة المقفولة (مرة لحد ما انتهاؤها عندنا يقرب)، وإيقاف القراءة اليومية بيفضل لحد ما المستخدم يستأنفها، وبيمسح الصلاحية لو الحساب مش في الملخص', async () => {
   const w = valueWorld();
   try {
     const D = await valueDays();
@@ -2773,15 +2801,51 @@ Deno.test('«ما حققته» على الخادم: Snapchat بالنسخة ال
     assertEquals([res.track, w.accounts.length, w.accounts[1].platform, w.sealedPuts], ['ok', 2, 'snapchat', 1]);
     [s, res] = await valueCall(VU, 'value.sync', { ...snap, sealed: VSEALED });
     assertEquals(w.sealedPuts, 1, 'kept within a day: not stored again');
-    // إيقاف المتابعة: Snapchat من غير الملخص → الصلاحية بتتمسح؛ Meta في الملخص → بتفضل
+    // إيقاف القراءة اليومية: Snapchat من غير الملخص → الصلاحية بتتمسح؛ Meta في الملخص → بتفضل
+    const of = (plat: string) => w.accounts.filter((a) => a.platform === plat)[0];
     [s] = await valueCall(VU, 'value.untrack', { platform: 'snapchat', accountId: SNAP_ACCT });
-    assertEquals([s, w.accounts.length, w.sealed.length], [200, 1, 0]);
+    assertEquals([s, of('snapchat').status, w.sealed.length], [200, 'off', 0]);
     [s] = await valueCall(VU, 'value.untrack', { platform: 'meta', accountId: 'act_2' });
-    assertEquals([s, w.accounts.length, w.tokens.length], [200, 0, 1], 'still in the email summary: its access stays');
+    assertEquals([s, of('meta').status, w.tokens.length], [200, 'off', 1], 'still in the email summary: its access stays');
     [s] = await valueCall(VU, 'value.untrack', { platform: 'tiktok', accountId: 'x' });
     assertEquals(s, 400);
     [s] = await valueCall(VU, 'value.untrack', { platform: 'meta', accountId: 'act 1' });
     assertEquals(s, 400);
+    [s] = await valueCall(VU, 'value.untrack', { platform: 'meta', accountId: 'act_77' });
+    assertEquals([s, w.accounts.length], [200, 2], 'an account that was never followed: nothing to stop and no new row');
+    // فتح الحساب تاني مبيرجّعش القراءة اليومية ومبيحفظش صلاحية (المشكلات بتتسجّل عادي) — المستخدم نفسه بيستأنفها
+    [s, res] = await valueCall(VU, 'value.sync', { ...snap, sealed: VSEALED });
+    assertEquals([s, res.track, res.tracked, w.sealed.length, w.sealedPuts], [200, 'off', { status: 'off', readOn: null, own: 'off', others: false }, 0, 1],
+      'opening the account does not bring the daily read back');
+    [s, res] = await valueCall(VU, 'value.sync', { ...snap, resume: true });
+    assertEquals([res.track, of('snapchat').status], ['failed', 'off'], 'no sealed copy to keep: still stopped');
+    of('snapchat').next_at = '2020-01-01T00:00:00.000Z';
+    [s, res] = await valueCall(VU, 'value.sync', { ...snap, sealed: VSEALED, resume: true });
+    assertEquals([res.track, res.tracked.own, of('snapchat').status, w.sealed.length, of('snapchat').next_at > '2026'], ['ok', 'ok', 'ok', 1, true], 'resumed by the user: read now');
+  } finally { restoreFetch(); }
+});
+Deno.test('«ما حققته» على الخادم: «أوقف» أو فصل المنصة وطلب التسجيل شغّال = القراءة اليومية مبترجعش والصلاحية اللي لسه اتحفظت بتتمسح، وجهازين في نفس اللحظة = متابعة واحدة', async () => {
+  const w = valueWorld();
+  try {
+    const D = await valueDays();
+    const stale = () => { w.tokens.forEach((t) => { t.updated_at = '2020-01-01T00:00:00.000Z'; }); };
+    let [s, res] = await valueCall(VU, 'value.sync', valueBase(D));
+    assertEquals([s, res.track, w.accounts.length, w.tokens.length], [200, 'ok', 1, 1]);
+    // الصلاحية محتاجة تجديد، والمستخدم ضغط «أوقف» على جهاز تاني وهي بتتبدّل مع Meta
+    stale();
+    w.onExchange = () => { w.accounts[0].status = 'off'; w.tokens = []; };
+    [s, res] = await valueCall(VU, 'value.sync', valueBase(D));
+    assertEquals([res.track, w.accounts[0].status, w.tokens.length, w.exchanges], ['off', 'off', 0, 2], 'stopped meanwhile: stays stopped and the fresh access is deleted');
+    // فصل المنصة في نفس اللحظة (الصف اتمسح)
+    Object.assign(w.accounts[0], { status: 'ok' });
+    w.tokens.push({ user: VU, account: 'act_1', expires_at: '2027-01-01T00:00:00Z', updated_at: '2020-01-01T00:00:00Z', last_error: null });
+    w.onExchange = () => { w.accounts = []; w.tokens = []; };
+    [s, res] = await valueCall(VU, 'value.sync', valueBase(D));
+    assertEquals([res.track, w.accounts.length, w.tokens.length], ['off', 0, 0], 'disconnected meanwhile: not followed again and no access left');
+    // جهازين فتحوا الحساب أول مرة في نفس اللحظة: التاني لقاه متسجّل
+    w.onExchange = () => { w.accounts.push({ user_id: VU, platform: 'meta', account_id: 'act_1', store_id: null, tz: 'UTC', status: 'ok', read_on: null }); };
+    [s, res] = await valueCall(VU, 'value.sync', valueBase(D));
+    assertEquals([res.track, w.accounts.length, w.tokens.length], ['ok', 1, 1]);
   } finally { restoreFetch(); }
 });
 // البريد بسجل الحساب بس: من غيره حكم الربح بيستنى زي الأداة (النسخة القديمة اللي كانت مع الملخص كانت ×٣/×١ غلط — اتشاف حياً)
@@ -2895,10 +2959,12 @@ function fakeDigestDb() {
       return json(store.stores.filter((s) => s.id === eqv(p, 'id')).map((s) => ({ owner_id: s.owner_id })));
     }
     if (url.indexOf('/rest/v1/value_accounts') > -1) {
-      if (method === 'GET') return json(store.valueAccounts.filter((a) => a.user_id === u));
+      // status=neq.off: اللي المستخدم وقّف قراءته اليومية مبيحتفظش بصلاحية، و«فصل» المنصة بيسيبه واقف
+      assertEquals(p.get('status'), 'neq.off');
+      const hit = (a: any) => a.user_id === u && a.status !== 'off' && (!eqv(p, 'platform') || a.platform === eqv(p, 'platform'));
+      if (method === 'GET') return json(store.valueAccounts.filter(hit));
       if (method === 'DELETE') {
-        const plat = eqv(p, 'platform');
-        store.valueAccounts = store.valueAccounts.filter((a) => !(a.user_id === u && (!plat || a.platform === plat)));
+        store.valueAccounts = store.valueAccounts.filter((a) => !hit(a));
         return new Response(null, { status: 204 });
       }
     }
@@ -2915,7 +2981,8 @@ Deno.test('الملخص و«ما حققته»: الحساب المتابَع ي�
     store.digests.push({ user_id: U, email: 'a@b.co', enabled: true, lang: 'ar', timezone: 'UTC', summary_days: [0], summary_hour: 9 });
     store.accounts.push({ user_id: U, platform: 'meta', account_id: 'act_1' }, { user_id: U, platform: 'meta', account_id: 'act_2' }, { user_id: U, platform: 'meta', account_id: 'act_3' });
     store.tokens.push({ user: U, account: 'act_1' }, { user: U, account: 'act_2' }, { user: U, account: 'act_3' });
-    store.valueAccounts.push({ user_id: U, platform: 'meta', account_id: 'act_1' });
+    // act_1 متابَع، وact_2 المستخدم وقّف قراءته اليومية (off — صلاحيته زي أي حساب مش متابَع)
+    store.valueAccounts.push({ user_id: U, platform: 'meta', account_id: 'act_1', status: 'ok' }, { user_id: U, platform: 'meta', account_id: 'act_2', status: 'off' });
     let r = await handleDigest('digest.remove', { platform: 'meta', accountId: 'act_1' }, null, U);
     assertEquals([r.status, store.tokens.map((t) => t.account).sort()], [200, ['act_1', 'act_2', 'act_3']], 'followed daily: its access stays');
     r = await handleDigest('digest.remove', { platform: 'meta', accountId: 'act_2' }, null, U);
@@ -2923,7 +2990,8 @@ Deno.test('الملخص و«ما حققته»: الحساب المتابَع ي�
     r = await handleDigest('digest.disable', {}, null, U);
     assertEquals([r.status, store.tokens.map((t) => t.account)], [200, ['act_1']], 'the summary stopped: only the followed account keeps its access');
     r = await handleDigest('digest.disconnect', {}, null, U);
-    assertEquals([r.status, store.valueAccounts.length, store.tokens.length], [200, 0, 0], 'disconnecting Meta stops the daily reading and deletes every Meta access');
+    assertEquals([r.status, store.valueAccounts.map((a) => a.account_id + ':' + a.status), store.tokens.length], [200, ['act_2:off'], 0],
+      'disconnecting Meta stops the daily reading and deletes every Meta access — what the user stopped stays stopped');
   } finally { restoreDigestEnv(); }
 });
 Deno.test('الملخص بربط المتجر (المرحلة ٤): عضو بلا صلاحية في المنصة بيشترك لنفسه بعضويته وحساب المتجر والربط — مفيش مفتاح بيتحفظ له، والعضوية بتتأكد كل مرة، والخروج من المتجر بيخرّج الحساب', async () => {
@@ -4229,6 +4297,12 @@ Deno.test('المُشغّل — «ما حققته» القراءة اليومي�
     const r1 = await runAll('runner-key');
     assertEquals([r1.value, w.st.value_accounts[0].status, w.st.value_accounts[0].error], [{ 'meta:lost': 1 }, 'lost', 'no stored access']);
     assertEquals(w.seen.filter((x) => x.indexOf('graph ') === 0).length, graph0, 'no Meta call');
+    // المستخدم ضغط «أوقف القراءة اليومية» بعد ما الحساب اتحجز: نتيجة القراءة مبترجّعش المتابعة ولا بتغيّر حالتها
+    w.st.value_accounts[0].status = 'off';
+    w.ctl.valueClaims = [valueRow()];
+    await runAll('runner-key');
+    assertEquals(w.st.value_accounts[0].status, 'off', 'stopped while being read: stays stopped');
+    w.st.value_accounts[0].status = 'ok';
     // حساب المتجر: عضو تاني قراه النهارده — نفس السجل، فمفيش قراءة تانية
     const SX = '0d0d0d0d-0000-4000-8000-000000000001', OTHER = '0d0d0d0d-0000-4000-8000-000000000002';
     w.st.stores.push({ id: SX, name: 'S', owner_id: RUN_U, created_at: '2026-11-01' });

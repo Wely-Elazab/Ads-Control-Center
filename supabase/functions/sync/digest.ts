@@ -349,10 +349,11 @@ async function mailDisabled(user: string, s: any): Promise<void> {
   }
 }
 // القراءة اليومية لـ«ما حققته» (value.ts — ٦ ديسمبر ٢٠٢٦): صلاحية الحساب مشتركة مع الملخص (نفس الصف للمستخدم والحساب)، فخروج الحساب من
-// الملخص أو إيقاف الملخص مبيمسحهاش طول ما الحساب متابَع (value_accounts) — بتتمسح لما المتابعة تقف (value.untrack، أو «فصل» المنصة تحت).
+// الملخص أو إيقاف الملخص مبيمسحهاش طول ما الحساب متابَع (value_accounts، غير اللي المستخدم وقّف قراءته 'off') — بتتمسح لما المتابعة تقف
+// (value.untrack، أو «فصل» المنصة تحت).
 // عطل في السؤال = بنمسح زي الأول (الصلاحية مبتفضلش من غير سبب مؤكد)
 async function valueTracked(user: string): Promise<{ platform: string; account_id: string }[]> {
-  const r = await db('value_accounts?user_id=eq.' + user + '&select=platform,account_id', { method: 'GET' }).catch(() => null);
+  const r = await db('value_accounts?user_id=eq.' + user + '&status=neq.off&select=platform,account_id', { method: 'GET' }).catch(() => null);
   const rows = r ? await r.json().catch(() => null) : null;
   return Array.isArray(rows) ? rows : [];
 }
@@ -511,8 +512,9 @@ export async function handleDigest(action: string, body: any, origin: string | n
     // إلا اللي بيتقري بربط المتجر (المرحلة ٤): «فصل» بيشيل ربطه الشخصي هو، وربط المتجر لسه شغّال للفريق كله
     const platform = body.platform === 'snapchat' ? 'snapchat' : 'meta';
     // و«فصل» بيوقف القراءة اليومية لـ«ما حققته» لحسابات المنصة دي كمان (value.ts) — قبل إخراجها من الملخص، عشان صلاحياتها تتمسح معاها.
-    // فشله ميوقفش الفصل: الصلاحيات بتتمسح تحت على أي حال، والقراءة اليومية بتلاقي الوصول ضاع
-    await db('value_accounts?user_id=eq.' + user + '&platform=eq.' + platform, { method: 'DELETE' }).catch(() => null);
+    // فشله ميوقفش الفصل: الصلاحيات بتتمسح تحت على أي حال، والقراءة اليومية بتلاقي الوصول ضاع. واللي المستخدم وقّف قراءته اليومية ('off')
+    // بيفضل واقف بعد ما يربط المنصة تاني
+    await db('value_accounts?user_id=eq.' + user + '&platform=eq.' + platform + '&status=neq.off', { method: 'DELETE' }).catch(() => null);
     const list = [];
     for (const a of await accountsOf(user)) {
       if (a.platform === platform && !(await viaStoreOf(user, platform, a.account_id, a.store_id))) list.push(a);

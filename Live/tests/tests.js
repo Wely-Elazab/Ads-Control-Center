@@ -9707,7 +9707,7 @@
             startedOn: r.since, detectedAt: inP, alertedAt: inP, source: 'app', handledAt: null, actionKind: null, actionLevel: null, endedOn: null, final: false,
             lost: 0, lostBefore: 0, saving: null, missing: 0, period: { lost: 0, lostBefore: 0, saving: 0 } }, o);
         };
-        valueRec[src] = { consent: true, track: 'ok', tracked: { status: 'ok', readOn: r.until, mine: true }, since: r.since, until: r.until, problems: [
+        valueRec[src] = { consent: true, track: 'ok', tracked: { status: 'ok', readOn: r.until, own: 'ok', others: false }, since: r.since, until: r.until, problems: [
           P({ id: 1, ad: '11', adName: 'Ad one', status: 'handled', handledAt: shiftKey(r.since, 1) + 'T09:30:00.000Z', actionKind: 'pause', actionLevel: 'ad', source: 'email',
             lost: 300, lostBefore: 100, saving: 120, period: { lost: 200, lostBefore: 50, saving: 120 } }),
           P({ id: 2, ad: '12', adName: 'Ad two', status: 'open', lost: 80, period: { lost: 80, lostBefore: 0, saving: 0 }, missing: 2 }),
@@ -9813,6 +9813,99 @@
         ok(/<table>/.test(t0) && t0.indexOf('value-unsettled') > -1, 'the days table, with the unsettled day marked');
         document.querySelector('#dxWaste [data-value-days="' + key + '"]').click();
         ok(!/<table>/.test(document.getElementById('dxWaste').innerHTML) && calls.length === 1, 'the second click hides them, no new request');
+        restore();
+      }, function (e) { restore(); throw e; });
+    });
+    // القراءة اليومية بيد المستخدم (سياسة الخصوصية — ٧ ديسمبر ٢٠٢٦): «أوقف» بضغطتين، و«استأنفها» مع طلب التسجيل (resume مرة واحدة)، والتركيز بيفضل
+    // على الزرار بعد كل رسم (اللوحة بتترسم من الأول مع كل ضغطة)
+    testAsync('قيمة الأداة: القراءة اليومية بيد المستخدم — «أوقف» بضغطتين، وبعدها «استأنفها»، والفشل بيتقال، والتركيز بيفضل على الزرار', function () {
+      var src = 'meta:act_7', calls = [], fail = false, box = document.getElementById('dxWaste'), home = box.parentNode, next = box.nextSibling;
+      var old = { act: activeSources.meta, info: accountInfo[src], rec: valueRec[src], st: valueState[src], sync: window.syncCall, tok: window.platformTokenOf, last: valueLast, period: period,
+        opts: platformOptions.meta, lang: I18N.lang };
+      var restore = function () {
+        I18N.setLang(old.lang);
+        activeSources.meta = old.act; if (old.act === undefined) delete activeSources.meta;
+        if (old.info === undefined) delete accountInfo[src]; else accountInfo[src] = old.info;
+        if (old.rec === undefined) delete valueRec[src]; else valueRec[src] = old.rec;
+        if (old.st === undefined) delete valueState[src]; else valueState[src] = old.st;
+        window.syncCall = old.sync; window.platformTokenOf = old.tok; valueLast = old.last; period = old.period; platformOptions.meta = old.opts; valueView.read = {};
+        box.innerHTML = '';
+        home.insertBefore(box, next);
+      };
+      var btn = function () { return box.querySelector('[data-value-read="' + src + '"]'); };
+      var state = function () { return [btn().textContent, btn().getAttribute('data-do'), document.activeElement === btn()]; };
+      try {
+        I18N.setLang('ar');
+        document.body.appendChild(box);   // ظاهرة، عشان التركيز يشتغل
+        period = { preset: 'last7' };
+        activeSources.meta = 'act_7'; accountInfo[src] = { timeZone: 'UTC', currency: 'SAR' }; platformOptions.meta = [{ value: 'act_7', label: 'Meta — متجر النخبة' }];
+        var r = resolvePeriodFor('UTC');
+        valueState[src] = {};
+        valueRec[src] = { consent: true, track: 'ok', tracked: { status: 'ok', readOn: r.until, own: 'ok', others: false }, since: r.since, until: r.until, problems: [] };
+        window.platformTokenOf = function () { return 'tok_abcdefghijklmnopqrstuvwxyz'; };
+        window.syncCall = function (body) {
+          calls.push(JSON.parse(JSON.stringify(body)));
+          if (fail) return Promise.reject(new Error('down'));
+          return Promise.resolve(body.action === 'value.untrack' ? { ok: true } : { consent: true, track: 'ok', tracked: { status: 'ok', readOn: null, own: 'ok', others: false }, problems: [] });
+        };
+        valueLast = { pick: null, alerts: [] };
+        paintValue();
+        btn().focus();
+        eq(state(), ['أوقف القراءة اليومية', 'stop', true]);
+        btn().click();
+        eq([state(), calls.length], [['أكّد الإيقاف', 'stop', true], 0], 'the first press only asks to confirm');
+        btn().click();
+      } catch (e) { restore(); throw e; }
+      return sleep(30).then(function () {
+        eq(calls, [{ action: 'value.untrack', platform: 'meta', accountId: 'act_7' }], 'no platform token needed to stop');
+        eq(state(), ['استأنفها', 'resume', true]);
+        ok(box.textContent.indexOf('أوقفت القراءة اليومية لـ Meta — متجر النخبة') > -1, box.textContent.slice(0, 400));
+        fail = true;
+        btn().click();
+        return sleep(30);
+      }).then(function () {
+        eq([calls.length, calls[1].action, calls[1].resume], [2, 'value.sync', true]);
+        ok(!!box.querySelector('.value-read-err') && btn().getAttribute('data-do') === 'resume', 'the failure is said and it stays stopped');
+        fail = false;
+        btn().click();
+        return sleep(30);
+      }).then(function () {
+        eq([calls.length, calls[2].resume, state(), !!box.querySelector('.value-read-err')], [3, true, ['أوقف القراءة اليومية', 'stop', true], false]);
+        valueSync(src, true);
+        return sleep(30);
+      }).then(function () {
+        eq([calls.length, 'resume' in calls[3]], [4, false], 'the resume request is sent once');
+        // عضو تاني في المتجر بيقراه: بيتقال، والزرار لمتابعة المستخدم نفسه
+        valueRec[src].tracked = { status: 'ok', readOn: null, own: 'off', others: true };
+        paintValue();
+        ok(box.textContent.indexOf('بصلاحية عضو ثاني في متجرك') > -1 && btn().getAttribute('data-do') === 'resume', box.textContent.slice(0, 400));
+        valueRec[src].tracked = { status: 'ok', readOn: null, own: null, others: true };
+        paintValue();
+        eq(btn(), null, 'not followed by this user: no button');
+        restore();
+      }, function (e) { restore(); throw e; });
+    });
+    // فصل منصة وطلب بيحفظ صلاحيتها لسه شغّال (تسجيل «ما حققته» أو تجديد الملخص): كان ممكن يحفظها بعد ما الفصل مسحها، فالفصل بيتبعت تاني لما يخلص
+    testAsync('«فصل» منصة وطلب بيحفظ صلاحيتها شغّال: الفصل بيتبعت تاني لما يخلص — ومنصة تانية مبتتأثرش', function () {
+      var src = 'meta:act_7', calls = [], done, old = { sync: window.syncCall, st: valueState[src], req: digestReq, ref: digestRefreshed, known: digestKnown, has: digestHas, ui: digestUi };
+      var restore = function () {
+        window.syncCall = old.sync; if (old.st === undefined) delete valueState[src]; else valueState[src] = old.st;
+        digestReq = old.req; digestRefreshed = old.ref; digestKnown = old.known; digestHas = old.has; digestUi = old.ui;
+      };
+      try {
+        digestReq = {};
+        valueState[src] = { busy: true, req: new Promise(function (res) { done = res; }) };
+        window.syncCall = function (b) { calls.push(b.action + ':' + (b.platform || 'meta')); return Promise.resolve({ ok: true }); };
+        digestDisconnect('snapchat');
+        digestDisconnect('meta');
+        eq(calls, ['digest.disconnect:snapchat', 'digest.disconnect:meta'], 'sent at once');
+      } catch (e) { restore(); throw e; }
+      return sleep(20).then(function () {
+        eq(calls.length, 2, 'the request is still running');
+        done({});
+        return sleep(20);
+      }).then(function () {
+        eq(calls, ['digest.disconnect:snapchat', 'digest.disconnect:meta', 'digest.disconnect:meta']);
         restore();
       }, function (e) { restore(); throw e; });
     });

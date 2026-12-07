@@ -1956,8 +1956,9 @@ const VALUE_CLAIM_SECS = 180, VALUE_RETRY_MS = 3600000, VALUE_BACK_DAYS = 40, VA
 type VAcct = { user_id: string; platform: string; account_id: string; store_id: string | null; tz: string | null; read_on: string | null };
 // القراءة الجاية: الساعة ١ الصبح بتوقيت الحساب اليوم اللي بعده (اليوم اللي قبلها خلص)
 function valueNext(tz: string): string { return new Date(Date.now() + (25 - localParts(tz).hour) * 3600000).toISOString(); }
+// المستخدم وقّف القراءة اليومية والحساب بيتقري دلوقتي (status 'off' — value.ts untrack): نتيجة القراءة مبترجّعهاش
 async function valueDone(a: VAcct, patch: Record<string, unknown>): Promise<void> {
-  await db('value_accounts?user_id=eq.' + a.user_id + '&platform=eq.' + a.platform + '&account_id=eq.' + encodeURIComponent(a.account_id),
+  await db('value_accounts?user_id=eq.' + a.user_id + '&platform=eq.' + a.platform + '&account_id=eq.' + encodeURIComponent(a.account_id) + '&status=neq.off',
     patchJson({ claimed_until: null, ...patch }));
 }
 const retryLater = () => ({ next_at: new Date(Date.now() + VALUE_RETRY_MS).toISOString() });

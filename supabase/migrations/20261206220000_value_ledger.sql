@@ -1,9 +1,11 @@
 -- «ما حققته» على الخادم (تصميم ٦ ديسمبر ٢٠٢٦ اللي اعتمده صاحب المنتج — Live/audit/2026-12-06-value-panel-redesign.md، والمواصفات
 -- Live/audit/2026-12-06-value-panel-build-spec.md): المشكلة بيومها الحقيقي ووقت تنبيهها ووقت التصرّف، وأرقام أيامها، والحسابات اللي
--- الخادم بيقراها كل يوم. جداول جديدة بس — مفيش بيانات قديمة بتتلمس (alert_episodes بيفضل زي ما هو لحد ما السجل الجديد ياخد مكانه).
--- الوصول من دالة sync بس (الدور service_role)، والحسابات بتتمسح مع أصحابها والمتجر بمشكلاته
+-- الخادم بيقراها كل يوم. جداول جديدة، ونسخة من السجل القديم فيها (٥ تحت — alert_episodes نفسه مبيتلمسش لحد ما النقل يتأكد).
+-- الوصول من دالة sync بس (الدور service_role)، والحسابات بتتمسح مع أصحابها والمتجر بمشكلاته. تجربة جافة ٧ ديسمبر على قاعدة البيانات
+-- الحقيقية (انتهت بـ raise exception): ١١٥ مشكلة اتنقلت كلها بمبالغها بالظبط (ضاع ١٠٧٧٫٧٤ ووفّرت ١٤٥٨٫٤٥)
 
--- ١) الحسابات المتابَعة: كل حساب اتفتح في Ads Center بعد الموافقة الجديدة. صلاحية القراءة نفسها في جداول البريد بنفس المفتاح (المستخدم والحساب)
+-- ١) الحسابات المتابَعة: كل حساب اتفتح في Ads Center بعد الموافقة الجديدة. صلاحية القراءة نفسها في جداول البريد بنفس المفتاح (المستخدم والحساب).
+-- status: ok = بيتقري كل يوم، lost = الوصول ضاع، error = عطل عندنا، off = المستخدم وقّف القراءة اليومية (مبترجعش إلا بطلبه)
 create table public.value_accounts (
   user_id uuid not null references auth.users (id) on delete cascade,
   platform text not null check (platform in ('meta', 'snapchat', 'google')),
@@ -14,7 +16,7 @@ create table public.value_accounts (
   read_on date,
   next_at timestamptz not null default now(),
   claimed_until timestamptz,
-  status text not null default 'ok' check (status in ('ok', 'lost', 'error')),
+  status text not null default 'ok' check (status in ('ok', 'lost', 'error', 'off')),
   error text check (error is null or char_length(error) <= 300),
   primary key (user_id, platform, account_id)
 );

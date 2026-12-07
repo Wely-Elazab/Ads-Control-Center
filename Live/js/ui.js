@@ -2092,6 +2092,7 @@
   }
   var digestUi = digestFresh();
   var digestRefreshed = {};
+  var digestReq = {};   // المنصة ← طلب تجديد الصلاحية الشغّال دلوقتي (digestDisconnect)
   // الحساب في ملخص المستخدم ولا لأ (من رد digest.refresh أو digest.get): true / false، ولو مش معروف مفيش مفتاح. digestHas = عنده ملخص أصلاً.
   // التلميح بيظهر بس لما نكون متأكدين إن الحساب مش في الملخص — عشان منطلبش من حد يضيف حاجة موجودة
   var digestKnown = {}, digestHas = null;
@@ -2387,7 +2388,10 @@
     if (!proof) return;
     digestRefreshed[k] = true;
     // الرد بيقول كمان الحساب في الملخص ولا لأ، والمستخدم عنده ملخص أصلاً — ده اللي بيقرر تلميح التفعيل أو الإضافة (من غير طلب زيادة)
-    syncCall(Object.assign({ action: 'digest.refresh' }, proof)).then(function (res) {
+    var req = digestReq[platform] = syncCall(Object.assign({ action: 'digest.refresh' }, proof));
+    var over = function () { if (digestReq[platform] === req) delete digestReq[platform]; };
+    req.then(over, over);
+    req.then(function (res) {
       if (res && typeof res.enabled === 'boolean') {
         digestKnown[k] = res.enabled;
         if (typeof res.hasDigest === 'boolean') digestHas = res.hasDigest; else if (res.enabled) digestHas = true;
@@ -2395,13 +2399,19 @@
       }
     }, function () { digestRefreshed[k] = false; });
   }
-  // «فصل» منصة: حساباتها بتخرج من ملخص المستخدم وصلاحياتها بتتمسح. لو الاتصال فشل، رابط الإيقاف في آخر كل رسالة بيوقفه
+  // «فصل» منصة: حساباتها بتخرج من ملخص المستخدم وقراءتها اليومية بتقف وصلاحياتها بتتمسح. لو الاتصال فشل، رابط الإيقاف في آخر كل رسالة بيوقفه.
+  // طلب شغّال بيحفظ صلاحية للمنصة دي (تجديد صلاحية الملخص، أو تسجيل «ما حققته») ممكن يحفظها بعد ما الفصل مسحها: الفصل بيتبعت تاني لما يخلص
   function digestDisconnect(platform) {
+    platform = platform || 'meta';
+    var open = digestReq[platform] ? [digestReq[platform]] : [];
+    Object.keys(valueState).forEach(function (s) { if (platformOfSource(s) === platform && valueState[s].busy && valueState[s].req) open.push(valueState[s].req); });
     digestRefreshed = {};
     digestKnown = {};
     digestHas = null;
     digestUi = digestFresh();
-    syncCall(platform && platform !== 'meta' ? { action: 'digest.disconnect', platform: platform } : { action: 'digest.disconnect' }).catch(function () { /* رابط الإيقاف */ });
+    var send = function () { syncCall(platform !== 'meta' ? { action: 'digest.disconnect', platform: platform } : { action: 'digest.disconnect' }).catch(function () { /* رابط الإيقاف */ }); };
+    send();
+    if (open.length) Promise.all(open.map(function (r) { return r.then(function () {}, function () {}); })).then(send);
   }
   document.addEventListener('click', function (e) {
     if (!e.target.closest) return;
@@ -3526,10 +3536,11 @@
   var VALUE_CODES = { 'waste-week': 1, waste: 1, 'waste-early': 1, 'waste-new': 1, loss: 1 };
   var valueRec = {};        // المصدر ← آخر رد من الخادم { consent, track, tracked, problems, since, until }
   var valueActions = {};    // المصدر ← { since, complete, objects?, list } من سجل التعديلات (meta.js loadAdEdits، snapchat.js publishSnapValueActions، google.js)
-  var valueState = {};      // المصدر ← { key, at, busy, again, second, snapAsked }
+  var valueState = {};      // المصدر ← { key, at, busy, again, second, snapAsked, resume, req }
   var valueTzOf = {};       // توقيت حساب Snapchat (snapchat.js) — Meta وGoogle من accountInfo
-  // القائمة التفصيلية: الفلتر بالحالة والحساب، وأيام كل مشكلة اتفتحت (مفتاح = المصدر|رقم المشكلة)
-  var valueView = { status: 'all', acct: 'all', days: {}, busy: {} };
+  // القائمة التفصيلية: الفلتر بالحالة والحساب، وأيام كل مشكلة اتفتحت (مفتاح = المصدر|رقم المشكلة). read = زرار «القراءة اليومية» لكل حساب:
+  // 'armed' (أول ضغطة على «أوقف» — التانية بتأكّد)، 'busy'، 'err'
+  var valueView = { status: 'all', acct: 'all', days: {}, busy: {}, read: {} };
   var valueAckNow = false;
   // الموافقة في سجل المستخدم (prefs.valueAck3). علامة الجهاز مبتتحسبش لما سجل المستخدم يكون معروف: كانت بتفضل بعد الخروج، فمستخدم تاني على نفس
   // الجهاز كان سجله هيبدأ من غير ما يوافق هو. الخادم نفسه بيقرا الموافقة من سجل المستخدم (value.ts valueConsent) — العلامة دي للملاحظة بس
@@ -3626,6 +3637,8 @@
   function valueSync(source, force) {
     var st = valueState[source] = valueState[source] || {};
     if (st.busy) { st.again = true; return; }
+    // «استأنفها» (القراءة اليومية اللي وقّفها — valueReadToggle تحت): طلب المستخدم نفسه، بيتبعت مرة واحدة
+    var resume = st.resume === true;
     var p = platformOfSource(source), tz = valueTz(source), r = resolvePeriodFor(tz);
     var urgent = valueUrgent(analysisNow.alerts, source), rec = valueRec[source];
     var live = rec && rec.problems ? rec.problems.filter(function (x) { return !x.final; }) : [];
@@ -3655,16 +3668,20 @@
     var log = valueActions[source];
     var key = JSON.stringify([urgent.map(function (u) { return u.adId; }).sort(), Object.keys(want).sort(), r.since, r.until,
       acts && log ? [log.since, (log.list || []).length] : null, valueAcked()]);
-    if (!force && st.key === key && Date.now() - st.at < VALUE_RESYNC) return;
-    st.busy = true; st.key = key; st.at = Date.now();
+    if (!force && !resume && st.key === key && Date.now() - st.at < VALUE_RESYNC) return;
+    st.busy = true; st.key = key; st.at = Date.now(); st.resume = false;
     var body = { tz: tz, sales: valueHasSales(source), ads: ads, urgent: urgent, actions: acts, since: r.since, until: r.until };
+    if (resume) body.resume = true;
     var cur = valueCurrency(source);
     if (/^[A-Z]{3}$/.test(cur)) body.currency = cur;
     if (p === 'snapchat' && typeof sealedFor === 'function' && sealedFor('snapchat')) body.sealed = sealedFor('snapchat');
     // السجل اللي الطلب رايح له: صاحب الحساب («كل حساب بمتجره»)، أو المتجر المفتوح لو الخادم لسه قبل التحديث (accountCall)
     var recordOf = function () { return routed() ? ownerKeyOf(source) : storeId(); }, owner = recordOf();
-    accountCall('value.sync', source, body).then(function (res) {
+    // st.req: فصل المنصة والطلب ده شغّال (digestDisconnect)
+    st.req = accountCall('value.sync', source, body);
+    st.req.then(function (res) {
       st.busy = false;
+      if (resume) valueView.read[source] = res && res.track === 'ok' ? null : 'err';
       if (!res || !Array.isArray(res.problems) || sourceOf(p) !== source || recordOf() !== owner) return;
       valueRec[source] = { consent: res.consent === true, track: res.track || null, tracked: res.tracked || null, problems: res.problems, since: r.since, until: r.until };
       // أول طلب في الجلسة: مشكلات لسه بتتحسب ومبعتناش أيامها (مكناش نعرفها) — طلب تاني على طول بأيامها
@@ -3676,8 +3693,25 @@
       renderValueAgain();
     }, function () {
       st.busy = false;
+      if (resume) { valueView.read[source] = 'err'; renderValueAgain(); }
       if (st.again) { st.again = false; valueSync(source); }
     });
+  }
+  // القراءة اليومية للحساب بيد المستخدم (سياسة الخصوصية): «أوقف» بضغطتين (value.untrack — الخادم بيمسح صلاحيته لو الحساب مش في الملخص،
+  // وبتفضل واقفة حتى لو الحساب اتفتح)، و«استأنفها» مع طلب التسجيل نفسه (بيحفظ صلاحية جديدة بإثبات الوصول للحساب)
+  function valueReadToggle(source, what) {
+    if (!valueRec[source] || valueView.read[source] === 'busy') return;
+    if (what === 'stop' && valueView.read[source] !== 'armed') { valueView.read = {}; valueView.read[source] = 'armed'; renderValueAgain(); return; }
+    valueView.read[source] = 'busy';
+    renderValueAgain();
+    if (what === 'resume') { (valueState[source] = valueState[source] || {}).resume = true; valueSync(source, true); return; }
+    var p = platformOfSource(source);
+    syncCall({ action: 'value.untrack', platform: p, accountId: source.slice(p.length + 1) }).then(function () {
+      valueView.read[source] = null;
+      var rec = valueRec[source], tr = rec && rec.tracked;
+      if (tr) rec.tracked = { status: tr.others ? 'ok' : 'off', readOn: tr.readOn, own: 'off', others: tr.others };
+      renderValueAgain();
+    }, function () { valueView.read[source] = 'err'; renderValueAgain(); });
   }
   // سجل التعديلات وصل (meta.js / snapchat.js / google.js): الحساب بيتسجّل تاني بيه (التصرّف ووقته الحقيقي)
   function valueActionsArrived(source) { if (valueReady(source)) valueSync(source); loadExtraAlerts(source); }
@@ -3813,15 +3847,21 @@
     var o = (platformOptions[p] || []).filter(function (x) { return x.value === id; })[0];
     return o ? acctName(o.label) : id;
   }
-  // سطر المتابعة اليومية: نتابع الحساب يومياً (آخر قراءة)، أو منتابعوش (Google لسه — والسبب)، أو الوصول ضاع
+  // سطر المتابعة اليومية لكل حساب: بنقراه كل يوم (آخر قراءة)، أو وقّفها المستخدم (وعضو تاني في متجره ممكن يكون بيقراه)، أو الوصول ضاع، أو
+  // منقراهوش (Google لسه — والسبب). والزرار: «أوقف القراءة اليومية» بضغطتين، أو «استأنفها» — لمتابعة المستخدم نفسه بس
   function valueTrackHtml(d) {
-    var lines = d.track.filter(function (x) { return x.consent; }).map(function (x) {
-      var name = PLATFORM_NAMES[platformOfSource(x.source)] + ' — ' + accountLabelOf(x.source), tr = x.tracked;
-      if (tr && tr.status === 'ok') return t(tr.readOn ? 'val.track.on' : 'val.track.soon', { name: name, d: tr.readOn ? fmtKey(tr.readOn) : '' });
-      if (tr && tr.status === 'lost') return t('val.track.lost', { name: name });
-      return t(platformOfSource(x.source) === 'google' ? 'val.track.google' : 'val.track.off', { name: name });
+    var rows = d.track.filter(function (x) { return x.consent; }).map(function (x) {
+      var name = PLATFORM_NAMES[platformOfSource(x.source)] + ' — ' + accountLabelOf(x.source), tr = x.tracked, own = tr && tr.own, now = valueView.read[x.source], text;
+      if (own === 'off') text = t(tr.others ? 'val.track.other' : 'val.track.stopped', { name: name });
+      else if (tr && tr.status === 'ok') text = t(tr.readOn ? 'val.track.on' : 'val.track.soon', { name: name, d: tr.readOn ? fmtKey(tr.readOn) : '' });
+      else if (tr && tr.status === 'lost') text = t('val.track.lost', { name: name });
+      else text = t(platformOfSource(x.source) === 'google' ? 'val.track.google' : 'val.track.off', { name: name });
+      var label = own === 'off' ? 'val.track.resume' : (now === 'armed' ? 'val.track.stopSure' : 'val.track.stop');
+      var btn = own ? ' <button type="button" class="value-read' + (now === 'armed' ? ' armed' : '') + '" data-value-read="' + esc(x.source) + '" data-do="' + (own === 'off' ? 'resume' : 'stop') + '"' +
+        (now === 'busy' ? ' aria-disabled="true"' : '') + '>' + esc(t(now === 'busy' ? 'val.track.busy' : label)) + '</button>' : '';
+      return '<li>' + esc(text) + btn + (now === 'err' ? ' <span class="value-read-err" role="alert">' + esc(t('val.track.err')) + '</span>' : '') + '</li>';
     });
-    return lines.length ? '<p class="value-empty value-track">' + lines.map(esc).join('<br>') + '</p>' : '';
+    return rows.length ? '<ul class="value-empty value-track">' + rows.join('') + '</ul>' : '';
   }
   function valuePanelHtml(d) {
     if (!d.sources && !d.pending.n) return '';
@@ -3867,15 +3907,22 @@
     return html + '</div>';
   }
   var valueLast = null;
-  // «كيف نحسبها؟» بتفضل مفتوحة لو كانت مفتوحة (الأرقام بتوصل في الخلفية وبترسم اللوحة تاني)، والقائمة التفصيلية كمان
+  // «كيف نحسبها؟» بتفضل مفتوحة لو كانت مفتوحة (الأرقام بتوصل في الخلفية وبترسم اللوحة تاني)، والقائمة التفصيلية كمان. والتركيز بيرجع لنفس
+  // الزرار بعد الرسم (لوحة المفاتيح وقارئ الشاشة — WCAG 2.4.3: كان بيضيع مع كل ضغطة على فلتر أو «عرض الأيام»)
   function paintValue() {
     var el = document.getElementById('dxWaste');
     if (!el || !valueLast) return;
     var how = !!el.querySelector('.value-how[open]'), list = el.querySelector('.value-list');
     if (list) valueView.open = list.open;
+    var f = el.contains(document.activeElement) ? document.activeElement : null;
+    var attr = f && ['data-value-read', 'data-value-status', 'data-value-days', 'data-value-acct', 'data-kpi'].filter(function (a) { return f.hasAttribute(a); })[0];
+    var want = attr ? f.getAttribute(attr) : (f && f.tagName === 'SUMMARY' ? f.parentNode.className : null);
     el.innerHTML = valuePanelHtml(valueData(valueLast.pick, valueLast.alerts));
     var h = how && el.querySelector('.value-how');
     if (h) h.open = true;
+    if (want == null) return;
+    var back = Array.prototype.filter.call(el.querySelectorAll(attr ? '[' + attr + ']' : 'summary'), function (x) { return (attr ? x.getAttribute(attr) : x.parentNode.className) === want; })[0];
+    if (back) back.focus({ preventScroll: true });
   }
   function renderWastePanel(pick, alerts) {
     valueLast = { pick: pick, alerts: alerts };
@@ -3918,6 +3965,7 @@
     if (e.target.closest('[data-value-ack]')) { ackValue(); valueTick(); renderValueAgain(); return; }
     // القائمة التفصيلية: أيام المشكلة، والفلتر بالحالة
     if ((el = e.target.closest('[data-value-days]'))) { valueToggleDays(el.getAttribute('data-value-days')); return; }
+    if ((el = e.target.closest('[data-value-read]'))) { valueReadToggle(el.getAttribute('data-value-read'), el.getAttribute('data-do')); return; }
     if ((el = e.target.closest('[data-value-status]'))) { valueView.status = el.getAttribute('data-value-status'); renderValueAgain(); }
   });
   // الفلتر بالحساب (لو أكتر من حساب في السجل المعروض)
