@@ -17,11 +17,13 @@
 //
 // القواعد المتفق عليها: التنبيه العاجل بيتبعت بس لما يكون فيه عاجل (مش في ميعاد ثابت)، ومنفصل عن الملخص.
 // نفس التنبيه ميتكررش: تذكير واحد بس لو استمر يومين كمان. «ساء» = ظهرت مشكلة عاجلة جديدة على نفس
-// العنصر أو مشكلة «مهمة» بقت «عاجلة» — دي بصمة جديدة فبتتبعت. مبنحفظش أي أرقام — النوع والعنصر والتواريخ بس.
+// العنصر أو مشكلة «مهمة» بقت «عاجلة» — دي بصمة جديدة فبتتبعت. مبنحفظش أي أرقام — النوع والعنصر والتواريخ بس (إلا سجل «ما حققته» لصاحب
+// موافقته الجديدة — أيام إعلانات المشكلات بس، value.ts — ٦ ديسمبر ٢٠٢٦).
 
 import { GRAPH, SITE, MAIL_REPLY_TO, db, rpc, esc, sendEmail, mailHtml, unsubHeaders } from './lib.ts';
 import { seal, unseal, sealedAad, stopUrl, accountName, daysText, hourText } from './digest.ts';
 import { joinReminders } from './join.ts';
+import { adOf, notifyProblems, ownerOf, problemAlertIds, recordAccount, valueConsent, type VAd } from './value.ts';
 // ربط المتجر (المرحلة ٤ — ٢٩ نوفمبر ٢٠٢٦): الحساب بيتقري بربط متجر المستخدم عضو فيه، والصلاحية الشخصية احتياط (checkMetaAccount وcheckSnapAccount)
 import { connOf, digestStoreFor, dropLink, linkCall, metaToken as storeMetaToken, touch } from './connect.ts';
 
@@ -597,6 +599,48 @@ async function allUrgent(accountId: string, acct: Acct, cands: any[], editsSince
   const stopped: Record<string, boolean> = {};
   base.forEach((a: any) => { if (a.code === 'top-stopped') stopped[String(a.adId || String(a.objectId || '').replace(/^c:/, ''))] = true; });
   return { urgent: base.concat(extra.filter((a: any) => !(a.code === 'big-edit' && stopped[String(a.objectId || '').split('@')[0]]))), alive: ua.alive, failed: ex.failed };
+}
+
+// ---------- «ما حققته» على الخادم (value.ts — تصميم ٦ ديسمبر ٢٠٢٦) ----------
+// الفحص العاجل للبريد بيسجّل المشكلات اللي رصدها (قرار صاحب المنتج: «خادم البريد يسجّل المشكلات») — رصد خادم ('server') بيبقى «بريد» لما
+// الرسالة تتبعت (valueNotified تحت). بنفس الإعلانات وبنفس الإعدادات اللي التنبيه اتحكم بيها (eff)، ولصاحب الموافقة الجديدة بس (prefs.valueAck3).
+// spenders = الإعلانات اللي صرفت في نافذة الأرقام من أرقام المنصة الخام (مش من الكروت: إعلان اتمسح ممكن ميتجابش برقمه) — إعلان مشكلة مش فيهم
+// مصرفش في النافذة (أيام صفر)، وnull = منعرفش (منفترضش صفر). فشله ميوقفش البريد
+async function valueRecord(user: string, platform: string, account: string, prefStore: string | null | undefined, tz: string, currency: string | null,
+  cands: any[], spenders: string[] | null, urgent: any[], eff: { target: Target; sens: Sens }): Promise<void> {
+  try {
+    if (!g.PauseProofValue || !(await valueConsent(user))) return;
+    const owner = await ownerOf(user, platform, account, prefStore);
+    const hasSales = cands.some((c) => (c.dailySales || []).slice(0, -1).some((v: number) => v > 0));
+    const ads: Record<string, VAd> = {};
+    cands.forEach((c) => { const ad = adOf(c, hasSales); if (ad) ads[ad.adId] = ad; });
+    const dates: string[] = (cands[0] && cands[0].dailyDates) || [];
+    const window = dates.length && spenders ? { from: dates[0], to: dates[dates.length - 1] } : null;
+    const spent: Record<string, true> = {};
+    (spenders || []).forEach((id) => { spent[String(id)] = true; });
+    await recordAccount(g.PauseProofValue, {
+      owner, platform, account, tz, currency, target: eff.target ? eff.target.roas : null, settings: eff.sens || {}, ads, urgent,
+      actions: null, window, spent: window ? spent : null, shares: null, source: 'server', nowMs: Date.now()
+    });
+  } catch (e) {
+    console.error('value record failed', String((e as Error).message || e).slice(0, 160));
+  }
+}
+// الرسالة العاجلة اتبعتت: مشكلاتها (الجديد والتذكير — القائم سطر تذكير بس) وصلت بالبريد في وقت الإرسال، لو لسه رصد خادم (value.ts notifyProblems)
+async function valueNotified(user: string, rows: any[], accts: DAcct[], sentIso: string): Promise<void> {
+  try {
+    if (!(await valueConsent(user))) return;
+    for (const x of rows) {
+      const sec = (x && x.payload) || {};
+      const ids = problemAlertIds((sec.fresh || []).concat((sec.remind || []).map((r: any) => r && r.a)));
+      if (!ids.length) continue;
+      const a = accts.find((y) => y.platform === x.platform && y.account_id === x.account_id);
+      const owner = await ownerOf(user, x.platform, x.account_id, a ? a.store_id : null);
+      await notifyProblems(owner, x.platform, x.account_id, ids, sentIso);
+    }
+  } catch (e) {
+    console.error('value notified failed', String((e as Error).message || e).slice(0, 160));
+  }
 }
 
 // ---------- البصمات ----------
@@ -1294,6 +1338,10 @@ async function checkMetaAccount(s: Settings, a: DAcct, us: Record<string, unknow
       const all = await allUrgent(account, acct, cands, editsSince(a, startedAt), eff.target, eff.sens);
       if (!all.failed.edits) res.editsAt = new Date(startedAt).toISOString();
       urgentPass(res, all, marks, keep, sentRows);
+      // «ما حققته»: اللي صرف في النافذة من أرقام Meta الخام (إعلان اتمسح ومتجابش برقمه لسه منهم)
+      const cx = CAND_CTX.get(cands);
+      await valueRecord(user, 'meta', account, a.store_id, tzA, acct.currency || null, cands,
+        cx ? Object.keys(cx.insights).filter((id) => cx.insights[id].some((r: any) => g.num(r.spend) > 0)) : null, all.urgent, eff);
     }
     res.keep = keep;
     res.sentRows = sentRows;
@@ -1495,7 +1543,10 @@ async function checkSnapAccount(s: Settings, a: DAcct, us: Record<string, unknow
   const sentRows: Mark[] = [];
   if (o.doUrgent) {
     await snapEdits(use, cands, tz);
-    urgentPass(res, await snapUrgent(account, res.name, tz, cur, cands, eff.target, eff.sens), marks, keep, sentRows);
+    const su = await snapUrgent(account, res.name, tz, cur, cands, eff.target, eff.sens);
+    urgentPass(res, su, marks, keep, sentRows);
+    // «ما حققته»: من غير «مين صرف» (منعرفش لسه إن قائمة Snapchat فيها الإعلان المتمسح — مفيش أيام صفر بالافتراض)
+    await valueRecord(user, 'snapchat', account, a.store_id, tz, cur, cands, null, su.urgent, eff);
   }
   res.keep = keep;
   res.sentRows = sentRows;
@@ -1788,6 +1839,8 @@ async function sendUrgent(s: Settings, accts: DAcct[], oldestMs: number, ctx: Ru
   ctxRows.sort((x, y) => order(x) - order(y));
   const sent = await send(user, sections[0].account, anyFresh ? 'urgent' : 'reminder', s.email, urgentMail(sections, tz, en, stop, ctxRows.map((x) => x.payload as Section)));
   if (sent) for (const x of rows) await saveMarks(user, x.platform, x.account_id, (x.marks || []) as Mark[]);
+  // «ما حققته»: مشكلات الرسالة وصلت بالبريد دلوقتي
+  if (sent) await valueNotified(user, rows, accts, new Date().toISOString());
   return sent ? (anyFresh ? 'urgent-sent' : 'urgent-reminded') : 'urgent-failed';
 }
 // الملخص والشهري: أول ما أقسام كل الحسابات تجهز (أو بعد SUMMARY_PARTIAL_AFTER_MS بالموجود). الإرسال محجوز لتشغيل واحد (sending_until)

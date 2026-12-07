@@ -3846,12 +3846,16 @@ Deno.test('عدد التنبيهات في البريد بالعدد والمعد
 // واحد، والمحرك الحقيقي (اتحمّل في اختبار العقد فوق — ولو الاختبار ده اتشغّل لوحده بيتحمّل هنا من الملفات نفسها). أي طلب مش متوقع = خطأ
 type Row = Record<string, any>;
 function fakeRest(tables: Record<string, Row[]>, rpcs: Record<string, (args: any) => unknown>, seen: string[]) {
+  let seq = 0;
   const one = (row: Row, k: string, v: string): boolean => {
     const cell = row[k] == null ? null : String(row[k]);
     if (v.indexOf('eq.') === 0) return cell === decodeURIComponent(v.slice(3));
     if (v.indexOf('neq.') === 0) return cell !== decodeURIComponent(v.slice(4));
     if (v.indexOf('lt.') === 0) return cell != null && cell < decodeURIComponent(v.slice(3));
+    if (v.indexOf('gte.') === 0) return cell != null && cell >= decodeURIComponent(v.slice(4));
+    if (v.indexOf('lte.') === 0) return cell != null && cell <= decodeURIComponent(v.slice(4));
     if (v === 'is.null') return cell == null;
+    if (v === 'not.is.null') return cell != null;
     if (v === 'is.true') return row[k] === true;
     if (v.indexOf('in.(') === 0) return decodeURIComponent(v.slice(4, -1)).split(',').indexOf(String(cell)) > -1;
     throw new Error('fake db: filter ' + k + '=' + v);
@@ -3876,8 +3880,14 @@ function fakeRest(tables: Record<string, Row[]>, rpcs: Record<string, (args: any
     if (!tables[path]) throw new Error('fake db: table ' + path);
     const params = (query || '').split('&').filter(Boolean).map((p) => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)] as [string, string]);
     const conflict = params.find(([k]) => k === 'on_conflict');
-    const hit = tables[path].filter((r) => match(r, params.filter(([k]) => ['select', 'order', 'limit', 'on_conflict'].indexOf(k) < 0)));
-    if (method === 'GET') return json(hit.map((r) => ({ ...r })));
+    const hit = tables[path].filter((r) => match(r, params.filter(([k]) => ['select', 'order', 'limit', 'offset', 'on_conflict'].indexOf(k) < 0)));
+    if (method === 'GET') {
+      // الصفحات (offset/limit) والعدد الكلي (Content-Range) زي PostgREST — «ما حققته» بيقرا صفحة صفحة (value.ts getAll)
+      const off = Number((params.find(([k]) => k === 'offset') || ['', '0'])[1]), lim = params.find(([k]) => k === 'limit');
+      const part = hit.slice(off, lim ? off + Number(lim[1]) : undefined);
+      return new Response(JSON.stringify(part.map((r) => ({ ...r }))), { status: 200, headers: { 'content-type': 'application/json',
+        'content-range': (part.length ? off + '-' + (off + part.length - 1) : '*') + '/' + hit.length } });
+    }
     if (method === 'PATCH') {
       hit.forEach((r) => Object.assign(r, body));
       return prefer.indexOf('return=representation') > -1 ? json(hit) : new Response(null, { status: 204 });
@@ -3887,7 +3897,10 @@ function fakeRest(tables: Record<string, Row[]>, rpcs: Record<string, (args: any
       const keys = conflict ? decodeURIComponent(conflict[1]).split(',') : null;
       (Array.isArray(body) ? body : [body]).forEach((nr: Row) => {
         const old = keys ? tables[path].find((r) => keys.every((k) => String(r[k]) === String(nr[k]))) : null;
-        if (old) Object.assign(old, nr); else tables[path].push({ ...nr });
+        // مشكلات «ما حققته»: رقم الصف من قاعدة البيانات (identity) والقيم الافتراضية زي الترحيل
+        const row = path === 'value_problems' ? { id: ++seq, action_share: null, lost: 0, lost_before: 0, saving: null, missing_days: 0, final_at: null,
+          handled_at: null, action_kind: null, action_level: null, ended_on: null, ...nr } : { ...nr };
+        if (old) Object.assign(old, nr); else tables[path].push(row);
       });
       return new Response(null, { status: 201 });
     }
@@ -4102,6 +4115,33 @@ Deno.test('المُشغّل كله (runAll) لحساب Meta: إعلان صرف �
     assertEquals(w.st.digest_outbox.map((r) => [r.kind, r.period, (r.payload.ongoing || []).length]), [['urgent', 'ctx', 1]], 'ongoing context only');
     const r4 = await runAll('runner-key');
     assertEquals([r4.claimed, r4.sent, w.mails.length], [0, {}, 1], 'context alone is not a message');
+    assertEquals(w.errs, []);
+  });
+});
+// «ما حققته» على الخادم (٧ ديسمبر ٢٠٢٦ — قرار صاحب المنتج: «خادم البريد يسجّل المشكلات»): الفحص العاجل بيسجّل اللي رصده (رصد خادم ببدايته
+// الحقيقية وأيامه والإعدادات اللي اتحكم بيها)، والرسالة العاجلة لما تتبعت بتخلّي وقت تنبيهه وقت الإرسال. من غير الموافقة الجديدة مفيش أي كتابة
+// (الاختبارات اللي فوق من غير موافقة: لو المُشغّل لمس جداول «ما حققته» القاعدة الوهمية كانت هترمي، والسجل مكانش هيبقى فاضي)
+Deno.test('المُشغّل كله لحساب Meta — «ما حققته»: الفحص العاجل بيسجّل المشكلة ببدايتها الحقيقية وأيامها، ووصول الرسالة بيخلّي وقت تنبيهها وقت الإرسال', async () => {
+  await withRunWorld(async (w) => {
+    Object.assign(w.st, { value_problems: [] as Row[], value_problem_days: [] as Row[] });
+    w.st.user_settings[0].settings.prefs = { valueAck3: true };
+    w.claim();
+    const r1 = await runAll('runner-key');
+    assertEquals([r1.outcomes, w.errs], [{ 'meta:ok': 1 }, []], 'run 1');
+    const p = w.st.value_problems;
+    assertEquals(p.map((x) => [x.store_id, x.user_id, x.platform, x.account_id, x.ad_id, x.ad_type, x.kind, x.status, x.started_on, x.alert_source, x.detected_at,
+      x.alerted_at, x.tz, x.currency, x.settings]),
+      [[null, RUN_U, 'meta', 'act_1', 'waste', 'sales', 'no_result', 'open', '2026-11-15', 'server', RUN_NOW, RUN_NOW, 'Asia/Riyadh', 'SAR', { maxCost: { purchase: 20 } }]],
+      'detected by the email check: the real start is the first day without sales, judged with the settings the alert used');
+    assertEquals(w.st.value_problem_days.map((d) => [d.day, d.spend, d.sales, d.loss]),
+      [['2026-11-12', 100, 300, 0], ['2026-11-13', 100, 300, 0], ['2026-11-14', 100, 300, 0], ['2026-11-15', 100, 0, 100], ['2026-11-16', 100, 0, 100],
+        ['2026-11-17', 100, 0, 100], ['2026-11-18', 20, 0, 20]], 'its days from three before the start, today so far');
+    assertEquals([p[0].lost, p[0].lost_before], [320, 300]);
+    // التشغيل الجاي (بعد ١٠ دقايق): الرسالة اتبعتت = وقت التنبيه وقت الإرسال ومصدره البريد، ووقت الرصد زي ما هو
+    fixedClock('2026-11-18T07:15:00.000Z');
+    const r2 = await runAll('runner-key');
+    assertEquals([r2.sent, w.mails.length], [{ 'urgent-sent': 1 }, 1]);
+    assertEquals([p[0].alert_source, p[0].alerted_at, p[0].detected_at], ['email', '2026-11-18T07:15:00.000Z', RUN_NOW]);
     assertEquals(w.errs, []);
   });
 });

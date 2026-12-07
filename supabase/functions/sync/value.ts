@@ -95,6 +95,20 @@ export function problemAdsOf(urgent: any[], ads: Record<string, VAd>): { adId: s
   return out;
 }
 
+// أرقام إعلانات المشكلات في تنبيهات (الصرف من غير نتيجة والعائد تحت الهدف — العاجل بس، والمدموجة لكل إعلان): الرسالة العاجلة اتبعتت بإيه
+export function problemAlertIds(alerts: any[]): string[] {
+  const out: string[] = [];
+  (alerts || []).forEach((a) => {
+    const code = String((a && a.code) || '');
+    if (!(a && a.level === 'critical') || !(WASTE_CODES[code] || code === 'loss')) return;
+    [a.adId].concat(Array.isArray(a.setMerged) ? a.setMerged : []).forEach((raw: unknown) => {
+      const id = idOf(raw);
+      if (id && out.indexOf(id) < 0) out.push(id);
+    });
+  });
+  return out;
+}
+
 // الإعدادات اللي اتحكم بيها (بتتحفظ مع المشكلة — تغييرها بعدين مبيعيدش كتابة الماضي): الهدف، وأقصى تكلفة لأنواع النتائج، وحد حملة الإعلان
 // لو ليها حد (القائمة كلها ممكن تبقى ٢٬٠٠٠ حملة — alerts.js campaignMaxCost)
 export function settingsSnap(acs: Record<string, unknown> | null, campaignId: string | null): Record<string, unknown> {
@@ -515,8 +529,9 @@ export function cleanSync(b: any, V: ValueLib, nowMs: number): SyncInput | null 
 }
 
 // وافق على النسخة الجديدة من ملاحظة «ما حققته» (prefs.valueAck3 — تصميم ٦ ديسمبر: أرقام أيام إعلانات المشكلات وأسماؤها وسجل التعديلات
-// وصلاحية القراءة المحفوظة لكل حساب). من سجل المستخدم نفسه — مش من الطلب
-async function consentOf(user: string): Promise<boolean> {
+// وصلاحية القراءة المحفوظة لكل حساب). من سجل المستخدم نفسه — مش من الطلب. المُشغّل بيسأل نفس السؤال (runner.ts): مفيش كتابة في «ما حققته»
+// بسبب مستخدم موافقش
+export async function valueConsent(user: string): Promise<boolean> {
   const r = await db('user_settings?user_id=eq.' + user + '&select=settings', GET);
   const rows = await r.json().catch(() => null);
   const s = Array.isArray(rows) && rows[0] ? rows[0].settings : null;
@@ -634,7 +649,7 @@ export async function handleValue(action: string, body: any, userId: string, ori
   try { eng = await engine(); } catch (_) { return reply(503, { error: 'engine' }, origin); }
   const nowMs = Date.now();
   const owner = await ownerOf(userId, acc.platform, acc.id, body.store);
-  const consent = await consentOf(userId);
+  const consent = await valueConsent(userId);
   let track: string | null = null;
   if (action === 'value.sync') {
     const x = cleanSync(body, eng.V, nowMs);
