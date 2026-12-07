@@ -17,7 +17,8 @@ export type VDay = { day: string; spend: number; results: number; sales: number 
 export type StoredDay = VDay & { loss: number; saving_est: number | null; settled: boolean };
 export type DayRow = { problem_id: number; day: string; spend: number; results: number; sales: number; loss: number; saving_est: number | null; settled: boolean };
 export type AdType = 'sales' | 'results';
-export type VAd = { adId: string; name: string | null; adsetId: string | null; campaignId: string | null; campaignName: string | null; adType: AdType; days: VDay[] };
+// adId = رقم الإعلان في المنصة (السجل بيه)، وcardId = رقم كارته في المحرك (التنبيهات بيه: Snapchat «s-…» وGoogle «g-…»/«gp-…»، وMeta نفس الرقم)
+export type VAd = { adId: string; cardId?: string | null; name: string | null; adsetId: string | null; campaignId: string | null; campaignName: string | null; adType: AdType; days: VDay[] };
 export type VAction = { level: string; id: string; kind: string; time: string; from?: number | null; to?: number | null };
 export type Kind = 'no_result' | 'below_target';
 export type Owner = { store: string | null; user: string };
@@ -62,9 +63,10 @@ function idOf(v: unknown): string | null { const s = v == null ? '' : String(v);
 function r2(v: number): number { return Math.round((v || 0) * 100) / 100; }
 
 // الإعلان بأيامه. إعلان مبيعات = الحساب بيسجّل قيمة الطلبات وفيه مبيعات في أيامه (زي المحرك — alerts.js profitAd)
-function buildAd(adId: string, name: unknown, adset: unknown, campaign: unknown, campaignName: unknown, days: VDay[], hasSales: boolean): VAd {
+function buildAd(adId: string, name: unknown, adset: unknown, campaign: unknown, campaignName: unknown, days: VDay[], hasSales: boolean, cardId: unknown = null): VAd {
   const sold = days.some((d) => d.sales > 0);
-  return { adId, name: s0(name), adsetId: idOf(adset), campaignId: idOf(campaign), campaignName: s0(campaignName), adType: hasSales && sold ? 'sales' : 'results', days };
+  return { adId, cardId: idOf(cardId), name: s0(name), adsetId: idOf(adset), campaignId: idOf(campaign), campaignName: s0(campaignName),
+    adType: hasSales && sold ? 'sales' : 'results', days };
 }
 // إعلان المحرك (نفس شكل الواجهة: daily / dailyResults / dailySales / dailyDates) → إعلان «ما حققته». hasSales = الحساب بيسجّل قيمة الطلبات
 export function adOf(c: any, hasSales: boolean): VAd | null {
@@ -74,36 +76,42 @@ export function adOf(c: any, hasSales: boolean): VAd | null {
   const days: VDay[] = dates.map((day, i) => ({
     day, spend: n0((c.daily || [])[i]), results: n0((c.dailyResults || [])[i]), sales: n0((c.dailySales || [])[i])
   })).filter((d) => DAY.test(d.day));
-  return buildAd(adId, c.offer || c.headline || c.name, c.adsetId, c.campaignId, c.campaignName, days, hasSales);
+  return buildAd(adId, c.offer || c.headline || c.name, c.adsetId, c.campaignId, c.campaignName, days, hasSales, c.id);
 }
 
 // التنبيهات العاجلة → إعلانات عليها مشكلة. التنبيه المدموج لمجموعة (alerts.js mergeBySet — setMerged) = مشكلة لكل إعلان فيه.
-// العائد تحت الهدف لإعلان فيه مبيعات = below_target، وغيره (من غير ولا نتيجة أو مبيعات) = no_result
+// العائد تحت الهدف لإعلان فيه مبيعات = below_target، وغيره (من غير ولا نتيجة أو مبيعات) = no_result.
+// رقم التنبيه = رقم الكارت (Snapchat «s-…» — كان بيضيّع مشكلات Snapchat كلها لما كان بيتدوّر عليه برقم الإعلان)
 export function problemAdsOf(urgent: any[], ads: Record<string, VAd>): { adId: string; kind: Kind }[] {
-  const out: { adId: string; kind: Kind }[] = [], seen: Record<string, true> = {};
+  const out: { adId: string; kind: Kind }[] = [], seen: Record<string, true> = {}, byCard: Record<string, VAd> = {};
+  Object.keys(ads).forEach((k) => { const ad = ads[k]; if (ad && ad.cardId) byCard[ad.cardId] = ad; });
   (urgent || []).forEach((a) => {
     const code = String((a && a.code) || '');
     if (!(a && a.level === 'critical') || !(WASTE_CODES[code] || code === 'loss')) return;
     [a.adId].concat(Array.isArray(a.setMerged) ? a.setMerged : []).forEach((raw: unknown) => {
-      const id = raw == null ? '' : String(raw), ad = ads[id];
-      if (!ad || seen[id]) return;
-      seen[id] = true;
+      const id = raw == null ? '' : String(raw), ad = byCard[id] || ads[id];
+      if (!ad || seen[ad.adId]) return;
+      seen[ad.adId] = true;
       const sold = ad.days.some((d) => d.sales > 0);
-      out.push({ adId: id, kind: code === 'loss' && sold ? 'below_target' : 'no_result' });
+      out.push({ adId: ad.adId, kind: code === 'loss' && sold ? 'below_target' : 'no_result' });
     });
   });
   return out;
 }
 
-// أرقام إعلانات المشكلات في تنبيهات (الصرف من غير نتيجة والعائد تحت الهدف — العاجل بس، والمدموجة لكل إعلان): الرسالة العاجلة اتبعتت بإيه
+// أرقام إعلانات المشكلات في تنبيهات (الصرف من غير نتيجة والعائد تحت الهدف — العاجل بس، والمدموجة لكل إعلان): الرسالة العاجلة اتبعتت بإيه.
+// التنبيه برقم الكارت: الرقم زي ما هو، ومن غير بادئة الكارت (Snapchat «s-»، وGoogle «g-»/«gp-») — أرقام المنصات نفسها مبتبدأش بيها
+// (Meta وGoogle أرقام، وSnapchat حروف ستة عشرية)، فالاتنين مع بعض مبيلخبطوش
 export function problemAlertIds(alerts: any[]): string[] {
   const out: string[] = [];
+  const add = (id: string | null) => { if (id && out.indexOf(id) < 0) out.push(id); };
   (alerts || []).forEach((a) => {
     const code = String((a && a.code) || '');
     if (!(a && a.level === 'critical') || !(WASTE_CODES[code] || code === 'loss')) return;
     [a.adId].concat(Array.isArray(a.setMerged) ? a.setMerged : []).forEach((raw: unknown) => {
       const id = idOf(raw);
-      if (id && out.indexOf(id) < 0) out.push(id);
+      add(id);
+      if (id) add(idOf(id.replace(/^(s|gp|g)-/, '')));
     });
   });
   return out;
@@ -472,8 +480,9 @@ export function cleanSync(b: any, V: ValueLib, nowMs: number): SyncInput | null 
   for (const a of b.ads) {
     if (!a || typeof a !== 'object' || typeof a.id !== 'string' || !AD_ID.test(a.id) || ads[a.id]) return null;
     if (!Array.isArray(a.days) || a.days.length > MAX_AD_DAYS || (total += a.days.length) > MAX_DAYS) return null;
-    const adset = optId(a.adset), campaign = optId(a.campaign);
-    if (adset === undefined || campaign === undefined) return null;
+    // card = رقم كارته في الأداة (التنبيهات بيه — Snapchat «s-…»)، اختياري
+    const adset = optId(a.adset), campaign = optId(a.campaign), card = optId(a.card);
+    if (adset === undefined || campaign === undefined || card === undefined) return null;
     const days: VDay[] = [], seen: Record<string, true> = {};
     for (const d of a.days) {
       if (!Array.isArray(d) || d.length !== 4 || !validDay(d[0]) || d[0] < lo || d[0] > hi || seen[d[0]] || !money(d[1]) || !money(d[2]) || !money(d[3])) return null;
@@ -481,7 +490,7 @@ export function cleanSync(b: any, V: ValueLib, nowMs: number): SyncInput | null 
       days.push({ day: d[0], spend: d[1], results: d[2], sales: d[3] });
     }
     days.sort((x, y) => (x.day < y.day ? -1 : 1));
-    ads[a.id] = buildAd(a.id, a.name, adset, campaign, a.campaignName, days, sales);
+    ads[a.id] = buildAd(a.id, a.name, adset, campaign, a.campaignName, days, sales, card);
   }
   if (!Array.isArray(b.urgent) || b.urgent.length > MAX_URGENT) return null;
   const urgent: any[] = [];

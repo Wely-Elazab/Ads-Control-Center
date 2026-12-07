@@ -16,7 +16,7 @@ import {
 } from '../sync/runner.ts';
 import { ACCT_MAX, MAX_KEYS, acctOfStore, acctOfStoreOk, cleanAccountSettings, cleanPrefs, cleanUserSettings, cleanUserWrite, googleAccount, handleSettings, handleStoreAccount, handleUserSettings, verifyAccount, type UserWrite } from '../sync/settings.ts';
 import { amountsFinal, cleanAmounts, cleanDecisions, cleanOpen, decisionOk, handleEpisodes, moneyOf } from '../sync/episodes.ts';
-import { adOf, cleanSync, counts, firstAction, handleValue, newProblems, notifyProblems, ownerOf, problemAdsOf, recordAccount, settingsSnap, updateOf, type StoredDay, type ValueEngine, type ValueLib, type VAd, type VProblem } from '../sync/value.ts';
+import { adOf, cleanSync, counts, firstAction, handleValue, newProblems, notifyProblems, ownerOf, problemAdsOf, problemAlertIds, recordAccount, settingsSnap, updateOf, type StoredDay, type ValueEngine, type ValueLib, type VAd, type VProblem } from '../sync/value.ts';
 import { handle } from '../sync/handler.ts';
 import { activationMail, adminMail, handleJoin, joinReminders } from '../sync/join.ts';
 import { TEAM, handleInvite, handleStores, inviteMail, newInviteToken, storeName, tokenHash } from '../sync/stores.ts';
@@ -3873,7 +3873,8 @@ function fakeRest(tables: Record<string, Row[]>, rpcs: Record<string, (args: any
     const prefer = String((((init && init.headers) || {}) as Record<string, string>).prefer || '');
     seen.push(method + ' ' + path);
     if (path.indexOf('rpc/') === 0) {
-      const fn = rpcs[path.slice(4)];
+      // حجز القراءة اليومية لـ«ما حققته» (value_claim): من غير حسابات متابَعة إلا لو الاختبار حدّدها
+      const fn = rpcs[path.slice(4)] || (path === 'rpc/value_claim' ? () => [] : null);
       if (!fn) throw new Error('fake db: rpc ' + path);
       return json(fn(body) ?? null);
     }
@@ -4005,7 +4006,7 @@ async function runWorld() {
   const st = runState(), seen: string[] = [], mails: any[] = [], probes: string[] = [], vaultErrors: string[] = [], errs: string[] = [], claims: Row[] = [];
   const ctl: { account?: () => Response; vault: 'ok' | 'none' | 'garbage'; autoClaim?: boolean; activities?: Row[]; objDaily?: Row[]; siteFail?: boolean;
     broken?: string[]; byId?: Row[]; extraDaily?: Row[]; expiresAt?: string; appUsage?: number; fail?: { table: string; method: string }; mailFails?: boolean; down?: Record<string, number[]>; adsFail?: boolean;
-    deadToken?: string } = { vault: 'ok' };
+    deadToken?: string; valueClaims?: Row[] } = { vault: 'ok' };
   // claimArgs = المنصات اللي اتطلب حجز منها في كل مرة (حد Meta للتطبيق كله بيشيل Meta من الباقي)
   let autoClaims = 0;
   const claimArgs: string[][] = [];
@@ -4030,6 +4031,8 @@ async function runWorld() {
         expires_at: ctl.expiresAt || '2027-01-15T00:00:00Z' }];
     },
     vault_user_mark_error: (x) => { vaultErrors.push(x.p_error); return null; },
+    // «ما حققته»: حجز القراءة اليومية — ctl.valueClaims بالترتيب (صفوف value_accounts زي ما value_claim بترجّعها)
+    value_claim: () => { const a = (ctl.valueClaims || []).shift(); return a ? [a] : []; },
     beat: () => null
   }, seen);
   const meta = fakeMeta(metaRunData(), seen, ctl);
@@ -4145,6 +4148,65 @@ Deno.test('المُشغّل كله لحساب Meta — «ما حققته»: ال
     assertEquals(w.errs, []);
   });
 });
+// «ما حققته»: القراءة اليومية للحسابات المتابَعة (٧ ديسمبر ٢٠٢٦ — «الخادم يقرأ كل حساب يومياً»): حساب Meta اتفتح في Ads Center بعد الموافقة
+const valueRow = (extra: Row = {}): Row => ({ user_id: RUN_U, platform: 'meta', account_id: 'act_1', store_id: null, tz: 'Asia/Riyadh', read_on: null, ...extra });
+Deno.test('المُشغّل — «ما حققته» القراءة اليومية لحساب Meta: المشكلات وأيامها، والبداية الحقيقية من أيام أقدم من الكروت، والتصرّف من سجل التعديلات، والقراءة الجاية بكرة', async () => {
+  await withRunWorld(async (w) => {
+    Object.assign(w.st, { value_problems: [] as Row[], value_problem_days: [] as Row[], value_accounts: [valueRow({ status: 'ok' })] });
+    w.st.user_settings[0].settings.prefs = { valueAck3: true };
+    // إعلان صارف من غير ولا طلب من ٤ نوفمبر (مش في قائمة الشغّالة — بيتجاب برقمه)
+    w.ctl.byId = [{ ...metaRunData().ads[0], id: 'dead', name: 'Ad dead', creative: { title: 'T dead', body: 'B', object_story_spec: { link_data: { link: 'https://shop.example/p-dead' } } } }];
+    w.ctl.extraDaily = Array.from({ length: 15 }, (_, i) => ({ ad_id: 'dead', date_start: '2026-11-' + String(4 + i).padStart(2, '0'), spend: '100', actions: [], action_values: [] }));
+    w.ctl.valueClaims = [valueRow()];
+    const r1 = await runAll('runner-key');
+    assertEquals([r1.value, w.errs], [{ 'meta:ok': 1 }, []], 'read 1');
+    const by = (ad: string) => w.st.value_problems.filter((x) => x.ad_id === ad)[0];
+    assertEquals([by('waste').started_on, by('waste').alert_source, by('dead').started_on, by('dead').kind], ['2026-11-15', 'server', '2026-11-11', 'no_result'],
+      'the dead ad starts at the edge of the card window for now');
+    const acc = w.st.value_accounts[0];
+    assertEquals([acc.read_on, acc.next_at, acc.status, acc.claimed_until, acc.tz], ['2026-11-18', '2026-11-18T22:05:00.000Z', 'ok', null, 'Asia/Riyadh'],
+      'read today; the next read at 1am tomorrow there');
+    // القراءة التانية: الأيام الأقدم من الكروت بتلاقي البداية الحقيقية (٤ نوفمبر)، والإيقاف بعد التنبيه = «عولجت»
+    fixedClock('2026-11-18T08:03:00.000Z');   // مش أول دقيقتين في العشرة (تذكير طلبات الانضمام)
+    w.ctl.activities = [{ event_type: 'update_ad_run_status', event_time: '2026-11-18T07:30:00+0000', object_id: 'waste', object_name: 'Ad waste', object_type: 'ADGROUP',
+      extra_data: JSON.stringify({ old_value: 'ACTIVE', new_value: 'PAUSED' }), actor_name: 'Sara' }];
+    w.ctl.valueClaims = [valueRow()];
+    const r2 = await runAll('runner-key');
+    assertEquals([r2.value, w.errs], [{ 'meta:ok': 1 }, []], 'read 2');
+    assertEquals([by('dead').started_on, by('dead').lost], ['2026-11-04', 1500], 'the real start from the older days');
+    const deadDays = w.st.value_problem_days.filter((d) => d.problem_id === by('dead').id).map((d) => d.day).sort();
+    assertEquals([deadDays[0], deadDays.length], ['2026-11-01', 18], 'its days from three before the real start');
+    assertEquals([by('waste').status, by('waste').handled_at, by('waste').action_kind, by('waste').action_level], ['handled', '2026-11-18T07:30:00.000Z', 'pause', 'ad']);
+  });
+});
+Deno.test('المُشغّل — «ما حققته» القراءة اليومية: من غير صلاحية = «الوصول ضاع» من غير طلب لـ Meta؛ حساب المتجر اتقرا النهارده من عضو تاني = مرة واحدة للسجل؛ ومن غير الموافقة = مفيش قراءة', async () => {
+  await withRunWorld(async (w) => {
+    Object.assign(w.st, { value_problems: [] as Row[], value_problem_days: [] as Row[], value_accounts: [valueRow({ status: 'ok' })] });
+    w.st.user_settings[0].settings.prefs = { valueAck3: true };
+    w.ctl.vault = 'none';
+    w.ctl.valueClaims = [valueRow()];
+    const graph0 = w.seen.filter((x) => x.indexOf('graph ') === 0).length;
+    const r1 = await runAll('runner-key');
+    assertEquals([r1.value, w.st.value_accounts[0].status, w.st.value_accounts[0].error], [{ 'meta:lost': 1 }, 'lost', 'no stored access']);
+    assertEquals(w.seen.filter((x) => x.indexOf('graph ') === 0).length, graph0, 'no Meta call');
+    // حساب المتجر: عضو تاني قراه النهارده — نفس السجل، فمفيش قراءة تانية
+    const SX = '0d0d0d0d-0000-4000-8000-000000000001', OTHER = '0d0d0d0d-0000-4000-8000-000000000002';
+    w.st.stores.push({ id: SX, name: 'S', owner_id: RUN_U, created_at: '2026-11-01' });
+    w.st.store_accounts.push({ store_id: SX, platform: 'meta', account_id: 'act_1' });
+    w.st.value_accounts.push({ user_id: OTHER, platform: 'meta', account_id: 'act_1', store_id: SX, tz: 'Asia/Riyadh', read_on: '2026-11-18', status: 'ok' });
+    w.ctl.vault = 'ok';
+    w.ctl.valueClaims = [valueRow()];
+    const r2 = await runAll('runner-key');
+    assertEquals([r2.value, w.st.value_accounts[0].read_on, w.st.value_accounts[0].store_id, w.st.value_problems.length], [{ 'meta:shared': 1 }, '2026-11-18', SX, 0]);
+    assertEquals(w.seen.filter((x) => x.indexOf('graph ') === 0).length, graph0, 'still no Meta call');
+    // من غير الموافقة الجديدة: مفيش قراءة ولا تسجيل
+    w.st.user_settings[0].settings.prefs = {};
+    w.ctl.valueClaims = [valueRow({ store_id: SX })];
+    const r3 = await runAll('runner-key');
+    assertEquals([r3.value, w.st.value_problems.length], [{ 'meta:consent': 1 }, 0]);
+    assertEquals(w.errs, []);
+  });
+});
 // الوصول (lostAccess / accessMarks): رسالة «الوصول» على طول (مش من الطابور) مرة واحدة وتذكير واحد بعد يومين — وبالنهار بس. حجز الملخص ممكن
 // يبقى بالليل، وكانت الرسالة بتطلع ساعتها (التدقيق الشامل ٢٥ نوفمبر ٢٠٢٦، ١٢٠)
 Deno.test('المُشغّل كله لحساب Meta — الوصول: عطل مؤقت = بعد ١٠ دقايق من غير رسالة؛ المفتاح اترفض = رسالة «الوصول» بالنهار بس، مرة وتذكير بعد يومين؛ ورجع = البصمة بتتقفل', async () => {
@@ -4247,7 +4309,7 @@ async function snapWorld() {
   // noPersonal = مفيش نسخة شخصية محفوظة؛ storeAuth = Snapchat رفضت ربط المتجر وقت التجديد (الـ Worker بيرجّع AUTH — المرحلة ٤)
   // storeStatus = رد Snapchat نفسها على طلب الربط (٤٠٣ = اللي ربط المتجر مبقاش شايف الحساب)
   const ctl: { worker?: (body: any) => Response; expired?: boolean; garbage?: boolean; payload: Row; periodShift?: 'since' | 'until'; noPersonal?: boolean; storeAuth?: boolean;
-    storeStatus?: number } = { payload: snapRunPayload() };
+    storeStatus?: number; valueClaims?: Row[] } = { payload: snapRunPayload() };
   const aad = sealedAad(RUN_U, 'snapchat', 'S1'), first = await seal(SNAP_SEALED_1, aad), eng = await engineFiles();
   // النسخة المحفوظة: vault_sealed_rotate بيبدّلها زي قاعدة البيانات الحقيقية، فالفحص الجاي بياخد الجديدة
   let stored = { ct: first.ct, iv: first.iv };
@@ -4260,6 +4322,8 @@ async function snapWorld() {
       ? [{ ciphertext: ctl.garbage ? 'AAAA' : stored.ct, iv: ctl.garbage ? 'BBBBBBBBBBBBBBBB' : stored.iv, expires_at: ctl.expired ? '2026-11-17T00:00:00Z' : '2027-01-15T00:00:00Z' }] : []),
     vault_sealed_rotate: (x) => { rotations.push(x); stored = { ct: x.p_cipher, iv: x.p_iv }; return null; },
     vault_sealed_mark_error: (x) => { vaultErrors.push(x.p_error); return null; },
+    // «ما حققته»: حجز القراءة اليومية — ctl.valueClaims بالترتيب
+    value_claim: () => { const a = (ctl.valueClaims || []).shift(); return a ? [a] : []; },
     beat: () => null
   }, seen);
   Deno.env.set('RESEND_API_KEY', 'test-resend-key');
@@ -4708,6 +4772,57 @@ Deno.test('المُشغّل كله لحساب Snapchat: من الـ Worker با�
     assert(String(w.mails[0].html).indexOf('Snap swaste') > -1 && String(w.mails[0].html).indexOf('Snap Store') > -1, 'the ad and the account in the mail');
     assertEquals(w.st.user_alert_marks.map((m) => [m.platform, m.account_id, m.kind, m.times_sent]), [['snapchat', 'S1', familyOf('waste'), 1]]);
     assertEquals([w.vaultErrors, w.errs], [[], []]);
+  });
+});
+// «ما حققته»: القراءة اليومية لحساب Snapchat متابَع — من الـ Worker بالنسخة المقفولة، وسجل تعديلات عناصر المشكلة نفسها (حتى الإعلان اللي
+// اتوقف — وسوم الكروت بتجيب الشغّالة بس)
+Deno.test('المُشغّل — «ما حققته» القراءة اليومية لحساب Snapchat: المشكلة من الـ Worker، وإيقاف الإعلان من سجل تعديلات عناصرها = «عولجت»', async () => {
+  await withSnapWorld(async (w) => {
+    Object.assign(w.st, { value_problems: [] as Row[], value_problem_days: [] as Row[],
+      value_accounts: [{ user_id: RUN_U, platform: 'snapchat', account_id: 'S1', store_id: null, tz: 'Asia/Riyadh', read_on: null, status: 'ok' }] });
+    w.st.user_settings[0].settings.prefs = { valueAck3: true };
+    const row = () => ({ user_id: RUN_U, platform: 'snapchat', account_id: 'S1', store_id: null, tz: 'Asia/Riyadh', read_on: null });
+    w.ctl.valueClaims = [row()];
+    const r1 = await runAll('runner-key');
+    assertEquals([r1.value, w.errs], [{ 'snapchat:ok': 1 }, []], 'read 1');
+    const p = w.st.value_problems;
+    assertEquals(p.map((x) => [x.platform, x.ad_id, x.started_on, x.alert_source, x.adset_id, x.campaign_id]), [['snapchat', 'swaste', '2026-11-15', 'server', 'sq1', 'sc1']]);
+    assertEquals(w.seen.filter((x) => x.indexOf('worker changes') === 0), [], 'no live problem yet: no edit log asked');
+    // القراءة التانية: الإعلان اتوقف بعد التنبيه (سجل الإعلان ومجموعته وحملته كلهم وصلوا)
+    fixedClock('2026-11-18T08:03:00.000Z');
+    w.ctl.worker = (body) => body.call.action === 'changes'
+      ? json({ status: 200, data: { changes: [{ level: 'ad', id: 'swaste', at: '2026-11-18T07:30:00.000Z', fields: { status: { before: 'ACTIVE', after: 'PAUSED' } } }],
+        done: ['ad:swaste', 'adsquad:sq1', 'campaign:sc1'] }, sealed: body.sealed })
+      : json({ status: 200, data: w.ctl.payload, sealed: SNAP_SEALED_2 });
+    w.ctl.valueClaims = [row()];
+    const r2 = await runAll('runner-key');
+    assertEquals([r2.value, w.errs], [{ 'snapchat:ok': 1 }, []], 'read 2');
+    assertEquals([p[0].status, p[0].handled_at, p[0].action_kind, p[0].action_level], ['handled', '2026-11-18T07:30:00.000Z', 'pause', 'ad']);
+    // سجل عنصر موصلش = مش معروف: مفيش حكم (الحالة اللي فوق بتفضل زي ما هي، ومفيش «انتهت» غلط)
+    w.ctl.worker = (body) => body.call.action === 'changes' ? json({ status: 200, data: { changes: [], done: ['ad:swaste'] }, sealed: body.sealed })
+      : json({ status: 200, data: w.ctl.payload, sealed: SNAP_SEALED_2 });
+    p.push({ ...p[0], id: 900, ad_id: 'sgood1', status: 'open', handled_at: null, action_kind: null, action_level: null });
+    w.ctl.valueClaims = [row()];
+    await runAll('runner-key');
+    assertEquals([p[1].status, p[1].ended_on], ['open', null], 'an incomplete edit log: no end and no action judged');
+    assertEquals(w.errs, []);
+  });
+});
+// تنبيهات Snapchat برقم الكارت («s-…») والسجل برقم الإعلان: الفحص العاجل بيلاقي المشكلة، ووصول الرسالة بيلاقيها (كانوا بيضيعوا الاتنين)
+Deno.test('المُشغّل — «ما حققته» لـ Snapchat من البريد: التنبيه برقم الكارت بيتسجّل برقم الإعلان، والرسالة بتلاقيه', async () => {
+  await withSnapWorld(async (w) => {
+    Object.assign(w.st, { value_problems: [] as Row[], value_problem_days: [] as Row[] });
+    w.st.user_settings[0].settings.prefs = { valueAck3: true };
+    w.claim();
+    await runAll('runner-key');
+    const p = w.st.value_problems;
+    assertEquals(p.map((x) => [x.platform, x.ad_id, x.alert_source]), [['snapchat', 'swaste', 'server']]);
+    fixedClock('2026-11-18T07:15:00.000Z');
+    const r2 = await runAll('runner-key');
+    assertEquals([r2.sent, p[0].alert_source, p[0].alerted_at], [{ 'urgent-sent': 1 }, 'email', '2026-11-18T07:15:00.000Z']);
+    assertEquals(problemAlertIds([{ level: 'critical', code: 'waste', adId: 's-ab12', setMerged: ['gp-99', 'g-77', '120'] }, { level: 'warning', code: 'waste', adId: 's-x' }]),
+      ['s-ab12', 'ab12', 'gp-99', '99', 'g-77', '77', '120'], 'card ids and the platform ids under them');
+    assertEquals(w.errs, []);
   });
 });
 Deno.test('المُشغّل كله لحساب Snapchat — الوصول: الـ Worker رفض (AUTH) أو Snapchat ردت ٤٠٣ = «الوصول»؛ عطل عند Snapchat أو أرقام الأسبوع فشلت = بعد ١٠ دقايق؛ النسخة انتهت = من غير الـ Worker', async () => {
