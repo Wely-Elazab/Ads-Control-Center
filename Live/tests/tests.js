@@ -9771,7 +9771,7 @@
         ok(h.indexOf('١ عولجت · ١ تحتاج تدخّلك · ١ انتهت بدون تصرّف') > -1, 'the three states: ' + h.slice(0, 700));
         ok(/value-tile value-tile-lost"><span class="value-k">ضاع قبل التصرّف<\/span><b class="value-v">٣٢٠ ر\.س<\/b>/.test(h), 'lost in the period');
         ok(/<span class="value-k">توفير تقديري<\/span><b class="value-v">١٢٠ ر\.س<\/b>/.test(h), 'estimated savings in the period');
-        ok(h.indexOf('رصدنا ٤ مشكلات') > -1, 'since you started');
+        ok(h.indexOf('اكتشفنا ٤ مشكلات') > -1, 'since you started');
         ok(h.indexOf('نقرأ Meta — متجر النخبة كل يوم') > -1, 'the daily read line');
         ok(h.indexOf('المشكلات بالتفصيل (٤)') > -1 && (h.match(/class="value-row /g) || []).length === 4, 'the detailed list: four rows');
         ok(h.indexOf('ضاع قبل تنبيهنا ١٠٠ ر.س · بعد تنبيهنا وقبل تصرّفك ٢٠٠ ر.س · توفير تقديري ١٢٠ ر.س') > -1, 'before and after our alert, and the savings');
@@ -9781,7 +9781,7 @@
         ok(h.indexOf('بالبريد') > -1 && h.indexOf('إيقاف (الإعلان)') > -1, 'alerted by email, the action and its level');
         ok(h.indexOf('ما قدرنا نقرأ أرقام ٢ من أيامها') > -1, 'missing days said plainly');
         ok(h.indexOf('الإعلان باع أكثر مما صرف لكن عائده تحت هدفك') > -1, 'below target with zero loss: said');
-        ok(h.indexOf('رصدناها') > -1, 'detected by our server and never reached the user: said as detected');
+        ok(h.indexOf('اكتشفناها ' + withLang('ar', function () { return whenText(before + 'T08:00:00.000Z', 'UTC'); })) > -1, 'found by our server and never reached the user: said as found');
         ok(!/%|٪/.test(h.replace(/<details class="value-how"[\s\S]*<\/details>/, '')), 'no ratio on the user');
         // الفلتر بالحالة
         valueView.status = 'handled';
