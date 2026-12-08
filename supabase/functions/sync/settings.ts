@@ -111,7 +111,7 @@ export function cleanPrefs(v: unknown): Record<string, unknown> | null {
   // الموافقة على النسخة التانية من ملاحظة لوحة «ما حققته» (٢٦ نوفمبر ٢٠٢٦ — التسجيل اتوسّع: خسارة الإعلان اليومية والمبالغ على الخادم والسجل
   // طول عمر الحساب، فلازم موافقة جديدة قبل ما يبدأ — سياسة الخصوصية: «نوضّح التغيير قبل تفعيله»)
   if (src.valueAck2 === true) out.valueAck2 = true;
-  // النسخة التالتة (٧ ديسمبر ٢٠٢٦ — «ما حققته» على خادمنا: أرقام أيام إعلانات المشكلات وأسماؤها وسجل التعديلات وصلاحية القراءة اليومية)
+  // النسخة التالتة (٨ ديسمبر ٢٠٢٦ — «ما حققته» على خادمنا: أرقام أيام إعلانات المشكلات وأسماؤها وسجل التعديلات وصلاحية القراءة اليومية)
   if (src.valueAck3 === true) out.valueAck3 = true;
   // التسجيل كله واقف (valueOff: true — value.ts stopAll هو اللي بيحطها، لأنها بتمسح الصلاحيات معاها). من هنا الرجوع بس: الموافقة من اللوحة بتبعت
   // valueAck3 ومعاها valueOff: false
@@ -272,7 +272,7 @@ export async function handleUserSettings(action: string, body: any, userId: stri
     let userRec: any = row ? row.settings : null;
     // وافق على سجل لوحة «ما حققته» في نموذج الانضمام (٢٦ نوفمبر ٢٠٢٦): بتتحفظ في سجله مرة واحدة (طلب الانضمام نفسه بيتمسح بعد ١٢ شهر من آخر
     // تحديث له) فاللوحة بتبدأ له لوحدها من غير ملاحظتها. فشل الحفظ = الملاحظة بتظهر المرة دي بس، وضغطتها بتحفظ نفس الموافقة
-    // ومن ٧ ديسمبر ٢٠٢٦ النسخة التالتة (valueAck3 — VALUE3_CONSENT_FROM) بنفس الطريقة: اللي انضم بشروطها مبيشوفش ملاحظتها
+    // ومن ٨ ديسمبر ٢٠٢٦ النسخة التالتة (valueAck3 — VALUE3_CONSENT_FROM) بنفس الطريقة: اللي انضم بشروطها مبيشوفش ملاحظتها
     const prefs = userRec && typeof userRec === 'object' ? userRec.prefs : null;
     const has2 = !!(prefs && prefs.valueAck2 === true), has3 = !!(prefs && prefs.valueAck3 === true);
     const ver = typeof email === 'string' && email && !(has2 && has3) ? await joinConsentVersion(email) : null;

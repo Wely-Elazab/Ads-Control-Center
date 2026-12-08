@@ -810,7 +810,7 @@ Deno.test('طلب الانضمام: الخادم هو الحاجز — التن�
     assertEquals(await send(good), [200, { ok: true }]);
     const r = s.reqs[0];
     assertEquals([r.email, r.name, r.store_url, r.fb_profile, r.platforms, r.google_email, r.snap_email, r.whatsapp, r.lang, r.consent_version, r.role],
-      ['sara@x.example', 'سارة ك', 'https://shop.example/a', 'https://www.facebook.com/sara.k', ['meta', 'google', 'snapchat'], null, null, '+966 50 123 4567', 'en', '2026-12-07', 'owner_self']);
+      ['sara@x.example', 'سارة ك', 'https://shop.example/a', 'https://www.facebook.com/sara.k', ['meta', 'google', 'snapchat'], null, null, '+966 50 123 4567', 'en', '2026-12-08', 'owner_self']);
     assertEquals(s.mails.map((m) => m.to), [['support@adscenter.online']], 'one notice to the owner');
     // نفس البريد تاني على طول: الطلب بيتحدّث (٢) من غير إشعار جديد (١٠ دقايق) — وبريد Google المحفوظ قبل ٢٩ نوفمبر بيتمسح
     s.reqs[0].google_email = 'old@x.example';
@@ -1037,8 +1037,8 @@ Deno.test('إعدادات المستخدم: موافقة نموذج الانضم
     // النسخة التانية بس وشروط ٢٦ نوفمبر: بنسأل (ممكن يكون انضم بالأحدث) ومفيش كتابة — الملاحظة الجديدة بتظهر
     stored = { all: {}, prefs: { valueAck2: true } }; asks.length = 0; applies.length = 0;
     assertEquals([await get('a@x.example'), asks.length, applies.length], [view({ valueAck2: true }), 1, 0], 'older terms: the new notice still shows');
-    // انضم بشروط ٧ ديسمبر (التسجيل الجديد في «ما حققته»): النسختين بيتحفظوا مرة واحدة
-    version = '2026-12-07'; stored = null; applies.length = 0;
+    // انضم بشروط ٨ ديسمبر (التسجيل الجديد في «ما حققته»): النسختين بيتحفظوا مرة واحدة
+    version = '2026-12-08'; stored = null; applies.length = 0;
     assertEquals(await get('a@x.example'), view({ valueAck2: true, valueAck3: true }));
     assertEquals(applies.map((a) => a.p_changes), [{ prefs: { valueAck2: true, valueAck3: true } }]);
     version = '2026-11-26';
@@ -3005,7 +3005,7 @@ Deno.test('«ما حققته» على الخادم: «أوقف التسجيل ك
     assertEquals([s, res.consent, res.track, res.problems.length, w.problems.length, w.accounts.length, w.tokens.length], [200, false, null, 1, 3, 2, 2]);
     // اللي انضم بالنسخة الجديدة من الشروط: موافقته بتتضاف لسجله لوحدها، والتسجيل بيفضل واقف
     w.prefs[VU] = { valueOff: true };
-    w.joined = '2026-12-07';
+    w.joined = '2026-12-08';
     const got = await (await handleUserSettings('usettings.get', {}, VU, null, 'a@b.co')).json();
     assertEquals([got.settings.prefs, await valueConsent(VU)], [{ valueOff: true, valueAck2: true, valueAck3: true }, false], 'the join consent does not turn it back on');
     // ضغطته هو في اللوحة بترجّعه
