@@ -3981,7 +3981,7 @@
       // بيلخبطوا. ومن غير أي مبلغ يومي (إعلانات مصرفتش في آخر أيام) الجملة من غير «وتضيّع حوالي ٠»
       var one = d.pending.n === 1 ? '1' : '', wastes = Object.keys(d.pending.daily).some(function (k) { return d.pending.daily[k] > 0; });
       html += '<div class="value-pending"><span>' + esc(wastes ? t('val.pending' + one, { v: moneyInLine(d.pending.daily) }) : t('val.pendingOnly' + one)) + '</span>' +
-        '<button type="button" class="value-cta" data-kpi="risk">' + esc(t('val.cta')) + '</button></div>';
+        '<button type="button" class="value-cta" data-kpi="risk">' + esc(t('val.cta' + one)) + '</button></div>';
     }
     // من أول مشكلة اتسجّلت (قرار صاحب المنتج ٢٦ نوفمبر: «يظل العميل يشعر بقيمة الأداة من وقت تسجيله») — لو فيه أكتر من مشكلات الفترة
     if (d.life.n > d.period.n) {

@@ -10326,6 +10326,15 @@
         [null, 'فيه إعلان يحتاج نظرتك الآن، ويضيّع حوالي ٣٠ ر.س كل يوم.', 'فيه إعلانات تحتاج نظرتك الآن، وتضيّع حوالي ٩٠ ر.س كل يوم.', 'فيه إعلان يحتاج نظرتك الآن.', 'فيه إعلانات تحتاج نظرتك الآن.']);
       eq([line('en', 1, 0), line('en', 3, 0)], ['One ad needs you now.', 'Some ads need you now.']);
       ok(/^One ad needs you now, wasting about .*30.* a day\.$/.test(line('en', 1, 30)) && /^Some ads need you now, wasting about .*90.* a day\.$/.test(line('en', 3, 30)), line('en', 3, 30));
+      // الزرار مع إعلان واحد: «اعرضه» مش «اعرضها»
+      var cta = function (lang, n) {
+        return withLang(lang, function () {
+          var alerts = [];
+          for (var i = 0; i < n; i++) alerts.push({ level: 'critical', atRisk: true, amount: 5, adId: 'q' + i, currency: 'SAR', money: { daily: 30 } });
+          return (/data-kpi="risk">([^<]*)</.exec(valuePanelHtml(valueData(null, alerts))) || [])[1];
+        });
+      };
+      eq([cta('ar', 1), cta('ar', 2), cta('en', 1), cta('en', 2)], ['اعرضه', 'اعرضها', 'Show it', 'Show them']);
     });
     // حساب حقيقي ١٠ أكتوبر ٢٠٢٦: إعلانات فيديو Advantage+ والكتالوج كانت «الوجهة —»، وغلاف ١١ فيديو ١٦٠×١٦٠ مشوّش
     test('Meta: الوجهة من template_data (الكتالوج) وasset_feed_spec (نسخة لكل مكان ظهور)، والغلاف الصغير بيتأجل', function () {
