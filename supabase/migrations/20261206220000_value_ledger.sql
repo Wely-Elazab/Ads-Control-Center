@@ -2,7 +2,7 @@
 -- Live/audit/2026-12-06-value-panel-build-spec.md): المشكلة بيومها الحقيقي ووقت تنبيهها ووقت التصرّف، وأرقام أيامها، والحسابات اللي
 -- الخادم بيقراها كل يوم. جداول جديدة، ونسخة من السجل القديم فيها (٥ تحت — alert_episodes نفسه مبيتلمسش لحد ما النقل يتأكد).
 -- الوصول من دالة sync بس (الدور service_role)، والحسابات بتتمسح مع أصحابها والمتجر بمشكلاته. تجربة جافة ٧ ديسمبر على قاعدة البيانات
--- الحقيقية (انتهت بـ raise exception): ١١٥ مشكلة اتنقلت كلها بمبالغها بالظبط (ضاع ١٠٧٧٫٧٤ ووفّرت ١٤٥٨٫٤٥)
+-- الحقيقية (انتهت بـ raise exception)
 
 -- ١) الحسابات المتابَعة: كل حساب اتفتح في Ads Center بعد الموافقة الجديدة. صلاحية القراءة نفسها في جداول البريد بنفس المفتاح (المستخدم والحساب).
 -- status: ok = بيتقري كل يوم، lost = الوصول ضاع، error = عطل عندنا، off = المستخدم وقّف القراءة اليومية (مبترجعش إلا بطلبه)
@@ -65,6 +65,8 @@ create table public.value_problems (
   currency text check (currency ~ '^[A-Z]{3}$'),
   settings jsonb not null default '{}'::jsonb,
   started_on date not null,
+  -- آخر يوم محسوب في مشكلة قبلها على نفس الإعلان: بداية دي مبتعدّيهوش لورا (يوم واحد مبيتحسبش في مشكلتين)
+  after_on date,
   -- وقت الرصد (أول ما خادمنا أو Ads Center المفتوح حكم عليها بعاجل — مبيتغيّرش)، ووقت التنبيه (أول ما وصلت للمستخدم: Ads Center عرضها أو
   -- رسالة عاجلة فيها). 'server' = رصدها خادمنا ولسه موصلتش — وقت تنبيهها بيتحدّث مرة واحدة لما توصل وهي مفتوحة ومن غير تصرّف
   detected_at timestamptz not null,
@@ -75,6 +77,11 @@ create table public.value_problems (
   action_level text check (action_level in ('ad', 'adset', 'campaign')),
   -- نصيب يوم التصرّف قبل التصرّف من أرقام الساعات (٠–١). فاضي = يوم التصرّف كله «ضاع» (من غير أرقام الساعات)
   action_share numeric(5, 4) check (action_share is null or action_share between 0 and 1),
+  -- المشكلة قايمة طول ما إعلانها عليه التنبيه: آخر يوم شفناه فيه، وأول مرة شفنا الإعلان من غيره (بيفضى لو رجع قبل ما تخلص)، وآخر مراجعة لسجل
+  -- التعديلات مفيهاش تصرّف. ended_on = آخر يوم سيئ قبل ما يختفي (value.ts updateOf)
+  seen_on date,
+  cleared_at timestamptz,
+  log_until timestamptz,
   ended_on date,
   -- المجاميع من أيامها (بتتحدّث مع كل حساب — القائمة بتقراها من غير ما تقرا الأيام): ضاع كله، وقبل يوم التنبيه منه، والتوفير التقديري
   -- (فاضي = مفيش تصرّف أو الأساس مش معروف)، والأيام الناقصة (انقطاع القراءة — بتتعرض صراحةً)
@@ -90,7 +97,8 @@ create table public.value_problems (
   check ((handled_at is null) = (action_kind is null)),
   check (handled_at is null or handled_at >= alerted_at),
   check (alerted_at >= detected_at),
-  check (ended_on is null or ended_on >= started_on),
+  check (after_on is null or after_on < started_on),
+  check (ended_on is null or (ended_on >= started_on and cleared_at is not null)),
   check (case status when 'handled' then handled_at is not null
                      when 'ended' then handled_at is null and ended_on is not null
                      else handled_at is null and ended_on is null end)
@@ -137,29 +145,54 @@ create trigger value_problems_drop_orphan after update of user_id on public.valu
 -- المنصة… إن تعذّر، يبقى بنسخته القديمة موسوماً»: كل مشكلة بحالتها وتصرّفها ومبالغها القديمة (ضاع ووفّرت — من غير تقسيم قبل التنبيه وبعده)،
 -- موسومة legacy. اللي من آخر ١٢٠ يوم بتفضل «لسه بتتحسب» (final_at فاضي): القراءة اليومية بتجيب أيامها من المنصة وبتحسبها بالتعريفات الجديدة،
 -- والوسم بيتشال لما أيامها تكمل (value.ts updateOf — المبالغ القديمة مبتتكتبش فوقها بأرقام ناقصة). الأقدم بيفضل بنسخته القديمة. التوقيت من
--- الحساب (ad_accounts — Meta) ولو مش معروف لقاعدة البيانات = الرياض. المفتوحة المكررة لنفس الإعلان (نوعين قدام) = واحدة (الفهرس الفريد).
+-- الحساب (ad_accounts — Meta) ولو مش معروف لقاعدة البيانات = الرياض (أول قراءة من الخادم بتصحّحه).
+-- المشكلة بالتعريف الجديد: لو رجعت على نفس الإعلان قبل يومين من ما اختفت (أو نوعين قدام في نفس الوقت، أو تصرّف واحد اتسجّل على الاتنين) = مشكلة
+-- واحدة — وقتها من أولها وتصرّفها أول تصرّف وآخرها من آخرها. ضاع = مجموعها (اللي بنفس التصرّف أيامهم مشتركة: الأكبر)، ووفّرت = الأكبر. وكل
+-- مشكلة بعدها على نفس الإعلان بتبدأ بعد آخر يوم محسوب قبلها (after_on — value.ts coveredOf).
 -- alert_episodes نفسه بيفضل زي ما هو للقراءة لحد ما النقل يتأكد (ترحيل لاحق بيمسحه)
-insert into public.value_problems (store_id, user_id, platform, account_id, ad_id, ad_type, kind, status, tz, currency, settings, started_on,
-  detected_at, alerted_at, alert_source, handled_at, action_kind, ended_on, lost, lost_before, saving, final_at, legacy, created_at, updated_at)
-select e.store_id, e.user_id, e.platform, e.account_id, e.ad_id,
-       case e.kind when 'loss' then 'sales' else 'results' end,
-       case e.kind when 'loss' then 'below_target' else 'no_result' end,
-       case when e.handled_at is not null then 'handled' when e.ended_at is not null then 'ended' else 'open' end,
-       z.tz, e.amount_currency, '{}'::jsonb, (e.first_at at time zone z.tz)::date,
-       e.first_at, e.first_at, 'app', e.handled_at, e.action,
-       case when e.ended_at is not null then greatest((e.ended_at at time zone z.tz)::date, (e.first_at at time zone z.tz)::date) end,
-       coalesce(e.lost_amount, 0), 0, e.saved_amount,
-       case when e.first_at < now() - interval '120 days' then now() end,
-       true, e.first_at, now()
-  from public.alert_episodes e
-  cross join lateral (
-    select coalesce((select a.timezone from public.ad_accounts a
-                      where a.platform = e.platform and a.account_id = e.account_id
-                        and exists (select 1 from pg_timezone_names n where n.name = a.timezone)
-                      limit 1), 'Asia/Riyadh') as tz
-  ) z
- where e.store_id is not null or e.user_id is not null
- order by e.first_at desc
+insert into public.value_problems (store_id, user_id, platform, account_id, ad_id, ad_type, kind, status, tz, currency, settings, started_on, after_on,
+  detected_at, alerted_at, alert_source, handled_at, action_kind, seen_on, cleared_at, log_until, ended_on, lost, lost_before, saving, final_at, legacy, created_at, updated_at)
+with e as (
+  select x.*, z.tz, coalesce(x.store_id::text, 'u:' || x.user_id::text) as own
+    from public.alert_episodes x
+    cross join lateral (
+      select coalesce((select a.timezone from public.ad_accounts a
+                        where a.platform = x.platform and a.account_id = x.account_id
+                          and exists (select 1 from pg_timezone_names n where n.name = a.timezone)
+                        limit 1), 'Asia/Riyadh') as tz
+    ) z
+   where x.store_id is not null or x.user_id is not null
+), f as (
+  select e.*, coalesce(e.first_at >= max(coalesce(e.ended_at, 'infinity')) over w + interval '2 days', true)
+         and not coalesce(e.handled_at = lag(e.handled_at) over w, false) as fresh
+    from e
+  window w as (partition by e.own, e.platform, e.account_id, e.ad_id order by e.first_at, e.id rows between unbounded preceding and 1 preceding)
+), g as (
+  select f.*, count(*) filter (where f.fresh) over (partition by f.own, f.platform, f.account_id, f.ad_id order by f.first_at, f.id) as grp from f
+), m as (
+  select g.own, g.store_id, g.platform, g.account_id, g.ad_id, g.grp, g.tz, (array_agg(g.user_id order by g.first_at, g.id))[1] as user_id,
+         bool_or(g.kind = 'loss') as sells, min(g.first_at) as first_at, max(g.last_seen_at) as seen_at, min(g.handled_at) as handled_at,
+         (array_agg(g.action order by g.handled_at) filter (where g.handled_at is not null))[1] as action,
+         case when bool_and(g.ended_at is not null) then max(g.ended_at) end as ended_at, max(g.amount_currency) as currency, max(g.saved_amount) as saved,
+         (select sum(s.v) from (select max(coalesce(h.lost_amount, 0)) as v from g h
+                                 where h.own = g.own and h.platform = g.platform and h.account_id = g.account_id and h.ad_id = g.ad_id and h.grp = g.grp
+                                 group by coalesce(h.handled_at::text, h.id::text)) s) as lost
+    from g group by g.own, g.store_id, g.platform, g.account_id, g.ad_id, g.grp, g.tz
+), n as (
+  select m.*, (m.first_at at time zone m.tz)::date as start_on, (m.seen_at at time zone m.tz)::date as seen_day, (m.handled_at at time zone m.tz)::date as act_on,
+         case when m.ended_at is not null then greatest((m.seen_at at time zone m.tz)::date, (m.first_at at time zone m.tz)::date) end as end_on
+    from m
+)
+select n.store_id, n.user_id, n.platform, n.account_id, n.ad_id,
+       case when n.sells then 'sales' else 'results' end, case when n.sells then 'below_target' else 'no_result' end,
+       case when n.handled_at is not null then 'handled' when n.ended_at is not null then 'ended' else 'open' end,
+       n.tz, n.currency, '{}'::jsonb, n.start_on,
+       least(max(greatest(n.end_on, n.act_on)) over w, case when count(*) over w > 0 then n.start_on - 1 end),
+       n.first_at, n.first_at, 'app', n.handled_at, n.action, n.seen_day, n.ended_at, case when n.handled_at is null then n.seen_at end, n.end_on,
+       n.lost, 0, n.saved, case when n.first_at < now() - interval '120 days' then now() end, true, n.first_at, now()
+  from n
+window w as (partition by n.own, n.platform, n.account_id, n.ad_id order by n.grp rows between unbounded preceding and 1 preceding)
+ order by n.first_at desc
 on conflict do nothing;
 
 alter table public.value_accounts enable row level security;

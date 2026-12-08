@@ -1042,6 +1042,8 @@
         return (LEVEL_RANK[b.level] - LEVEL_RANK[a.level]) || (red(b) - red(a)) || ((b.atRisk ? 1 : 0) - (a.atRisk ? 1 : 0)) ||
           ((b.amount || 0) - (a.amount || 0)) || (PERF_ORDER.indexOf(a.code) - PERF_ORDER.indexOf(b.code));
       })[0];
+      // العاجل التاني اللي اتبلع على نفس الإعلان — سجل «ما حققته» بيعرف منه إن الإعلان بيخسر حتى لو المضيف «التكلفة فوق الحد» (value.js problemsOf)
+      host.also = perf.filter(function (i) { return i !== host && i.level === 'critical'; }).map(function (i) { return i.code; });
       perf.forEach(function (i) {
         if (i === host) return;
         if (LEVEL_RANK[i.level] > LEVEL_RANK[host.level]) { host.level = i.level; host.why = i.why; }   // سبب المستوى ييجي من اللي رفعه

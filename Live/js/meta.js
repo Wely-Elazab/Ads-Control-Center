@@ -676,6 +676,7 @@
       if (daily.err || daily.truncated || daily.noWindows) base.dailyP = null;
       if (reach.err) base.reachP = null;
       if (!live() || !adsetStatusMap) return null;
+      numbersBad[source] = !!(daily.err || daily.truncated);
       maps = {
         insights: byAdId(daily.data, true), reach: byAdId(reach.data), adsets: adsetStatusMap,
         period: (periodRes && !periodRes.err) ? byAdId(periodRes.data) : null, daily: daily, periodRes: periodRes

@@ -6,7 +6,8 @@
 //  - التنفيذ على قاعدة البيانات (value_problems / value_problem_days / value_accounts — ترحيل 20261206220000_value_ledger)
 //  - العمليات من الواجهة (handleValue تحت): value.sync و value.list و value.untrack (إيقاف القراءة اليومية لحساب)
 // المشكلة = تنبيه «عاجل» على إعلان بيصرف من غير ولا نتيجة أو بعائد أقل من الهدف (حتى لو بيكسب — قرار ٦ ديسمبر)، والخسارة زي ما هي:
-// الإنفاق ناقص المبيعات (من غير نقطة التعادل — قرار صاحب المنتج)
+// الإنفاق ناقص المبيعات (من غير نقطة التعادل — قرار صاحب المنتج). وبتفضل قايمة طول ما الإعلان عليه التنبيه — نفس اللي ظاهر في الصفحة
+// والبريد (updateOf تحت)
 import { USER_ID, db, reply, rpc, stripHidden } from './lib.ts';
 import { verifyAccount } from './settings.ts';
 import { accountsOfStores, storesOf } from './stores.ts';
@@ -17,8 +18,10 @@ export type VDay = { day: string; spend: number; results: number; sales: number 
 export type StoredDay = VDay & { loss: number; saving_est: number | null; settled: boolean };
 export type DayRow = { problem_id: number; day: string; spend: number; results: number; sales: number; loss: number; saving_est: number | null; settled: boolean };
 export type AdType = 'sales' | 'results';
-// adId = رقم الإعلان في المنصة (السجل بيه)، وcardId = رقم كارته في المحرك (التنبيهات بيه: Snapchat «s-…» وGoogle «g-…»/«gp-…»، وMeta نفس الرقم)
-export type VAd = { adId: string; cardId?: string | null; name: string | null; adsetId: string | null; campaignId: string | null; campaignName: string | null; adType: AdType; days: VDay[] };
+// adId = رقم الإعلان في المنصة (السجل بيه — مش رقم كارته: Snapchat «s-…» وGoogle «g-…»/«gp-…»)
+export type VAd = { adId: string; name: string | null; adsetId: string | null; campaignId: string | null; campaignName: string | null; adType: AdType; days: VDay[] };
+// إعلان عليه مشكلة دلوقتي (حكم المحرك على كل إعلان — js/value.js problemsOf): رقمه في المنصة ورمز تنبيهه
+export type Hot = { ad: string; code: string };
 export type VAction = { level: string; id: string; kind: string; time: string; from?: number | null; to?: number | null };
 export type Kind = 'no_result' | 'below_target';
 export type Owner = { store: string | null; user: string };
@@ -33,7 +36,10 @@ export type VProblem = {
   action_share?: number | null; lost?: number; lost_before?: number; saving?: number | null; missing_days?: number;
   // منقولة من السجل القديم بمبالغها القديمة (لحد ما تتحسب تاني من أرقام المنصة)
   legacy?: boolean;
-  alert_source?: Source;
+  alert_source?: Source; detected_at?: string;
+  // after_on = آخر يوم محسوب في مشكلة قبلها على نفس الإعلان (بدايتها مبتعدّيهوش لورا)، وseen_on = آخر يوم شفنا فيه التنبيه، وcleared_at = أول مرة
+  // شفنا الإعلان من غيره (بيفضى لو رجع قبل ما تخلص)، وlog_until = آخر مرة راجعنا سجل التعديلات من وقت التنبيه ومفيهوش تصرّف
+  after_on?: string | null; seen_on?: string | null; cleared_at?: string | null; log_until?: string | null;
 };
 export type VRow = VProblem & {
   store_id: string | null; user_id: string | null; platform: string; account_id: string; ad_name: string | null; campaign_name: string | null;
@@ -41,10 +47,12 @@ export type VRow = VProblem & {
 };
 // الوحدة المشتركة (js/value.js) — النوع اللي محتاجينه منها بس
 export type ValueLib = {
-  SAVE_DAYS: number; BASE_DAYS: number; SETTLE_DAYS: number;
-  badDay(d: VDay, kind: AdType, target: number | null): boolean;
-  streakStart(days: VDay[], alertDay: string, kind: AdType, target: number | null): { start: string; edge: boolean };
-  problemEnd(days: VDay[], start: string, lastComplete: string, kind: AdType, target: number | null): string | null;
+  SAVE_DAYS: number; BASE_DAYS: number; END_DAYS: number; SETTLE_DAYS: number; LOG_DAYS: number;
+  streakStart(days: VDay[], from: string, kind: AdType, target: number | null, after?: string | null): { start: string; edge: boolean; bad: boolean };
+  typeOf(kind: AdType, days: VDay[]): AdType;
+  isOver(days: VDay[], clearDay: string, today: string, kind: AdType, target: number | null): boolean;
+  lastDayOf(days: VDay[], clearDay: string, today: string): string;
+  lastBad(days: VDay[], start: string, to: string, kind: AdType, target: number | null, had: string | null): string;
   amounts(p: Record<string, unknown>, days: VDay[], opts: Record<string, unknown>): {
     lost: number; lostBefore: number; lostAfter: number; saving: number | null; base: number | null;
     byDay: Record<string, { lost: number; saving: number }>; missing: string[]; final: boolean };
@@ -53,8 +61,6 @@ export type ValueLib = {
 
 const AD_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
-// تنبيهات المحرك اللي بتبقى «مشكلة»: الصرف من غير ولا نتيجة بكل درجاته، والعائد تحت الهدف
-const WASTE_CODES: Record<string, true> = { 'waste-week': true, waste: true, 'waste-early': true, 'waste-new': true };
 function n0(v: unknown): number { const x = Number(v); return isFinite(x) && x > 0 ? x : 0; }
 // نص جاي من المنصة (اسم إعلان أو حملة): من غير محارف مخفية (lib.ts stripHidden — بيتعرض للعميل)
 function s0(v: unknown, max = 300): string | null {
@@ -66,10 +72,9 @@ function idOf(v: unknown): string | null { const s = v == null ? '' : String(v);
 function r2(v: number): number { return Math.round((v || 0) * 100) / 100; }
 
 // الإعلان بأيامه. إعلان مبيعات = الحساب بيسجّل قيمة الطلبات وفيه مبيعات في أيامه (زي المحرك — alerts.js profitAd)
-function buildAd(adId: string, name: unknown, adset: unknown, campaign: unknown, campaignName: unknown, days: VDay[], hasSales: boolean, cardId: unknown = null): VAd {
+function buildAd(adId: string, name: unknown, adset: unknown, campaign: unknown, campaignName: unknown, days: VDay[], hasSales: boolean): VAd {
   const sold = days.some((d) => d.sales > 0);
-  return { adId, cardId: idOf(cardId), name: s0(name), adsetId: idOf(adset), campaignId: idOf(campaign), campaignName: s0(campaignName),
-    adType: hasSales && sold ? 'sales' : 'results', days };
+  return { adId, name: s0(name), adsetId: idOf(adset), campaignId: idOf(campaign), campaignName: s0(campaignName), adType: hasSales && sold ? 'sales' : 'results', days };
 }
 // إعلان المحرك (نفس شكل الواجهة: daily / dailyResults / dailySales / dailyDates) → إعلان «ما حققته». hasSales = الحساب بيسجّل قيمة الطلبات
 export function adOf(c: any, hasSales: boolean): VAd | null {
@@ -79,38 +84,18 @@ export function adOf(c: any, hasSales: boolean): VAd | null {
   const days: VDay[] = dates.map((day, i) => ({
     day, spend: n0((c.daily || [])[i]), results: n0((c.dailyResults || [])[i]), sales: n0((c.dailySales || [])[i])
   })).filter((d) => DAY.test(d.day));
-  return buildAd(adId, c.offer || c.headline || c.name, c.adsetId, c.campaignId, c.campaignName, days, hasSales, c.id);
+  return buildAd(adId, c.offer || c.headline || c.name, c.adsetId, c.campaignId, c.campaignName, days, hasSales);
 }
 
-// التنبيهات العاجلة → إعلانات عليها مشكلة. التنبيه المدموج لمجموعة (alerts.js mergeBySet — setMerged) = مشكلة لكل إعلان فيه.
-// العائد تحت الهدف لإعلان فيه مبيعات = below_target، وغيره (من غير ولا نتيجة أو مبيعات) = no_result.
-// رقم التنبيه = رقم الكارت (Snapchat «s-…» — كان بيضيّع مشكلات Snapchat كلها لما كان بيتدوّر عليه برقم الإعلان)
-export function problemAdsOf(urgent: any[], ads: Record<string, VAd>): { adId: string; kind: Kind }[] {
-  const out: { adId: string; kind: Kind }[] = [], seen: Record<string, true> = {}, byCard: Record<string, VAd> = {};
-  Object.keys(ads).forEach((k) => { const ad = ads[k]; if (ad && ad.cardId) byCard[ad.cardId] = ad; });
-  (urgent || []).forEach((a) => {
-    const code = String((a && a.code) || '');
-    if (!(a && a.level === 'critical') || !(WASTE_CODES[code] || code === 'loss')) return;
-    [a.adId].concat(Array.isArray(a.setMerged) ? a.setMerged : []).forEach((raw: unknown) => {
-      const id = raw == null ? '' : String(raw), ad = byCard[id] || ads[id];
-      if (!ad || seen[ad.adId]) return;
-      seen[ad.adId] = true;
-      const sold = ad.days.some((d) => d.sales > 0);
-      out.push({ adId: ad.adId, kind: code === 'loss' && sold ? 'below_target' : 'no_result' });
-    });
-  });
-  return out;
-}
-
-// أرقام إعلانات المشكلات في تنبيهات (الصرف من غير نتيجة والعائد تحت الهدف — العاجل بس، والمدموجة لكل إعلان): الرسالة العاجلة اتبعتت بإيه.
+// أرقام الإعلانات اللي الرسالة العاجلة اتبعتت بيها (العاجل بس، والمدموجة لكل إعلان). أي تنبيه عاجل على الإعلان مش «مشكلة» بس: «التكلفة فوق الحد»
+// ممكن يكون هو المضيف واللي بيخسر بيه الإعلان مدموج جوّاه (alerts.js also). رقم زيادة مبيأثرش: notifyProblems تحت بتلمس المشكلات القايمة بس.
 // التنبيه برقم الكارت: الرقم زي ما هو، ومن غير بادئة الكارت (Snapchat «s-»، وGoogle «g-»/«gp-») — أرقام المنصات نفسها مبتبدأش بيها
 // (Meta وGoogle أرقام، وSnapchat حروف ستة عشرية)، فالاتنين مع بعض مبيلخبطوش
-export function problemAlertIds(alerts: any[]): string[] {
+export function alertAdIds(alerts: any[]): string[] {
   const out: string[] = [];
   const add = (id: string | null) => { if (id && out.indexOf(id) < 0) out.push(id); };
   (alerts || []).forEach((a) => {
-    const code = String((a && a.code) || '');
-    if (!(a && a.level === 'critical') || !(WASTE_CODES[code] || code === 'loss')) return;
+    if (!(a && a.level === 'critical' && a.adId)) return;
     [a.adId].concat(Array.isArray(a.setMerged) ? a.setMerged : []).forEach((raw: unknown) => {
       const id = idOf(raw);
       add(id);
@@ -134,24 +119,43 @@ export function settingsSnap(acs: Record<string, unknown> | null, campaignId: st
   return out;
 }
 
-// مشكلات جديدة: إعلان عليه مشكلة ومالوش مشكلة لسه شغّالة (مفتوحة، أو اتعالجت ولسه مخلصتش) — البداية من الأيام السيئة المتصلة لحد يوم
-// التنبيه. ctx: { owner, platform, account, tz, currency, target, settings (إعدادات الحساب كلها)، now (ISO)، source }
-export function newProblems(V: ValueLib, live: { ad_id: string }[], problemAds: { adId: string; kind: Kind }[], ads: Record<string, VAd>,
+// مشكلة سابقة على نفس الإعلان ← آخر يوم محسوب فيها (المشكلة الجديدة بتبدأ بعده)، أو null = لسه شغّالة، فالتنبيه ده بتاعها:
+//  - خلصت: آخر يوم سيئ فيها، أو يوم التصرّف لو بعده (خسارتها بتتحسب لحده)
+//  - اتعالجت والتنبيه لسه موجود: أسبوع التنبيه فيه أيام قبل التصرّف لحد ما يعدّي JUDGE_DAYS، فمش دليل إن التصرّف منفعش. بعدها ولسه عاجل = منفعش:
+//    مشكلة جديدة من بعد يوم التصرّف (كانت بتفضل «عولجت» والإعلان بيخسر شهور). أيام توفير الأولى (٣ بعد التصرّف) ممكن تبقى أيام خسارة في الجديدة:
+//    التوفير = اللي قلّ من الخسارة، و«ضاع» = اللي فضل منها — مفيش مبلغ بيتحسب مرتين
+const JUDGE_DAYS = 7;
+export function coveredOf(V: ValueLib, p: VProblem, today: string): string | null {
+  const act = p.handled_at ? V._.keyInTz(p.handled_at, p.tz) : null;
+  if (p.ended_on) return act && act > p.ended_on ? act : p.ended_on;
+  return act && V._.shiftKey(act, JUDGE_DAYS) < today ? act : null;
+}
+// مشكلات جديدة: إعلان عليه تنبيه دلوقتي (hot) ومالوش مشكلة لسه شغّالة (prior = مشكلاته السابقة، والنهائية كمان). البداية من الأيام السيئة المتصلة لحد
+// أمس، وبعد آخر يوم محسوب قبلها. ليه مشكلة قبلها ومفيش يوم سيئ جديد بعدها = التنبيه من أيامها هي (الأسبوع لسه شايلها): مفيش مشكلة جديدة.
+// العائد تحت الهدف لإعلان فيه مبيعات = below_target، وغيره (من غير ولا نتيجة أو مبيعات) = no_result.
+// ctx: { owner, platform, account, tz, currency, target, settings (إعدادات الحساب كلها)، now (ISO)، source }
+export function newProblems(V: ValueLib, prior: VProblem[], hot: Hot[], ads: Record<string, VAd>,
   ctx: { owner: Owner; platform: string; account: string; tz: string; currency: string | null; target: number | null; settings: Record<string, unknown>; now: string; source: Source }) {
-  const busy: Record<string, true> = {};
-  live.forEach((p) => { busy[p.ad_id] = true; });
-  const alertDay = V._.keyInTz(ctx.now, ctx.tz) || ctx.now.slice(0, 10);
-  return problemAds.filter((x) => !busy[x.adId]).map((x) => {
-    const ad = ads[x.adId];
-    const adType: AdType = x.kind === 'below_target' ? 'sales' : ad.adType;
-    return {
+  const today = V._.keyInTz(ctx.now, ctx.tz) || ctx.now.slice(0, 10), seen: Record<string, true> = {}, out: Record<string, unknown>[] = [];
+  hot.forEach((x) => {
+    const ad = ads[x.ad];
+    if (!ad || seen[x.ad]) return;
+    seen[x.ad] = true;
+    const before = prior.filter((p) => p.ad_id === x.ad).map((p) => coveredOf(V, p, today));
+    if (before.some((d) => !d)) return;
+    const after = (before as string[]).sort().pop() || null;
+    const kind: Kind = x.code === 'loss' && ad.days.some((d) => d.sales > 0) ? 'below_target' : 'no_result', adType: AdType = kind === 'below_target' ? 'sales' : ad.adType;
+    const st = V.streakStart(ad.days, V._.shiftKey(today, -1), adType, ctx.target, after);
+    if (after && !st.bad) return;
+    out.push({
       store_id: ctx.owner.store, user_id: ctx.owner.user, platform: ctx.platform, account_id: ctx.account,
       ad_id: ad.adId, ad_name: ad.name, adset_id: ad.adsetId, campaign_id: ad.campaignId, campaign_name: ad.campaignName,
-      ad_type: adType, kind: x.kind, status: 'open', tz: ctx.tz, currency: ctx.currency && /^[A-Z]{3}$/.test(ctx.currency) ? ctx.currency : null,
-      settings: settingsSnap(ctx.settings, ad.campaignId), started_on: V.streakStart(ad.days, alertDay, adType, ctx.target).start,
-      detected_at: ctx.now, alerted_at: ctx.now, alert_source: ctx.source
-    };
+      ad_type: adType, kind, status: 'open', tz: ctx.tz, currency: ctx.currency && /^[A-Z]{3}$/.test(ctx.currency) ? ctx.currency : null,
+      settings: settingsSnap(ctx.settings, ad.campaignId), started_on: st.bad ? st.start : today, after_on: after,
+      detected_at: ctx.now, alerted_at: ctx.now, alert_source: ctx.source, seen_on: today
+    });
   });
+  return out;
 }
 
 // التصرّف اللي بيتحسب: إيقاف، أو تصميم أو استهداف أو مزايدة، أو خفض الميزانية (٢٠٪ أو أكتر — الأقل مبيوصلش من سجل المنصة أصلاً،
@@ -161,14 +165,14 @@ export function counts(a: VAction): boolean {
   return !!ACTS[a.kind] && (a.kind !== 'budget' || (n0(a.from) > 0 && n0(a.to) > 0 && n0(a.to) < n0(a.from)));
 }
 function ms(s: string | null | undefined): number { return Date.parse(String(s || '').replace(/([+-]\d{2})(\d{2})$/, '$1:$2')); }
-// أول تصرّف على الإعلان أو مجموعته أو حملته بعد التنبيه، والمشكلة لسه قايمة (قبل آخر يومها لو خلصت). nowMs = حد المستقبل (ساعة المنصة)
-export function firstAction(p: VProblem, actions: VAction[], endDay: string | null, tz: string, keyInTz: (w: string, tz: string) => string | null, nowMs: number): VAction | null {
+// أول تصرّف على الإعلان أو مجموعته أو حملته بعد التنبيه، والمشكلة لسه قايمة (لحد يوم اختفاء التنبيه — clearDay). nowMs = حد المستقبل (ساعة المنصة)
+export function firstAction(p: VProblem, actions: VAction[], clearDay: string | null, tz: string, keyInTz: (w: string, tz: string) => string | null, nowMs: number): VAction | null {
   const from = ms(p.alerted_at);
   if (isNaN(from)) return null;
   const hits = (actions || []).filter((a) => {
     const t = ms(a.time);
     if (isNaN(t) || t < from || t > nowMs + 5 * 60000 || !counts(a)) return false;
-    if (endDay && (keyInTz(a.time, tz) || '') > endDay) return false;
+    if (clearDay && (keyInTz(a.time, tz) || '') > clearDay) return false;
     return (a.level === 'ad' && a.id === p.ad_id) || (a.level === 'adset' && !!p.adset_id && a.id === p.adset_id) ||
       (a.level === 'campaign' && !!p.campaign_id && a.id === p.campaign_id);
   });
@@ -184,53 +188,108 @@ export function mergeDays(stored: VDay[], fresh: VDay[]): VDay[] {
   return Object.keys(m).sort().map((k) => m[k]);
 }
 
+// أقدم يوم لسه ممكن يوصل: القراءة اليومية بتجيب أيام المشكلات لحد OLDER_DAYS لورا (runner.ts valueWanted)، والمنقولة من السجل القديم LEGACY_DAYS
+// (التصميم: «من تاريخ بدايتك مع Ads Center»). يوم ناقص قبله مش هيوصل خلاص فمبيمنعش «نهائية»، والمحفوظ قبله مقفول (محدش هيقراه تاني)
+export const OLDER_DAYS = 40, LEGACY_DAYS = 120;
+export function goneBefore(V: ValueLib, legacy: boolean, today: string): string { return V._.shiftKey(today, -(legacy ? LEGACY_DAYS : OLDER_DAYS)); }
+// آخر يوم محتاجين أرقامه للمشكلة: آخر يوم توفير لو اتعالجت، وإلا اليوم اللي بعد اختفاء التنبيه (الإعلان وقف في يومها؟ — js/value.js lastDayOf)،
+// وإلا النهارده
+export function neededTo(V: ValueLib, p: { handled_at?: string | null; cleared_at?: string | null; ended_on?: string | null; tz: string }, today: string): string {
+  const day = (w: string) => V._.keyInTz(w, p.tz) || today;
+  const last = p.handled_at ? V._.shiftKey(day(p.handled_at), V.SAVE_DAYS) : (p.cleared_at ? V._.shiftKey(day(p.cleared_at), 1) : (p.ended_on || today));
+  return last < today ? last : today;
+}
+
+// السجل اتراجع (log_until) بعد ما يوم اختفاء التنبيه خلص ومفيهوش تصرّف = مفيش تصرّف لسه ممكن يظهر
+function reviewed(V: ValueLib, tz: string, cleared: string | null | undefined, log: string | null | undefined): boolean {
+  return !!cleared && !!log && (V._.keyInTz(log, tz) || '') > (V._.keyInTz(cleared, tz) || '9');
+}
+// المشكلة دي مش محتاجة سجل التعديلات تاني؟ (تصرّفها معروف، أو السجل اتراجع) — الأداة والمُشغّل بيطلبوا سجل عناصر اللي لسه محتاجة بس
+export function logDone(V: ValueLib, p: VProblem): boolean { return !!p.handled_at || reviewed(V, p.tz || 'UTC', p.cleared_at, p.log_until); }
+
 // تحديث مشكلة شغّالة (final_at فاضي) من أيامها المحفوظة (stored) والأحدث من المصدر (fresh — أرقام المنصة دلوقتي). بيرجّع التعديل على الصف
 // (patch)، وصفوف الأيام اللي اتغيّرت بس (rows)، والمبالغ. opts:
 //  - today: النهارده بتوقيت المشكلة، وnowMs: الساعة (حد المستقبل للتصرّف)
-//  - known: سجل التعديلات معروف من وقت التنبيه. من غيره مبنحكمش بتصرّف ولا بنهاية لمشكلة لسه من غير تصرّف (ممكن يكون فيه تصرّف مشفناهوش:
-//    «انتهت دون تصرّف» كانت هتبقى غلط، ووقت تصرّف أتأخر من الحقيقي كان هيفضل على طول — التصرّف بيتسجّل مرة واحدة)
+//  - hot: الإعلان عليه التنبيه العاجل دلوقتي؟
+//  - known: سجل التعديلات معروف من وقت التنبيه (أو من آخر مراجعة — log_until). من غيره مبنحكمش بتصرّف، ولا بـ«انتهت دون تصرّف» لحد ما يعدّي
+//    SETTLE_DAYS على اختفاء التنبيه (ممكن يكون فيه تصرّف مشفناهوش، ووقت تصرّف أتأخر من الحقيقي كان هيفضل على طول — التصرّف بيتسجّل مرة واحدة)
+//  - before: آخر يوم بيتحسب هنا لو فيه مشكلة أحدث على نفس الإعلان (after_on بتاعتها)، وgone: أقدم يوم لسه ممكن يوصل (goneBefore فوق)
 //  - actionShare: نصيب يوم التصرّف قبله من أرقام الساعات (لو وصل) — بيتحفظ على المشكلة
 // التصرّف على مشكلة لسه رصد خادم بس (alert_source = 'server' — تنبيهها موصلش للمستخدم): «عولجت» بوقت التصرّف، ومن غير توفير (مش ردّ على تنبيهنا —
 // «التصرّف أول تعديل بعد التنبيه»). كان بيتوقف على مين شاف التعديل الأول: الأداة المفتوحة مكانتش بتحسبه، والقراءة اليومية كانت بتحسب له توفير
-// النهاية بتتحسب لحد ما المشكلة تبقى نهائية، وبتتقدّم بس (المبيعات بتتنسب متأخر: يوم سيئ ممكن يطلع كويس — مش العكس)، ومبتتمسحش.
-// الأيام المحفوظة: من البداية بـ٣ أيام لحد آخر يوم يخص المشكلة (أو النهارده). يوم محفوظ برّه المدى (التصرّف اتعرف بعد ما أيام بعده
+// النهاية (js/value.js «نهاية المشكلة»): التنبيه اختفى (cleared_at) ومرجعش يومين. ended_on = آخر يوم سيئ قبل ما يختفي، وبيتحسب من جديد لحد ما
+// تبقى نهائية (المبيعات بتتنسب متأخر: يوم سيئ ممكن يطلع كويس). رجع بعد يومين أو أكتر = دي خلصت، واللي رجع مشكلة جديدة (التحديث الجاي بيسجّلها)
+// فجوة من غير قراءة بين آخر مرة شفنا التنبيه (seen_on) وأول مرة شفنا الإعلان من غيره (صلاحية انتهت، أو Google لحد ما الخادم يقراه، أو السجل القديم):
+// اختفى في أول يوم منها قبله يومين مكتملين ورا بعض مش سيئين — من غيرها أيامه السيئة بعد ما اتعافى كانت بتتحسب «ضاع» لحد يوم ما الحساب اتفتح
+// «ضاع»: لحد التصرّف، أو لحد آخر يوم ممكن يبقى منها بعد ما التنبيه يختفي، أو لحد النهارده وهو لسه موجود.
+// الأيام المحفوظة: من البداية بـ٣ أيام لحد آخر يوم محتاجينه (neededTo). يوم محفوظ برّه المدى (التصرّف اتعرف بعد ما أيام بعده
 // اتحفظت) بيفضل بأرقامه وخسارته صفر ومن غير توفير. settled = أرقام اليوم اتقرت (fresh) بعد ما نسبه خلص — مش مجرد إن تاريخه عدّى.
-// «نهائية» (final_at — القراءة بتسيبها بعدها): الأيام كلها موجودة ومقفولة، والتصرّف معروف أو سجل التعديلات معروف ومفيهوش تصرّف
+// «نهائية» (final_at — القراءة بتسيبها بعدها): الأيام كلها موجودة ومقفولة، والتصرّف معروف أو السجل اتراجع ومفيهوش تصرّف (أو بقى أقدم من أي سجل)
+const LOG_EVERY_MS = 12 * 3600000;
 export function updateOf(V: ValueLib, p: VProblem, stored: StoredDay[], fresh: VDay[], actions: VAction[],
-  opts: { today: string; nowMs: number; known: boolean; actionShare?: number | null }) {
+  opts: { today: string; nowMs: number; known: boolean; hot: boolean; gone: string; before?: string | null; actionShare?: number | null }) {
   const target = Number((p.settings || {}).roasTarget) > 0 ? Number((p.settings || {}).roasTarget) : null;
-  const tz = p.tz || 'UTC', lastComplete = V._.shiftKey(opts.today, -1);
+  const tz = p.tz || 'UTC', lastComplete = V._.shiftKey(opts.today, -1), nowIso = new Date(opts.nowMs).toISOString(), dayOf = (w: string) => V._.keyInTz(w, tz) || opts.today;
   const old: Record<string, StoredDay> = {}, isFresh: Record<string, true> = {};
   (stored || []).forEach((d) => { if (d && d.day) old[d.day] = d; });
   (fresh || []).forEach((d) => { if (d && d.day) isFresh[d.day] = true; });
-  const days = mergeDays(stored, fresh);
-  const alertDay = V._.keyInTz(p.alerted_at, tz) || p.started_on;
-  const st = V.streakStart(days, alertDay, p.ad_type, target);
-  const start = st.start < p.started_on ? st.start : p.started_on;
-  const patch: Record<string, unknown> = {};
+  const days = mergeDays(stored, fresh), patch: Record<string, unknown> = {};
+  const type = V.typeOf(p.ad_type, days);
+  if (type !== p.ad_type) patch.ad_type = type;
+  // البداية من وقت الرصد (مش وقت ما التنبيه وصل — ممكن يوصل بعده بأيام): بتتصحّح لأقدم بس، لما أيام أقدم توصل
+  const st = V.streakStart(days, V._.shiftKey(dayOf(p.detected_at || p.alerted_at), -1), type, target, p.after_on || null);
+  const start = st.bad && st.start < p.started_on ? st.start : p.started_on;
   if (start !== p.started_on) patch.started_on = start;
-  let handledAt = p.handled_at, end = p.ended_on;
-  const endCalc = V.problemEnd(days, start, lastComplete, p.ad_type, target);
-  const endNow = endCalc && (!end || endCalc < end) ? endCalc : end;
+  // التنبيه موجود ولا اختفى. مشكلة اتعالجت وبعدها مشكلة أحدث (التصرّف منفعش): التنبيه بتاع الأحدث
+  const had = p.cleared_at || null;
+  let cleared = had, back = false;
+  if (!p.ended_on && !(opts.before && p.handled_at)) {
+    if (opts.hot && had && V._.shiftKey(dayOf(had), V.END_DAYS) <= opts.today) back = true;
+    else if (opts.hot) {
+      cleared = null;
+      if (p.seen_on !== opts.today) patch.seen_on = opts.today;
+    } else if (!had) cleared = nowIso;
+  }
+  if (cleared !== had) patch.cleared_at = cleared;
+  let clearDay = cleared ? dayOf(cleared) : null, to: string | null = null;
+  if (clearDay) {
+    let k = V._.shiftKey(p.seen_on || dayOf(p.alerted_at), 1);
+    while (k < clearDay && !V.isOver(days, k, k, type, target)) k = V._.shiftKey(k, 1);
+    if (k < clearDay) clearDay = k;
+    to = V.lastDayOf(days, clearDay, opts.today);
+    if (p.ended_on && p.ended_on > to) to = p.ended_on;
+    if (opts.before && opts.before < to) to = opts.before;
+    if (to < start) to = start;
+  }
+  const over = !!clearDay && (!!p.ended_on || back || V.isOver(days, clearDay, opts.today, type, target));
+  const end = over && to ? V.lastBad(days, start, to, type, target, p.ended_on) : p.ended_on;
+  let handledAt = p.handled_at;
   if (!handledAt && opts.known) {
-    const a = firstAction(p, actions, endNow, tz, V._.keyInTz, opts.nowMs);
+    const a = firstAction(p, actions, clearDay, tz, V._.keyInTz, opts.nowMs);
     if (a) {
       handledAt = new Date(ms(a.time)).toISOString();
       patch.handled_at = handledAt; patch.action_kind = a.kind; patch.action_level = a.level; patch.status = 'handled';
     }
   }
-  const sure = !!handledAt || opts.known;
-  if (sure && endNow && endNow !== end) { end = endNow; patch.ended_on = endNow; }
-  if (sure && end && !handledAt && p.status !== 'ended') patch.status = 'ended';
+  // وقت مراجعة السجل بيتكتب مرتين في اليوم بالكتير، وأول ما التنبيه يختفي
+  const logMs = ms(p.log_until), checked = reviewed(V, tz, cleared, p.log_until);
+  if (!handledAt && opts.known && !checked && (!(logMs > opts.nowMs - LOG_EVERY_MS) || (!!cleared && logMs < ms(cleared)))) patch.log_until = nowIso;
+  const sure = !!handledAt || opts.known || checked || back || (!!clearDay && V._.shiftKey(clearDay, V.SETTLE_DAYS) <= opts.today);
+  if (over && sure) {
+    if (end !== p.ended_on) patch.ended_on = end;
+    if (!handledAt && p.status !== 'ended') patch.status = 'ended';
+  }
   const share0 = p.action_share != null && isFinite(Number(p.action_share)) ? Number(p.action_share) : null;
   const shareIn = opts.actionShare != null && opts.actionShare >= 0 && opts.actionShare <= 1 ? Math.round(opts.actionShare * 10000) / 10000 : null;
   const share = shareIn != null ? shareIn : share0;
   if (handledAt && share !== share0) patch.action_share = share;
-  const am = V.amounts({ start, alertAt: p.alerted_at, handledAt, end, kind: p.ad_type, credit: p.alert_source !== 'server' }, days, { tz, today: opts.today, actionShare: handledAt ? share : null });
+  const am = V.amounts({ start, alertAt: p.alerted_at, handledAt, end: end || to, kind: type, credit: p.alert_source !== 'server' }, days,
+    { tz, today: opts.today, actionShare: handledAt ? share : null, gone: opts.gone, cap: opts.before || null });
   const actDay = handledAt ? V._.keyInTz(handledAt, tz) : null;
-  // آخر يوم بيتحفظ: آخر يوم توفير لو اتعالجت (حتى لو المشكلة خلصت قبله — أيام التوفير بعد التصرّف)، وإلا النهاية، وبالكتير النهارده
-  const lastOf = actDay ? V._.shiftKey(actDay, V.SAVE_DAYS) : (end || opts.today);
-  const lastDay = lastOf < opts.today ? lastOf : opts.today;
+  // آخر يوم بيتحسب: آخر يوم توفير لو اتعالجت (حتى لو المشكلة خلصت قبله — أيام التوفير بعد التصرّف)، وإلا النهاية، وبالكتير النهارده
+  const lastOf = actDay ? V._.shiftKey(actDay, V.SAVE_DAYS) : (end || to || opts.today);
+  const lastDay = lastOf < opts.today ? lastOf : opts.today, need = neededTo(V, { handled_at: handledAt, cleared_at: cleared, ended_on: end, tz }, opts.today);
+  const keepTo = need > lastDay ? need : lastDay;
   const settleBy = V._.shiftKey(opts.today, -V.SETTLE_DAYS), from = V._.shiftKey(start, -V.BASE_DAYS);
   // يوم التوفير (من الـ ٣ اللي بعد يوم التصرّف والأساس معروف) بيتحفظ بتوفيره حتى لو صفر — «تقدير صفر» غير «مش يوم توفير» (null)
   const savingDay = (k: string) => !!actDay && am.saving != null && k > actDay && k <= V._.shiftKey(actDay, V.SAVE_DAYS) && k <= lastComplete;
@@ -238,12 +297,12 @@ export function updateOf(V: ValueLib, p: VProblem, stored: StoredDay[], fresh: V
   let settledAll = true;
   days.forEach((d) => {
     const o = old[d.day];
-    if (d.day < from || (d.day > lastDay && !o)) return;
+    if (d.day < from || (d.day > keepTo && !o)) return;
     const b = am.byDay[d.day];
     const row: DayRow = {
       problem_id: p.id, day: d.day, spend: r2(d.spend), results: r2(d.results), sales: r2(d.sales),
       loss: r2(b ? b.lost : 0), saving_est: savingDay(d.day) ? r2(b ? b.saving : 0) : null,
-      settled: (!!isFresh[d.day] && d.day <= settleBy) || !!(o && o.settled)
+      settled: (!!isFresh[d.day] && d.day <= settleBy) || !!(o && o.settled) || d.day < opts.gone
     };
     if (d.day >= start && d.day <= lastDay && !row.settled) settledAll = false;
     const same = !!o && r2(o.spend) === row.spend && r2(o.results) === row.results && r2(o.sales) === row.sales && r2(o.loss) === row.loss &&
@@ -254,15 +313,17 @@ export function updateOf(V: ValueLib, p: VProblem, stored: StoredDay[], fresh: V
   const totals: Record<string, number | null> = {
     lost: r2(am.lost), lost_before: r2(am.lostBefore), saving: am.saving == null ? null : r2(am.saving), missing_days: new Set(am.missing).size
   };
-  const had: Record<string, number | null> = {
+  const was: Record<string, number | null> = {
     lost: r2(Number(p.lost) || 0), lost_before: r2(Number(p.lost_before) || 0), saving: p.saving == null ? null : r2(Number(p.saving)), missing_days: Number(p.missing_days) || 0
   };
   // مشكلة منقولة من السجل القديم (legacy): مبالغها القديمة بتفضل لحد ما أيامها تكمل من المنصة (أرقام ناقصة متتكتبش فوقها)، وبعدها بتتحسب
   // بالتعريفات الجديدة والوسم بيتشال (التصميم المعتمد: «إن تعذّر، يبقى بنسخته القديمة موسوماً»)
   const complete = !am.missing.length;
-  if (!p.legacy || complete) Object.keys(totals).forEach((k) => { if (totals[k] !== had[k]) patch[k] = totals[k]; });
+  if (!p.legacy || complete) Object.keys(totals).forEach((k) => { if (totals[k] !== was[k]) patch[k] = totals[k]; });
   if (p.legacy && complete) patch.legacy = false;
-  if (am.final && settledAll && sure) patch.final_at = new Date(opts.nowMs).toISOString();
+  const ended = !!p.ended_on || !!patch.ended_on;
+  const noMore = !!handledAt || (ended && (opts.known || checked || (!!end && end < V._.shiftKey(opts.today, -V.LOG_DAYS))));
+  if (am.final && settledAll && noMore) patch.final_at = nowIso;
   return { patch, rows, amounts: am, lastDay };
 }
 
@@ -274,7 +335,8 @@ const PAGE = 1000;         // صفوف الصفحة الواحدة (حد PostgRE
 const WRITE_CHUNK = 500;
 const GET = { method: 'GET' };
 const PROBLEM_COLS = 'id,store_id,user_id,platform,account_id,ad_id,ad_name,adset_id,campaign_id,campaign_name,ad_type,kind,status,tz,currency,settings,' +
-  'started_on,detected_at,alerted_at,alert_source,handled_at,action_kind,action_level,action_share,ended_on,lost,lost_before,saving,missing_days,final_at,legacy';
+  'started_on,after_on,detected_at,alerted_at,alert_source,handled_at,action_kind,action_level,action_share,seen_on,cleared_at,log_until,ended_on,lost,lost_before,saving,' +
+  'missing_days,final_at,legacy';
 const DAY_COLS = 'problem_id,day,spend,results,sales,loss,saving_est,settled';
 
 function ownerFilter(o: Owner): string { return o.store ? 'store_id=eq.' + o.store : 'store_id=is.null&user_id=eq.' + o.user; }
@@ -310,6 +372,15 @@ export async function ownerOf(user: string, platform: string, account: string, p
 // المشكلات اللي لسه بتتحسب (مش نهائية) لصاحب السجل والحساب
 export async function liveProblems(o: Owner, platform: string, account: string): Promise<VRow[]> {
   return await getAll('value_problems?' + ownerFilter(o) + accountFilter(platform, account) + '&final_at=is.null&select=' + PROBLEM_COLS + '&order=id.asc', LIVE_MAX);
+}
+// المشكلات النهائية لإعلانات محددة (التنبيه رجع على إعلان مالوش مشكلة شغّالة — الجديدة بتبدأ بعد آخر يوم محسوب قبلها)
+async function finalProblems(o: Owner, platform: string, account: string, ads: string[]): Promise<VRow[]> {
+  const out: VRow[] = [];
+  for (let i = 0; i < ads.length; i += ID_CHUNK) {
+    out.push(...await getAll('value_problems?' + ownerFilter(o) + accountFilter(platform, account) + '&final_at=not.is.null&ad_id=in.(' + ads.slice(i, i + ID_CHUNK).join(',') +
+      ')&select=' + PROBLEM_COLS + '&order=id.desc', LIST_MAX));
+  }
+  return out;
 }
 function storedDay(r: any): StoredDay {
   return { day: String(r.day), spend: Number(r.spend) || 0, results: Number(r.results) || 0, sales: Number(r.sales) || 0, loss: Number(r.loss) || 0,
@@ -363,7 +434,8 @@ function zeroDays(V: ValueLib, w: { from: string; to: string }, today: string): 
 }
 
 // تسجيل حساب واحد من مصدر واحد (Ads Center المفتوح 'app'، أو خادمنا 'server' — الفحص العاجل للبريد أو القراءة اليومية):
-//  - المشكلات الجديدة من التنبيهات العاجلة (البداية الحقيقية من أيام الإعلان). وقت الرصد detected_at ووقت التنبيه alerted_at = دلوقتي
+//  - المشكلات الجديدة من الإعلانات اللي عليها مشكلة دلوقتي (urgent — js/value.js problemsOf)، والبداية الحقيقية من أيام الإعلان. وقت الرصد detected_at
+//    ووقت التنبيه alerted_at = دلوقتي. إعلان مش في urgent = تنبيهه مش موجود (المصدر حمّل الحساب كله دلوقتي — تحميل ناقص أو قديم مبيوصلش هنا)
 //  - التنبيه وصل: مشكلة رصدها الخادم ولسه موصلتش (alert_source = 'server') والأداة عرضتها دلوقتي (لسه عاجلة) = وقت تنبيهها بيبقى دلوقتي،
 //    مرة واحدة وهي لسه مفتوحة ومن غير تصرّف (والبريد في notifyProblems تحت). «التصرّف أول تعديل بعد التنبيه» (التصميم المعتمد): تعديل
 //    عمله المستخدم قبل ما التنبيه يوصله مش ردّ على تنبيهنا، ومفيش توفير بيتنسب له
@@ -374,7 +446,7 @@ function zeroDays(V: ValueLib, w: { from: string; to: string }, today: string): 
 // يوم أرقامه اتقفلت (settled) مبيتغيّرش إلا من قراءة الخادم (المرجع) — الأداة بتحدّث اللي لسه بيتنسب بس
 export type RecordInput = {
   owner: Owner; platform: string; account: string; tz: string; currency: string | null; target: number | null; settings: Record<string, unknown>;
-  ads: Record<string, VAd>; urgent: any[]; actions: { since: string; list: VAction[] } | null;
+  ads: Record<string, VAd>; urgent: Hot[]; actions: { since: string; list: VAction[] } | null;
   window: { from: string; to: string } | null; spent: Record<string, true> | null; shares: Record<string, number> | null;
   source: Source; nowMs: number;
 };
@@ -382,22 +454,32 @@ export async function recordAccount(V: ValueLib, x: RecordInput): Promise<{ crea
   const out = { created: 0, changed: 0, failed: 0, days: 0 };
   const nowIso = new Date(x.nowMs).toISOString();
   let live = await liveProblems(x.owner, x.platform, x.account);
-  const problemAds = problemAdsOf(x.urgent, x.ads), shown: Record<string, true> = {};
-  problemAds.forEach((a) => { shown[a.adId] = true; });
-  const fresh = newProblems(V, live.filter((p) => !p.ended_on), problemAds, x.ads, {
-    owner: x.owner, platform: x.platform, account: x.account, tz: x.tz, currency: x.currency, target: x.target, settings: x.settings, now: nowIso, source: x.source
-  });
-  if (fresh.length) {
-    out.created = await insertProblems(fresh);
-    live = await liveProblems(x.owner, x.platform, x.account);
+  const hot: Record<string, true> = {}, day0 = V._.keyInTz(nowIso, x.tz) || nowIso.slice(0, 10);
+  x.urgent.forEach((h) => { hot[h.ad] = true; });
+  // عليه تنبيه ومالوش مشكلة لسه شغّالة
+  const open = x.urgent.filter((h) => !!x.ads[h.ad] && !live.some((p) => p.ad_id === h.ad && !coveredOf(V, p, day0)));
+  if (open.length) {
+    const prior = live.concat(await finalProblems(x.owner, x.platform, x.account, [...new Set(open.map((h) => h.ad))]));
+    const fresh = newProblems(V, prior, open, x.ads, {
+      owner: x.owner, platform: x.platform, account: x.account, tz: x.tz, currency: x.currency, target: x.target, settings: x.settings, now: nowIso, source: x.source
+    });
+    if (fresh.length) {
+      out.created = await insertProblems(fresh);
+      live = await liveProblems(x.owner, x.platform, x.account);
+    }
   }
   if (!live.length) return out;
   const stored = await daysOf(live.map((p) => p.id));
   const writes: DayRow[] = [], patches: { p: VRow; patch: Record<string, unknown> }[] = [];
+  // المشكلة الأحدث على نفس الإعلان بتبدأ بعد after_on: اللي قبلها مبيتحسبش فيها يوم بعده
+  const later = (a: VRow, b: VRow) => ms(a.detected_at) > ms(b.detected_at) || (ms(a.detected_at) === ms(b.detected_at) && a.id > b.id);
+  const capOf = (p: VRow) => live.filter((q) => q.ad_id === p.ad_id && q.id !== p.id && later(q, p)).map((q) => q.after_on || V._.shiftKey(q.started_on, -1)).sort()[0] || null;
   for (const p0 of live) {
     // التنبيه وصل دلوقتي (الأداة عرضت مشكلة رصدها الخادم): الحساب كله بوقت التنبيه الجديد
-    const reached = x.source === 'app' && p0.alert_source === 'server' && p0.status === 'open' && !p0.handled_at && !!shown[p0.ad_id];
-    const p: VRow = reached ? { ...p0, alerted_at: nowIso, alert_source: 'app' } : p0;
+    const reached = x.source === 'app' && p0.alert_source === 'server' && p0.status === 'open' && !p0.handled_at && !!hot[p0.ad_id];
+    // المنقولة من السجل القديم توقيتها تقديري (ad_accounts فيها حسابات Meta بس): أول قراءة من الخادم بتصحّحه بتوقيت الحساب
+    const tzNew = x.source === 'server' && p0.legacy && x.tz !== p0.tz ? x.tz : null;
+    const p: VRow = { ...p0, ...(reached ? { alerted_at: nowIso, alert_source: 'app' as Source } : {}), ...(tzNew ? { tz: tzNew } : {}) };
     const today = V._.keyInTz(nowIso, p.tz) || nowIso.slice(0, 10);
     const have = stored[p.id] || [];
     const closed: Record<string, true> = {};
@@ -405,10 +487,13 @@ export async function recordAccount(V: ValueLib, x: RecordInput): Promise<{ crea
     const ad = x.ads[p.ad_id];
     let freshDays: VDay[] = ad ? ad.days : (x.window && x.spent && !x.spent[p.ad_id] ? zeroDays(V, x.window, today) : []);
     if (x.source !== 'server') freshDays = freshDays.filter((d) => !closed[d.day]);
-    const known = !!x.actions && ms(x.actions.since) <= ms(p.alerted_at);
+    // السجل بيغطّي من وقت التنبيه، أو من آخر مراجعة ليه (مشكلة أقدم من مدة السجل: ٣٠ يوم للخادم، و٨ لـ Meta في الأداة)
+    const known = !!x.actions && ms(x.actions.since) <= Math.max(ms(p.alerted_at) || 0, ms(p.log_until) || 0);
     const share = x.shares && x.shares[String(p.id)] != null ? x.shares[String(p.id)] : null;
-    const u = updateOf(V, p, have, freshDays, known && x.actions ? x.actions.list : [], { today, nowMs: x.nowMs, known, actionShare: share });
+    const u = updateOf(V, p, have, freshDays, known && x.actions ? x.actions.list : [],
+      { today, nowMs: x.nowMs, known, hot: !!hot[p.ad_id], gone: goneBefore(V, !!p.legacy, today), before: capOf(p0), actionShare: share });
     if (reached) { u.patch.alerted_at = nowIso; u.patch.alert_source = 'app'; }
+    if (tzNew) u.patch.tz = tzNew;
     // اسم الإعلان وحملته ومجموعته لو ناقصين في السجل (المنقول من السجل القديم مكانش بيحفظ أسماء، أو المصدر مكانش عارفهم وقتها)
     if (ad) {
       if (!p.ad_name && ad.name) u.patch.ad_name = ad.name;
@@ -426,7 +511,7 @@ export async function recordAccount(V: ValueLib, x: RecordInput): Promise<{ crea
   for (const x2 of patches) { if (await patchProblem(x2.p, x2.patch, nowIso)) out.changed++; else out.failed++; }
   return out;
 }
-// الرسالة العاجلة اتبعتت (runner.ts sendUrgent): المشكلات اللي فيها (جديدة أو تذكير) ولسه رصد خادم بس (alert_source = 'server')، ومفتوحة
+// الرسالة العاجلة اتبعتت (runner.ts sendUrgent): المشكلات اللي فيها (جديدة أو تذكير) ولسه رصد خادم بس (alert_source = 'server')، وتنبيهها قايم
 // ومن غير تصرّف = وصلت بالبريد في وقت الإرسال (مرة واحدة — التنبيه الأول بس). مجاميعها بتتحسب بالوقت الجديد في التحديث الجاي (الفحص الجاي
 // أو الأداة أو القراءة اليومية). بيرجّع عدد اللي اتحدّثت
 export async function notifyProblems(owner: Owner, platform: string, account: string, adIds: string[], atIso: string): Promise<number> {
@@ -434,7 +519,7 @@ export async function notifyProblems(owner: Owner, platform: string, account: st
   let n = 0;
   for (let i = 0; i < ids.length; i += ID_CHUNK) {
     const r = await db('value_problems?' + ownerFilter(owner) + accountFilter(platform, account) + '&ad_id=in.(' + ids.slice(i, i + ID_CHUNK).join(',') + ')' +
-      '&final_at=is.null&status=eq.open&handled_at=is.null&alert_source=eq.server',
+      '&final_at=is.null&status=eq.open&handled_at=is.null&cleared_at=is.null&alert_source=eq.server',
       { method: 'PATCH', headers: { prefer: 'return=representation' }, body: JSON.stringify({ alerted_at: atIso, alert_source: 'email', updated_at: atIso }) });
     const rows = await r.json().catch(() => null);
     n += Array.isArray(rows) ? rows.length : 0;
@@ -448,11 +533,12 @@ export async function notifyProblems(owner: Owner, platform: string, account: st
 //   value.list    ← { platform, accountId, platformToken, loginCustomerId?, store?, since?, until?, problem? }
 //                   → { consent, tracked, problems }: مشكلات الحساب بمجاميعها (period لما since/until يوصلوا — مبلغ كل يوم في فترته)، وأيام
 //                   مشكلة واحدة كاملة لما problem يوصل (القائمة التفصيلية)
-//   value.sync    ← نفس الإثبات + { tz, currency?, sales, ads, urgent, actions, window?, spent?, shares?, sealed?, resume? } → نفس رد value.list بعد
-//                   التسجيل. resume: المستخدم ضغط «استأنفها» (القراءة اليومية اللي كان وقّفها)
+//   value.sync    ← نفس الإثبات + { tz, day, currency?, sales, ads, urgent, actions, window?, spent?, shares?, sealed?, resume? } → نفس رد value.list
+//                   بعد التسجيل. resume: المستخدم ضغط «استأنفها» (القراءة اليومية اللي كان وقّفها)
 //                   (بعد موافقة المستخدم الجديدة prefs.valueAck3 بس — قبلها قراءة بس، والأداة بتعرض الملاحظة)
+//                   day: آخر يوم في أرقام الأداة — تبويب مفتوح من امبارح (مش النهارده بتوقيت الحساب) مبيتسجّلش منه حاجة؛
 //                   ads: [{ id, name?, adset?, campaign?, campaignName?, days: [[يوم، إنفاق، نتائج، مبيعات]] }] — إعلانات المشكلات وإعلانات
-//                   المشكلات الشغّالة؛ urgent: [{ code, adId, setMerged? }] التنبيهات العاجلة دلوقتي؛ actions: { since, list } | null؛
+//                   المشكلات الشغّالة؛ urgent: [{ ad, code }] الإعلانات اللي عليها مشكلة دلوقتي (js/value.js problemsOf)؛ actions: { since, list } | null؛
 //                   window + spent: النافذة اللي اتحمّلت كاملة واللي صرفوا فيها؛ shares: { رقم المشكلة: نصيب يوم التصرّف من الساعات }
 //   value.untrack ← { platform, accountId } → { ok }   إيقاف القراءة اليومية للحساب (من غير مفتاح منصة — الوصول ممكن يكون ضاع أصلاً): بتفضل
 //                   واقفة (status 'off') لحد ما المستخدم يستأنفها بنفسه، وصلاحيته بتتمسح لو الحساب مش في الملخص بالبريد
@@ -462,7 +548,7 @@ export type ValueEngine = () => Promise<{
   settingsOf: (owner: Owner, platform: string, account: string, currency: string | null) => Promise<Record<string, unknown> | null>;
 }>;
 const PLATFORMS = ['meta', 'snapchat', 'google'];
-const MAX_ADS = 400, MAX_AD_DAYS = 400, MAX_DAYS = 6000, MAX_URGENT = 500, MAX_MERGED = 100, MAX_ACTIONS = 3000, MAX_SPENT = 5000, MAX_SHARES = 500;
+const MAX_ADS = 400, MAX_AD_DAYS = 400, MAX_DAYS = 6000, MAX_URGENT = 2000, MAX_ACTIONS = 3000, MAX_SPENT = 5000, MAX_SHARES = 500;
 const MAX_MONEY = 1e11, BACK_DAYS = 400, WINDOW_DAYS = 62, PERIOD_DAYS = 800;
 const LEVELS: Record<string, string> = { ad: 'ad', adset: 'adset', adsquad: 'adset', campaign: 'campaign' };
 function validDay(s: unknown): s is string {
@@ -478,9 +564,11 @@ function optId(v: unknown): string | null | undefined {
   return typeof v === 'string' && AD_ID.test(v) ? v : undefined;
 }
 
-// طلب التسجيل بعد التنظيف — أي شكل غريب = رفض الطلب كله (مبنسجّلش أرقام ناقصة أو غلط). العملة الغلط بس بتتشال
+// طلب التسجيل بعد التنظيف — أي شكل غريب = رفض الطلب كله (مبنسجّلش أرقام ناقصة أو غلط). العملة الغلط بس بتتشال.
+// stale = أرقام الأداة لحد يوم غير النهارده (تبويب مفتوح من امبارح): أقدم من اللي القراءة اليومية كتبته، وحكمها على أسبوع قديم، وسجل تعديلاتها ناقص
+// آخر اليوم — مبيتسجّلش منها حاجة
 export type SyncInput = {
-  tz: string; today: string; currency: string | null; sales: boolean; ads: Record<string, VAd>; urgent: any[];
+  tz: string; today: string; stale: boolean; currency: string | null; sales: boolean; ads: Record<string, VAd>; urgent: Hot[];
   actions: { since: string; list: VAction[] } | null; window: { from: string; to: string } | null; spent: Record<string, true> | null;
   shares: Record<string, number> | null;
 };
@@ -488,7 +576,7 @@ export function cleanSync(b: any, V: ValueLib, nowMs: number): SyncInput | null 
   if (!b || typeof b !== 'object') return null;
   const tz = cleanTz(b.tz);
   const today = tz ? V._.keyInTz(new Date(nowMs).toISOString(), tz) : null;
-  if (!tz || !today) return null;
+  if (!tz || !today || !validDay(b.day)) return null;
   const lo = V._.shiftKey(today, -BACK_DAYS), hi = V._.shiftKey(today, 1);
   const currency = typeof b.currency === 'string' && /^[A-Z]{3}$/.test(b.currency) ? b.currency : null;
   const sales = b.sales === true;
@@ -498,9 +586,8 @@ export function cleanSync(b: any, V: ValueLib, nowMs: number): SyncInput | null 
   for (const a of b.ads) {
     if (!a || typeof a !== 'object' || typeof a.id !== 'string' || !AD_ID.test(a.id) || ads[a.id]) return null;
     if (!Array.isArray(a.days) || a.days.length > MAX_AD_DAYS || (total += a.days.length) > MAX_DAYS) return null;
-    // card = رقم كارته في الأداة (التنبيهات بيه — Snapchat «s-…»)، اختياري
-    const adset = optId(a.adset), campaign = optId(a.campaign), card = optId(a.card);
-    if (adset === undefined || campaign === undefined || card === undefined) return null;
+    const adset = optId(a.adset), campaign = optId(a.campaign);
+    if (adset === undefined || campaign === undefined) return null;
     const days: VDay[] = [], seen: Record<string, true> = {};
     for (const d of a.days) {
       if (!Array.isArray(d) || d.length !== 4 || !validDay(d[0]) || d[0] < lo || d[0] > hi || seen[d[0]] || !money(d[1]) || !money(d[2]) || !money(d[3])) return null;
@@ -508,15 +595,13 @@ export function cleanSync(b: any, V: ValueLib, nowMs: number): SyncInput | null 
       days.push({ day: d[0], spend: d[1], results: d[2], sales: d[3] });
     }
     days.sort((x, y) => (x.day < y.day ? -1 : 1));
-    ads[a.id] = buildAd(a.id, a.name, adset, campaign, a.campaignName, days, sales, card);
+    ads[a.id] = buildAd(a.id, a.name, adset, campaign, a.campaignName, days, sales);
   }
   if (!Array.isArray(b.urgent) || b.urgent.length > MAX_URGENT) return null;
-  const urgent: any[] = [];
+  const urgent: Hot[] = [];
   for (const u of b.urgent) {
-    if (!u || typeof u.code !== 'string' || !/^[a-z-]{1,24}$/.test(u.code) || typeof u.adId !== 'string' || !AD_ID.test(u.adId)) return null;
-    const merged = u.setMerged == null ? [] : u.setMerged;
-    if (!Array.isArray(merged) || merged.length > MAX_MERGED || !merged.every((x: unknown) => typeof x === 'string' && AD_ID.test(x))) return null;
-    urgent.push({ level: 'critical', code: u.code, adId: u.adId, setMerged: merged });
+    if (!u || typeof u.code !== 'string' || !/^[a-z-]{1,24}$/.test(u.code) || typeof u.ad !== 'string' || !AD_ID.test(u.ad)) return null;
+    urgent.push({ ad: u.ad, code: u.code });
   }
   let actions: SyncInput['actions'] = null;
   if (b.actions != null) {
@@ -552,7 +637,7 @@ export function cleanSync(b: any, V: ValueLib, nowMs: number): SyncInput | null 
     }
     shares = s;
   }
-  return { tz, today, currency, sales, ads, urgent, actions, window, spent, shares };
+  return { tz, today, stale: b.day !== today, currency, sales, ads, urgent, actions, window, spent, shares };
 }
 
 // وافق على النسخة الجديدة من ملاحظة «ما حققته» (prefs.valueAck3 — تصميم ٦ ديسمبر: أرقام أيام إعلانات المشكلات وأسماؤها وسجل التعديلات
@@ -641,12 +726,16 @@ async function trackedOf(owner: Owner, platform: string, account: string): Promi
     others: rows.some((x) => x.user_id !== owner.user && x.status === 'ok') };
 }
 
-function problemOut(p: VRow) {
-  const num = (v: unknown) => (v == null ? null : Number(v));
+// الحالة للعرض: التنبيه اختفى وراجعنا السجل بعدها ومفيهوش تصرّف = «انتهت دون تصرّف» على طول (في القاعدة بتفضل مفتوحة لحد ما يتأكد إنه مرجعش — updateOf).
+// السجل لسه متراجعش = «تحتاج تدخّلك» زي ما هي: إعلان وقّفه المستخدم من دقيقة كان هيتقال عليه «دون تصرّف» لحد ما السجل يوصل
+// needLog = الأداة محتاجة تبعت سجل تعديلات عناصرها (logDone فوق)
+function problemOut(V: ValueLib, p: VRow) {
+  const num = (v: unknown) => (v == null ? null : Number(v)), quiet = p.status === 'open' && !!p.cleared_at && ms(p.log_until) >= ms(p.cleared_at);
   return {
     id: p.id, ad: p.ad_id, adName: p.ad_name, adset: p.adset_id, campaign: p.campaign_id, campaignName: p.campaign_name, type: p.ad_type, kind: p.kind,
-    status: p.status, tz: p.tz, currency: p.currency, settings: p.settings || {}, startedOn: p.started_on, detectedAt: p.detected_at, alertedAt: p.alerted_at, source: p.alert_source,
+    status: quiet ? 'ended' : p.status, tz: p.tz, currency: p.currency, settings: p.settings || {}, startedOn: p.started_on, detectedAt: p.detected_at, alertedAt: p.alerted_at, source: p.alert_source,
     handledAt: p.handled_at, actionKind: p.action_kind, actionLevel: p.action_level, actionShare: num(p.action_share), endedOn: p.ended_on, final: !!p.final_at, legacy: !!p.legacy,
+    needLog: !p.final_at && !logDone(V, p),
     lost: Number(p.lost) || 0, lostBefore: Number(p.lost_before) || 0, saving: num(p.saving), missing: Number(p.missing_days) || 0
   };
 }
@@ -655,7 +744,7 @@ function problemOut(p: VRow) {
 async function listOf(V: ValueLib, owner: Owner, platform: string, account: string, body: any, nowMs: number) {
   const rows: VRow[] = await getAll('value_problems?' + ownerFilter(owner) + accountFilter(platform, account) + '&select=' + PROBLEM_COLS +
     '&order=alerted_at.desc,id.desc', LIST_MAX);
-  const problems: any[] = rows.map(problemOut);
+  const problems: any[] = rows.map((p) => problemOut(V, p));
   const since = validDay(body && body.since) ? body.since : null, until = validDay(body && body.until) ? body.until : null;
   const nowIso = new Date(nowMs).toISOString();
   if (since && until && since <= until && V._.shiftKey(since, PERIOD_DAYS) >= until) {
@@ -723,15 +812,15 @@ export async function handleValue(action: string, body: any, userId: string, ori
   if (action === 'value.sync') {
     const x = cleanSync(body, eng.V, nowMs);
     if (!x) return reply(400, { error: 'input' }, origin);
-    if (consent) {
+    if (consent && !x.stale) {
       const acs = await eng.settingsOf(owner, acc.platform, acc.id, x.currency);
       const target = acs && Number(acs.roasTarget) > 0 ? Number(acs.roasTarget) : null;
       await recordAccount(eng.V, {
         owner, platform: acc.platform, account: acc.id, tz: x.tz, currency: x.currency, target, settings: acs || {}, ads: x.ads, urgent: x.urgent,
         actions: x.actions, window: x.window, spent: x.spent, shares: x.shares, source: 'app', nowMs
       });
-      track = await trackAccount(userId, owner, acc.platform, acc.id, body, x.tz);
     }
+    if (consent) track = await trackAccount(userId, owner, acc.platform, acc.id, body, x.tz);
   }
   return reply(200, { consent, track, ...(await listOf(eng.V, owner, acc.platform, acc.id, body, nowMs)) }, origin);
 }

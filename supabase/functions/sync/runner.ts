@@ -23,7 +23,7 @@
 import { GRAPH, SITE, MAIL_REPLY_TO, db, rpc, esc, sendEmail, mailHtml, unsubHeaders } from './lib.ts';
 import { seal, unseal, sealedAad, stopUrl, accountName, daysText, hourText } from './digest.ts';
 import { joinReminders } from './join.ts';
-import { adOf, daysOf, dropTrack, liveProblems, notifyProblems, ownerOf, problemAlertIds, recordAccount, valueConsent, type Owner, type VAction, type VAd, type VRow } from './value.ts';
+import { adOf, alertAdIds, daysOf, dropTrack, goneBefore, liveProblems, logDone, neededTo, notifyProblems, ownerOf, recordAccount, valueConsent, type Hot, type Owner, type VAction, type VAd, type VDay, type VRow } from './value.ts';
 // ربط المتجر (المرحلة ٤ — ٢٩ نوفمبر ٢٠٢٦): الحساب بيتقري بربط متجر المستخدم عضو فيه، والصلاحية الشخصية احتياط (checkMetaAccount وcheckSnapAccount)
 import { connOf, digestStoreFor, dropLink, linkCall, metaToken as storeMetaToken, touch } from './connect.ts';
 
@@ -362,7 +362,7 @@ export async function valueEngine() {
 // alive = مفاتيح (العيلة|العنصر) للتنبيهات «المهمة» — مبتتبعتش، بس بتقول إن المشكلة لسه قائمة (resolveNow)
 function alertKey(a: any): string { return familyOf(String(a.code || 'other')) + '|' + String(a.adId || a.objectId || ''); }
 // export للاختبارات (tests/sync-test.ts — بالمحرك الحقيقي)
-export function urgentAlerts(accountId: string, acct: Acct, cands: any[], target: Target, sens: Sens = null): { urgent: any[]; alive: Record<string, boolean> } {
+export function urgentAlerts(accountId: string, acct: Acct, cands: any[], target: Target, sens: Sens = null): { urgent: any[]; alive: Record<string, boolean>; problems: Hot[] } {
   return analyzeUrgent('meta:' + accountId, {
     label: 'Meta — ' + (acct.name || accountId), currency: acct.currency || null, timeZone: acct.timezone_name || null,
     metaAccountStatus: acct.account_status != null ? Number(acct.account_status) : null,
@@ -370,8 +370,8 @@ export function urgentAlerts(accountId: string, acct: Acct, cands: any[], target
     spendCap: Number(acct.spend_cap) || 0, amountSpent: Number(acct.amount_spent) || 0
   }, cands, target, sens);
 }
-// info = بيانات الحساب زي ما الأداة بتديها للمحرك (ui.js accountsMeta)
-function analyzeUrgent(source: string, info: Record<string, unknown>, cands: any[], target: Target, sens: Sens): { urgent: any[]; alive: Record<string, boolean> } {
+// info = بيانات الحساب زي ما الأداة بتديها للمحرك (ui.js accountsMeta). problems = الإعلانات اللي عليها مشكلة لسجل «ما حققته» (js/value.js problemsOf)
+function analyzeUrgent(source: string, info: Record<string, unknown>, cands: any[], target: Target, sens: Sens): { urgent: any[]; alive: Record<string, boolean>; problems: Hot[] } {
   const custom = Object.assign({}, sens || {}, target ? { roasTarget: target.roas } : {});
   const res = g.PauseProofAlerts.analyze(cands, { [source]: info }, custom, alertFmt());
   const alive: Record<string, boolean> = {};
@@ -380,7 +380,7 @@ function analyzeUrgent(source: string, info: Record<string, unknown>, cands: any
     // إعلانات المجموعة الإعلانية اللي اتدمجت في تنبيه واحد (alerts.js mergeBySet): مشكلتها لسه قايمة — من غيرها كانت هتتقال «حُلّت»
     (a.setMerged || []).forEach((id: string) => { alive[familyOf(String(a.code || 'other')) + '|' + id] = true; });
   });
-  return { urgent: res.alerts.filter((a: any) => a.level === 'critical' && !a.minor), alive };
+  return { urgent: res.alerts.filter((a: any) => a.level === 'critical' && !a.minor), alive, problems: g.PauseProofValue ? g.PauseProofValue.problemsOf(res.byAd, cands) : [] };
 }
 function alertFmt() {
   // int بفاصل الآلاف زي الأداة والكروت (fmtNum — التدقيق الشامل ١٥ نوفمبر ٢٠٢٦، ١٠٦)
@@ -592,22 +592,22 @@ async function brokenLinks(cands: any[]): Promise<any[]> {
 }
 // كل التنبيهات العاجلة للحساب: محرك الأداة + البيانات الزيادة. التعديل الكبير على عنصر عليه «أكبر مصدر وقف» منكررهوش
 // alive = المشاكل اللي لسه ظاهرة «مهم» (مبتتبعتش)، وfailed = مصادر البيانات اللي فشلت في الفحص ده (resolveNow)
-async function allUrgent(accountId: string, acct: Acct, cands: any[], editsSince: number, target: Target, sens: Sens = null): Promise<{ urgent: any[]; alive: Record<string, boolean>; failed: Failed }> {
+async function allUrgent(accountId: string, acct: Acct, cands: any[], editsSince: number, target: Target, sens: Sens = null): Promise<{ urgent: any[]; alive: Record<string, boolean>; problems: Hot[]; failed: Failed }> {
   const ex = await extraAlerts(accountId, acct, cands, editsSince), extra = ex.alerts;
   const ua = urgentAlerts(accountId, acct, cands, target, sens);
   const base = ua.urgent;
   const stopped: Record<string, boolean> = {};
   base.forEach((a: any) => { if (a.code === 'top-stopped') stopped[String(a.adId || String(a.objectId || '').replace(/^c:/, ''))] = true; });
-  return { urgent: base.concat(extra.filter((a: any) => !(a.code === 'big-edit' && stopped[String(a.objectId || '').split('@')[0]]))), alive: ua.alive, failed: ex.failed };
+  return { urgent: base.concat(extra.filter((a: any) => !(a.code === 'big-edit' && stopped[String(a.objectId || '').split('@')[0]]))), alive: ua.alive, problems: ua.problems, failed: ex.failed };
 }
 
 // ---------- «ما حققته» على الخادم (value.ts — تصميم ٦ ديسمبر ٢٠٢٦) ----------
 // الفحص العاجل للبريد بيسجّل المشكلات اللي رصدها (قرار صاحب المنتج: «خادم البريد يسجّل المشكلات») — رصد خادم ('server') بيبقى «بريد» لما
 // الرسالة تتبعت (valueNotified تحت). بنفس الإعلانات وبنفس الإعدادات اللي التنبيه اتحكم بيها (eff)، ولصاحب الموافقة الجديدة بس (prefs.valueAck3).
 // spenders = الإعلانات اللي صرفت في نافذة الأرقام من أرقام المنصة الخام (مش من الكروت: إعلان اتمسح ممكن ميتجابش برقمه) — إعلان مشكلة مش فيهم
-// مصرفش في النافذة (أيام صفر)، وnull = منعرفش (منفترضش صفر). فشله ميوقفش البريد
+// مصرفش في النافذة (أيام صفر)، وnull = منعرفش (منفترضش صفر). problems = الإعلانات اللي عليها مشكلة دلوقتي (analyzeUrgent). فشله ميوقفش البريد
 async function valueRecord(user: string, platform: string, account: string, prefStore: string | null | undefined, tz: string, currency: string | null,
-  cands: any[], spenders: string[] | null, urgent: any[], eff: { target: Target; sens: Sens }): Promise<void> {
+  cands: any[], spenders: string[] | null, problems: Hot[], eff: { target: Target; sens: Sens }): Promise<void> {
   try {
     if (!g.PauseProofValue || !(await valueConsent(user))) return;
     const owner = await ownerOf(user, platform, account, prefStore);
@@ -619,7 +619,7 @@ async function valueRecord(user: string, platform: string, account: string, pref
     const spent: Record<string, true> = {};
     (spenders || []).forEach((id) => { spent[String(id)] = true; });
     await recordAccount(g.PauseProofValue, {
-      owner, platform, account, tz, currency, target: eff.target ? eff.target.roas : null, settings: eff.sens || {}, ads, urgent,
+      owner, platform, account, tz, currency, target: eff.target ? eff.target.roas : null, settings: eff.sens || {}, ads, urgent: problems,
       actions: null, window, spent: window ? spent : null, shares: null, source: 'server', nowMs: Date.now()
     });
   } catch (e) {
@@ -632,7 +632,7 @@ async function valueNotified(user: string, rows: any[], accts: DAcct[], sentIso:
     if (!(await valueConsent(user))) return;
     for (const x of rows) {
       const sec = (x && x.payload) || {};
-      const ids = problemAlertIds((sec.fresh || []).concat((sec.remind || []).map((r: any) => r && r.a)));
+      const ids = alertAdIds((sec.fresh || []).concat((sec.remind || []).map((r: any) => r && r.a)));
       if (!ids.length) continue;
       const a = accts.find((y) => y.platform === x.platform && y.account_id === x.account_id);
       const owner = await ownerOf(user, x.platform, x.account_id, a ? a.store_id : null);
@@ -1341,7 +1341,7 @@ async function checkMetaAccount(s: Settings, a: DAcct, us: Record<string, unknow
       // «ما حققته»: اللي صرف في النافذة من أرقام Meta الخام (إعلان اتمسح ومتجابش برقمه لسه منهم)
       const cx = CAND_CTX.get(cands);
       await valueRecord(user, 'meta', account, a.store_id, tzA, acct.currency || null, cands,
-        cx ? Object.keys(cx.insights).filter((id) => cx.insights[id].some((r: any) => g.num(r.spend) > 0)) : null, all.urgent, eff);
+        cx ? Object.keys(cx.insights).filter((id) => cx.insights[id].some((r: any) => g.num(r.spend) > 0)) : null, all.problems, eff);
     }
     res.keep = keep;
     res.sentRows = sentRows;
@@ -1392,9 +1392,10 @@ async function snapCall(ctx: SnapCtx, call: Record<string, unknown>): Promise<{ 
   return { ok: j.status === 200, auth: false, data: j.data };
 }
 // نفس خطوات loadSnapchatAdsForAccount في js/snapchat.js من غير الواجهة. needPeriod = الملخص محتاج أرقام الفترة نفسها (من غيرها
-// periodOf بيرجّع أرقام الأسبوع). أرقام الأسبوع فشلت = null (منحكمش على حاجة — زي Meta)
-async function snapCandidates(ctx: SnapCtx, tz: string, period: Record<string, unknown>, needPeriod = false): Promise<{ cands: any[] | null; account: any; auth: boolean }> {
-  const r = await snapCall(ctx, { action: 'ads', adAccountId: ctx.account, clientTz: tz, period });
+// periodOf بيرجّع أرقام الأسبوع). أرقام الأسبوع فشلت = null (منحكمش على حاجة — زي Meta). keepAds = إعلانات لازم ترجع حتى لو متوقفة ومن غير أرقام
+// (إعلانات مشكلات «ما حققته» — valueReadSnap)
+async function snapCandidates(ctx: SnapCtx, tz: string, period: Record<string, unknown>, needPeriod = false, keepAds: string[] = []): Promise<{ cands: any[] | null; account: any; auth: boolean }> {
+  const r = await snapCall(ctx, { action: 'ads', adAccountId: ctx.account, clientTz: tz, period, ...(keepAds.length ? { keepAds } : {}) });
   if (!r.ok || !r.data) return { cands: null, account: null, auth: r.auth };
   const p = r.data;
   // الفترة اللي رجعت لازم تبقى اللي اتطلبت بالظبط — زي الأداة (js/snapchat.js: «تعذّر تحميل الفترة»)، مش أرقام فترة تانية في البريد
@@ -1445,7 +1446,7 @@ export async function snapEdits(ctx: SnapCtx, cands: any[], tz: string): Promise
 }
 // تنبيهات Snapchat العاجلة: المحرك (ui.js accountsMeta لحساب غير Meta) + الروابط المعطّلة. تنبيهات الموقع (Meta بس) والتعديل
 // الكبير (من سجل Meta) مش هنا لسه
-async function snapUrgent(account: string, name: string, tz: string, cur: string | null, cands: any[], target: Target, sens: Sens): Promise<{ urgent: any[]; alive: Record<string, boolean>; failed: Failed }> {
+async function snapUrgent(account: string, name: string, tz: string, cur: string | null, cands: any[], target: Target, sens: Sens): Promise<{ urgent: any[]; alive: Record<string, boolean>; problems: Hot[]; failed: Failed }> {
   const ua = analyzeUrgent('snapchat:' + account, { label: 'Snapchat — ' + name, currency: cur, timeZone: tz, metaAccountStatus: null, spendCapReached: false,
     spendCap: 0, amountSpent: 0 }, cands, target, sens);
   const failed: Failed = { site: false, edits: false, links: false };
@@ -1454,7 +1455,7 @@ async function snapUrgent(account: string, name: string, tz: string, cur: string
     failed.links = true;
     console.error('extra alerts links', String((e as Error).message || e).slice(0, 160));
   }
-  return { urgent: ua.urgent.concat(links), alive: ua.alive, failed };
+  return { urgent: ua.urgent.concat(links), alive: ua.alive, problems: ua.problems, failed };
 }
 // «التكلفة مقابل الحد الذي حددته» زي الأداة (ui.js costLines: costAds + periodOf) — إعلانات الحساب بأرقام فترة الملخص
 function snapCostLine(cands: any[], sens: Sens, since: string, until: string): string | null {
@@ -1546,7 +1547,7 @@ async function checkSnapAccount(s: Settings, a: DAcct, us: Record<string, unknow
     const su = await snapUrgent(account, res.name, tz, cur, cands, eff.target, eff.sens);
     urgentPass(res, su, marks, keep, sentRows);
     // «ما حققته»: من غير «مين صرف» (منعرفش لسه إن قائمة Snapchat فيها الإعلان المتمسح — مفيش أيام صفر بالافتراض)
-    await valueRecord(user, 'snapchat', account, a.store_id, tz, cur, cands, null, su.urgent, eff);
+    await valueRecord(user, 'snapchat', account, a.store_id, tz, cur, cands, null, su.problems, eff);
   }
   res.keep = keep;
   res.sentRows = sentRows;
@@ -1951,9 +1952,8 @@ export async function assemble(users: Settings[], ensureEngine: () => Promise<vo
 // كل حساب اتفتح في Ads Center بعد الموافقة الجديدة (value.ts trackAccount) بيتقري مرة في اليوم بعد ما يومه يخلص بتوقيته، في الوقت اللي فاضل
 // من التشغيل بعد البريد (البريد أهم في وقته): الأرقام (نافذة الكروت + أيام أقدم لإعلانات المشكلات)، والمحرك بيحكم «الآن»، وسجل التعديلات من أقدم
 // تنبيه لسه من غير تصرّف، والتسجيل (value.ts recordAccount — المرجع للأيام المقفولة). حساب المتجر اللي بيتابعه أكتر من عضو = قراءة واحدة للسجل
-// VALUE_LEGACY_DAYS: المشكلات المنقولة من السجل القديم بتتحسب تاني من أرقام المنصة لحد ١٢٠ يوم لورا (التصميم: «من تاريخ بدايتك مع Ads Center»)
-const VALUE_CLAIM_SECS = 180, VALUE_RETRY_MS = 3600000, VALUE_BACK_DAYS = 40, VALUE_LEGACY_DAYS = 120, VALUE_STREAK_DAYS = 7, VALUE_ACTION_DAYS = 30, VALUE_AD_CHUNK = 50,
-  VALUE_SHARE_DAYS = 10;
+// VALUE_SNAP_ADS: حد الإعلانات في طلب أيام Snapchat (api/snapchat-ads-fetch.js action=daily)
+const VALUE_CLAIM_SECS = 180, VALUE_RETRY_MS = 3600000, VALUE_STREAK_DAYS = 7, VALUE_ACTION_DAYS = 30, VALUE_AD_CHUNK = 50, VALUE_SHARE_DAYS = 10, VALUE_SNAP_ADS = 200;
 type VAcct = { user_id: string; platform: string; account_id: string; store_id: string | null; tz: string | null; read_on: string | null };
 // القراءة الجاية: الساعة ١ الصبح بتوقيت الحساب اليوم اللي بعده (اليوم اللي قبلها خلص)
 function valueNext(tz: string): string { return new Date(Date.now() + (25 - localParts(tz).hour) * 3600000).toISOString(); }
@@ -1973,35 +1973,34 @@ function windowOf(cands: any[], tz: string): { from: string; to: string } {
   const dates: string[] = (cands[0] && cands[0].dailyDates) || g.last7Days(g.todayKeyInTz(tz)).map((d: any) => d.key);
   return { from: dates[0], to: dates[dates.length - 1] };
 }
-// الأيام الأقدم من نافذة الكروت لإعلانات المشكلات الشغّالة: من ٣ قبل البداية (و٧ زيادة لورا لو اليوم اللي قبل البداية مش معروف — البداية الحقيقية
-// ممكن تبقى أقدم) لحد اليوم اللي قبل النافذة، وبحد ٤٠ يوم لورا. بس لو فيها يوم ناقص أو لسه مش مقفول — فبتتقري كل يوم لحد ما تتقفل، حتى لو قراءة
-// يوم فاتت. طلب Meta لإعلاناتها بس وبكل الحالات (المؤرشف والمتمسح بيختفوا من غيرها — meta.js scopeToCampaigns)، ٧ أيام في الطلب. نفس تحويل
-// الأداة (transformRealAd) بإعلانه: إعلان مقدرناش نجيبه أيامه القديمة بتفضل ناقصة (مبنخمّنهاش). اليوم اللي مفيهوش صف = مصرفش (طلبنا الإعلان ده
-// بالذات بكل حالاته)
-async function valueOlderMeta(account: string, cur: string | null, cands: any[], live: VRow[], ads: Record<string, VAd>, hasSales: boolean,
-  win: { from: string; to: string }, today: string, spent: Record<string, true> | null): Promise<void> {
-  const cx = CAND_CTX.get(cands);
-  if (!cx || !live.length) return;
-  const hi = g.shiftKey(win.from, -1), floor = g.shiftKey(today, -VALUE_BACK_DAYS), floorLegacy = g.shiftKey(today, -VALUE_LEGACY_DAYS);
-  const low = live.some((p) => p.legacy) ? floorLegacy : floor;
-  if (hi < low) return;
-  const stored = await daysOf(live.map((p) => p.id), low, hi);
-  const want: Record<string, string> = {};
+// الأيام الأقدم من نافذة الكروت اللي مشكلات الحساب الشغّالة لسه محتاجاها: كل إعلان من أنهي يوم (want)، وhi = اليوم اللي قبل النافذة. من ٣ قبل البداية
+// (و٧ زيادة لورا لو اليوم اللي قبل البداية مش معروف — البداية الحقيقية ممكن تبقى أقدم) لحد آخر يوم محتاجينه
+// (value.ts neededTo)، وبحد value.ts goneBefore لورا (٤٠ يوم، والمنقولة من السجل القديم ١٢٠). بس لو فيها يوم ناقص أو لسه مش مقفول — فبتتقري كل يوم
+// لحد ما تتقفل، حتى لو قراءة يوم فاتت
+async function valueWanted(live: VRow[], win: { from: string; to: string }, today: string): Promise<{ want: Record<string, string>; hi: string } | null> {
+  const V = g.PauseProofValue, hi = g.shiftKey(win.from, -1), floorOf = (p: VRow) => goneBefore(V, !!p.legacy, today), low = live.map(floorOf).sort()[0];
+  if (!low || hi < low) return null;
+  const stored = await daysOf(live.map((p) => p.id), low, hi), want: Record<string, string> = {};
   live.forEach((p) => {
     const have: Record<string, { settled: boolean }> = {};
     (stored[p.id] || []).forEach((d) => { have[d.day] = d; });
     // اليوم اللي قبل البداية جوّه نافذة الكروت = معروف (أرقامه جاية دلوقتي)؛ قبلها = معروف لو محفوظ
     const before = g.shiftKey(p.started_on, -1), edge = before < win.from && !have[before];
-    let from = g.shiftKey(p.started_on, -3 - (edge ? VALUE_STREAK_DAYS : 0));
-    const pFloor = p.legacy ? floorLegacy : floor;
-    if (from < pFloor) from = pFloor;
-    for (let k = from; k <= hi; k = g.shiftKey(k, 1)) {
+    const from = [g.shiftKey(p.started_on, -3 - (edge ? VALUE_STREAK_DAYS : 0)), floorOf(p)].sort()[1], last = [neededTo(V, p, today), hi].sort()[0];
+    for (let k = from; k <= last; k = g.shiftKey(k, 1)) {
       if (!have[k] || !have[k].settled) { want[p.ad_id] = want[p.ad_id] && want[p.ad_id] < from ? want[p.ad_id] : from; break; }
     }
   });
-  const ids = Object.keys(want);
-  if (!ids.length) return;
-  const lo = ids.map((id) => want[id]).sort()[0];
+  return Object.keys(want).length ? { want, hi } : null;
+}
+// أيام Meta الأقدم (valueWanted): طلب لإعلاناتها بس وبكل الحالات (المؤرشف والمتمسح بيختفوا من غيرها — meta.js scopeToCampaigns)، ٧ أيام في الطلب. نفس
+// تحويل الأداة (transformRealAd) بإعلانه: إعلان مقدرناش نجيبه أيامه القديمة بتفضل ناقصة (مبنخمّنهاش). اليوم اللي مفيهوش صف = مصرفش (طلبنا الإعلان ده
+// بالذات بكل حالاته)
+async function valueOlderMeta(account: string, cur: string | null, cands: any[], live: VRow[], ads: Record<string, VAd>, hasSales: boolean,
+  win: { from: string; to: string }, today: string, spent: Record<string, true> | null): Promise<void> {
+  const cx = CAND_CTX.get(cands), w = cx ? await valueWanted(live, win, today) : null;
+  if (!cx || !w) return;
+  const { want, hi } = w, ids = Object.keys(want), lo = ids.map((id) => want[id]).sort()[0];
   const byId: Record<string, any> = { ...cx.byId }, missing = ids.filter((id) => !byId[id]);
   if (missing.length && cx.fields) {
     await new Promise<void>((resolve) => g.fetchMetaAdsByIds(missing, cx.fields, (extra: any[]) => { extra.forEach((ad: any) => { if (ad && ad.id) byId[ad.id] = ad; }); resolve(); }));
@@ -2031,6 +2030,28 @@ async function valueOlderMeta(account: string, cur: string | null, cands: any[],
     const winDays = cur0 ? cur0.days : (spent && !spent[id] ? g.last7Days(today).map((d: any) => ({ day: d.key, spend: 0, results: 0, sales: 0 })) : []);
     ads[id] = { ...(cur0 || older), days: older.days.filter((d) => d.day < win.from).concat(winDays) };
   });
+}
+// أيام Snapchat الأقدم (valueWanted): أرقام الحساب يوم بيوم مقسومة بالإعلان، بنافذة «الأقرب للمتجر» زي الكروت (api/snapchat-ads-fetch.js action=daily)،
+// ٢٨ يوم في الطلب زي أرقام الفترة. النتيجة بتعريف كارت الإعلان (js/snapchat.js transformSnapchatAds): إعلان الشراء = مشترياته وقيمتها، وغيره = السوايب من غير مبيعات.
+// إعلان مش في الكروت (اتمسح من Snapchat — المتوقف بيرجع بـ keepAds) أيامه بتفضل ناقصة، ويوم من غير صف لإعلان موجود = مصرفش. طلب فشل، أو الوقت قرّب
+// يخلص، أو الـ Worker لسه قبل التحديث (من غير orders) = الأيام زي ما هي لحد القراءة الجاية
+async function valueOlderSnap(ctx: SnapCtx, tz: string, cands: any[], live: VRow[], ads: Record<string, VAd>, win: { from: string; to: string }, today: string): Promise<void> {
+  const w = await valueWanted(live, win, today), ids = w ? Object.keys(w.want).filter((id) => ads[id]).slice(0, VALUE_SNAP_ADS) : [];
+  if (!w || !ids.length) return;
+  const buys: Record<string, boolean> = {}, rows: Record<string, VDay[]> = {};
+  cands.forEach((c) => { buys[String(c.nativeId)] = c.resultKey === 'purchase'; });
+  for (let s = ids.map((id) => w.want[id]).sort()[0]; s <= w.hi; s = g.shiftKey(s, 28)) {
+    if (runDeadline && Date.now() > runDeadline - 30000) return;
+    const e = g.shiftKey(s, 27) < w.hi ? g.shiftKey(s, 27) : w.hi;
+    const r = await snapCall(ctx, { action: 'daily', adAccountId: ctx.account, clientTz: tz, adIds: ids, since: s, until: e }), d = r.ok ? r.data : null;
+    if (!d || !d.spend || !d.sales || !d.orders || !d.swipes) return;
+    ids.forEach((id) => {
+      const v = (m: any, k: string) => Number((m[id] || {})[k]) || 0;
+      rows[id] = rows[id] || [];
+      for (let k = s; k <= e; k = g.shiftKey(k, 1)) rows[id].push({ day: k, spend: v(d.spend, k), results: Math.round(v(buys[id] ? d.orders : d.swipes, k)), sales: buys[id] ? v(d.sales, k) : 0 });
+    });
+  }
+  ids.forEach((id) => { ads[id] = { ...ads[id], days: rows[id].concat(ads[id].days) }; });
 }
 // نصيب يوم التصرّف اللي قبل التصرّف، من إنفاق ساعاته (التصميم المعتمد: «يوم التصرّف يُقسم بأرقام الساعات من المنصة إن توفرت»): خفض ميزانية أو تعديل
 // والإعلان كمّل صرف باقي اليوم — الباقي ده بعد التصرّف، مش «ضاع قبله». الإيقاف مش محتاج (مفيش إنفاق بعده). مرة واحدة لكل مشكلة بعد ما يوم تصرّفها
@@ -2066,10 +2087,11 @@ async function valueSharesMeta(account: string, tz: string, live: VRow[], today:
   }
   return Object.keys(out).length ? out : null;
 }
-// سجل تعديلات Meta من أقدم تنبيه لسه من غير تصرّف (بحد ٣٠ يوم)، أو من امبارح لو مفيش. Meta بترجّع السجل من اليوم اللي بنطلبه (metaActivities
-// بيطلب من قبله بيوم عشان فرق التوقيت) — since = بداية اللي اتطلب فعلاً. فشل أو سجل ناقص = null (مفيش حكم بتصرّف ولا بنهاية النهارده)
+// سجل تعديلات Meta من أقدم مشكلة لسه محتاجاه (value.ts logDone): من تنبيهها، أو من آخر مراجعة للسجل (log_until)، بحد ٣٠ يوم، أو من امبارح لو مفيش.
+// Meta بترجّع السجل من اليوم اللي بنطلبه (metaActivities بيطلب من قبله بيوم عشان فرق التوقيت) — since = بداية اللي اتطلب فعلاً. فشل أو سجل ناقص = null
+// (مفيش حكم بتصرّف ولا بنهاية النهارده)
 async function valueActionsMeta(account: string, tz: string, live: VRow[]): Promise<{ since: string; list: VAction[] } | null> {
-  const open = live.filter((p) => !p.handled_at).map((p) => Date.parse(p.alerted_at)).filter((t) => isFinite(t));
+  const open = live.filter((p) => !logDone(g.PauseProofValue, p)).map((p) => Math.max(Date.parse(p.alerted_at) || 0, Date.parse(p.log_until || '') || 0)).filter((t) => t > 0);
   const sinceMs = Math.max(Date.now() - VALUE_ACTION_DAYS * 86400000, open.length ? Math.min(...open) : Date.now() - 86400000);
   const sinceKey = g.DX._.keyInTz(new Date(sinceMs).toISOString(), tz) || new Date(sinceMs).toISOString().slice(0, 10);
   const acts = await g.metaActivities(account, sinceKey).catch(() => null);
@@ -2078,11 +2100,11 @@ async function valueActionsMeta(account: string, tz: string, live: VRow[]): Prom
     .map((x: any) => ({ level: x.level, id: String(x.id), kind: x.kind, time: String(x.time), from: x.from != null ? Number(x.from) : null, to: x.to != null ? Number(x.to) : null }));
   return { since: new Date(Date.parse(sinceKey + 'T00:00:00Z') - 86400000).toISOString(), list };
 }
-// سجل تعديلات Snapchat لعناصر المشكلات اللي لسه من غير تصرّف (الإعلان ومجموعته وحملته — حتى المتوقف: وسوم الكروت بتجيب الشغّالة بس)، دفعات
+// سجل تعديلات Snapchat لعناصر المشكلات اللي لسه محتاجاه (value.ts logDone — الإعلان ومجموعته وحملته، حتى المتوقف: وسوم الكروت بتجيب الشغّالة بس)، دفعات
 // ٢٠ زي snapEdits. Snapchat بترجّع آخر ٥٠ تغيير لكل عنصر: عنصر رجع ٥٠ = سجله ممكن يكون مقطوع قبل أقدمهم، فـ since من هناك. أي دفعة فشلت أو
 // عنصر سجله موصلش = null
 async function valueActionsSnap(ctx: SnapCtx, tz: string, live: VRow[]): Promise<{ since: string; list: VAction[] } | null> {
-  const open = live.filter((p) => !p.handled_at);
+  const open = live.filter((p) => !logDone(g.PauseProofValue, p));
   if (!open.length) return { since: new Date(Date.now() - 86400000).toISOString(), list: [] };
   const objs: { level: string; id: string }[] = [], seen: Record<string, true> = {};
   open.forEach((p) => {
@@ -2125,7 +2147,7 @@ async function valueReadMeta(a: VAcct, owner: Owner): Promise<string> {
     if (!cands) { await valueDone(a, retryLater()); return 'retry'; }
     const us = await userSettingsOf(owner.user, 'meta', account, owner.store);
     const eff = effectiveFor(us, 'meta', cur, account);
-    const urgent = urgentAlerts(account, acct, cands, eff.target, eff.sens).urgent;
+    const urgent = urgentAlerts(account, acct, cands, eff.target, eff.sens).problems;
     const hasSales = salesAccount(cands), ads: Record<string, VAd> = {};
     cands.forEach((c) => { const ad = adOf(c, hasSales); if (ad) ads[ad.adId] = ad; });
     const win = windowOf(cands, tz), spenders = metaSpenders(cands), spent: Record<string, true> | null = spenders ? {} : null;
@@ -2155,8 +2177,9 @@ async function valueReadSnap(a: VAcct, owner: Owner): Promise<string> {
     await valueDone(a, { status: 'error', error: 'decrypt failed', ...retryLater() });
     return 'decrypt-failed';
   }
-  const ctx: SnapCtx = { user, account, sealed };
-  const w = await snapCandidates(ctx, a.tz || 'UTC', { preset: 'last7' });
+  const ctx: SnapCtx = { user, account, sealed }, live = await liveProblems(owner, 'snapchat', account);
+  // وإعلانات المشكلات اللي وقفت كمان (كروت Snapchat الشغّالة أو اللي ليها أرقام في الأسبوع بس): أيامها صفر بجد، ونوع نتيجتها لأيامها الأقدم
+  const w = await snapCandidates(ctx, a.tz || 'UTC', { preset: 'last7' }, false, [...new Set(live.map((p) => p.ad_id))].slice(0, 500));
   if (w.auth) {
     await rpc('vault_sealed_mark_error', { p_user: user, p_platform: 'snapchat', p_account: account, p_error: 'snapchat rejected stored access' });
     await valueDone(a, { status: 'lost', error: 'snapchat rejected stored access' });
@@ -2168,11 +2191,11 @@ async function valueReadSnap(a: VAcct, owner: Owner): Promise<string> {
   const eff = effectiveFor(us, 'snapchat', cur, account);
   // المحرك بس (من غير فحص الروابط — مش من مشكلات «ما حققته»)
   const urgent = analyzeUrgent('snapchat:' + account, { label: 'Snapchat — ' + (info.name || account), currency: cur, timeZone: tz, metaAccountStatus: null,
-    spendCapReached: false, spendCap: 0, amountSpent: 0 }, cands, eff.target, eff.sens).urgent;
+    spendCapReached: false, spendCap: 0, amountSpent: 0 }, cands, eff.target, eff.sens).problems;
   const hasSales = salesAccount(cands), ads: Record<string, VAd> = {};
   cands.forEach((c) => { const ad = adOf(c, hasSales); if (ad) ads[ad.adId] = ad; });
-  const live = await liveProblems(owner, 'snapchat', account);
   const actions = await valueActionsSnap(ctx, tz, live);
+  await valueOlderSnap(ctx, tz, cands, live, ads, windowOf(cands, tz), today);
   // من غير «مين صرف» (منعرفش لسه إن قائمة Snapchat فيها الإعلان المتمسح — مفيش أيام صفر بالافتراض)
   await recordAccount(g.PauseProofValue, {
     owner, platform: 'snapchat', account, tz, currency: cur, target: eff.target ? eff.target.roas : null, settings: eff.sens || {}, ads, urgent, actions,

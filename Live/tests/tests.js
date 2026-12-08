@@ -732,13 +732,18 @@
         if (/\/stats/.test(u)) return json({ timeseries_stats: [{ timeseries_stat: withAds(['live']) }], total_stats: [{ total_stat: withAds(['live']) }] });
         return json({});
       };
-      var out = null;
+      var out = null, mod = null;
       var res = { setHeader: function () {}, status: function () { return this; }, json: function (b) { out = b; return this; }, end: function () {} };
       return import('/api/snapchat-ads-fetch.js').then(function (m) {
+        mod = m;
         return m.default({ method: 'POST', headers: {}, body: { accessToken: 't', action: 'ads', adAccountId: 'acc1' } }, res);
       }).then(function () {
-        window.fetch = realFetch;
         eq(out.ads.map(function (a) { return a.id; }), ['live', 'old'], 'the stopped ad with store orders stays; all-zero and absent ones are dropped');
+        // القراءة اليومية لسجل «ما حققته» (runner.ts valueReadSnap): إعلان مشكلة اتوقف ومن غير أرقام لازم يرجع بحالته
+        return mod.default({ method: 'POST', headers: {}, body: { accessToken: 't', action: 'ads', adAccountId: 'acc1', keepAds: ['gone', 'bad id/..', 7, null] } }, res);
+      }).then(function () {
+        window.fetch = realFetch;
+        eq(out.ads.map(function (a) { return a.id; }), ['live', 'old', 'gone'], 'the ads of recorded problems stay even when stopped with no numbers; anything not shaped like an id is ignored');
       }, function (e) { window.fetch = realFetch; throw e; });
     });
 
@@ -4470,16 +4475,17 @@
       }, function (e) { window.fetch = realFetch; throw e; });
     });
     // لوحة «قيمة الأداة» (قرار صاحب المنتج ٢٥ أكتوبر ٢٠٢٦): ما كان الإعلان بيصرفه في اليوم قبل التنبيه، لما الأيام دي أقدم من أسبوع الكروت
-    testAsync('Snapchat: إنفاق إعلانات محددة يوم بيوم بتوقيت الحساب (طلب واحد للحساب)، والنطاق لحد ٣١ يوم', function () {
-      var realFetch = window.fetch, asked = [];
+    testAsync('Snapchat: إنفاق إعلانات محددة يوم بيوم بتوقيت الحساب (طلب واحد للحساب) بنوافذ الكروت، والنطاق لحد ٣١ يوم', function () {
+      var realFetch = window.fetch, asked = [], echo = '7_DAY';
       var json = function (obj) { return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve(obj); } }); };
       window.fetch = function (url) {
         var raw = String(url), u = decodeURIComponent(raw);
         asked.push(u);
         if (/\/adaccounts\/[^/?]+$/.test(raw)) return json({ adaccounts: [{ adaccount: { id: 'acc1', timezone: 'Asia/Riyadh', currency: 'SAR' } }] });
         if (/\/stats\?/.test(u)) return json({ timeseries_stats: [{ timeseries_stat: { breakdown_stats: { ad: [
-          { id: 'a1', timeseries: [{ start_time: '2026-10-10T00:00:00.000+03:00', stats: { spend: 30000000, conversion_purchases_value: 12000000 } }, { start_time: '2026-10-11T00:00:00.000+03:00', stats: { spend: 0 } }] },
-          { id: 'other', timeseries: [{ start_time: '2026-10-10T00:00:00.000+03:00', stats: { spend: 99000000 } }] }] } } }] });
+          { id: 'a1', timeseries: [{ start_time: '2026-10-10T00:00:00.000+03:00', stats: { spend: 30000000, swipes: 41, conversion_purchases: 2, conversion_purchases_value: 12000000 } },
+            { start_time: '2026-10-11T00:00:00.000+03:00', stats: { spend: 0 } }] },
+          { id: 'other', timeseries: [{ start_time: '2026-10-10T00:00:00.000+03:00', stats: { spend: 99000000 } }] }] }, swipe_up_attribution_window: echo, view_attribution_window: 'none' } }] });
         return json({});
       };
       var out = null, code = 200;
@@ -4491,10 +4497,17 @@
         return call(m, { adAccountId: 'acc1', adIds: ['a1', 'gone'], since: '2026-10-10', until: '2026-10-11' });
       }).then(function () {
         // والمبيعات كمان (لوحة «ما حققته» بثلاثة أرقام — ٢٦ نوفمبر ٢٠٢٦: خسارة «المبيعات أقل من الإنفاق»)، بنافذة «الأقرب للمتجر» زي الكروت
-        eq(out, { spend: { a1: { '2026-10-10': 30, '2026-10-11': 0 } }, sales: { a1: { '2026-10-10': 12, '2026-10-11': 0 } } }, 'only the ads asked, in currency units');
+        // وعدد المشتريات والسوايب (٧ ديسمبر ٢٠٢٦): نتيجة الإعلان في أيام مشكلة أقدم من الكروت (runner.ts valueOlderSnap)
+        eq(out, { spend: { a1: { '2026-10-10': 30, '2026-10-11': 0 } }, sales: { a1: { '2026-10-10': 12, '2026-10-11': 0 } },
+          orders: { a1: { '2026-10-10': 2, '2026-10-11': 0 } }, swipes: { a1: { '2026-10-10': 41, '2026-10-11': 0 } } }, 'only the ads asked: money in currency units, counts as they are');
         var stats = asked.filter(function (u) { return /\/stats\?/.test(u); })[0];
-        ok(/granularity=DAY&breakdown=ad&fields=spend,conversion_purchases_value&swipe_up_attribution_window=7_DAY&view_attribution_window=none/.test(stats) &&
+        ok(/granularity=DAY&breakdown=ad&fields=spend,swipes,conversion_purchases,conversion_purchases_value&swipe_up_attribution_window=7_DAY&view_attribution_window=none&action_report_time=conversion&/.test(stats) &&
           /start_time=2026-10-10T00:00:00\.000\+03:00/.test(stats) && /end_time=2026-10-12T00:00:00\.000\+03:00/.test(stats), stats);
+        echo = '28_DAY';
+        return call(mod, { adAccountId: 'acc1', adIds: ['a1'], since: '2026-10-10', until: '2026-10-11' });
+      }).then(function () {
+        eq([code, out], [502, { error: 'windows' }], 'other windows than the cards: refused, not mixed in');
+        echo = '7_DAY';
         return call(mod, { adAccountId: 'acc1', adIds: ['a1'], since: '2026-09-01', until: '2026-10-11' });
       }).then(function () {
         eq(code, 400, 'more than 31 days');
@@ -7722,7 +7735,7 @@
           return runner({ platform: 'snapchat', user: A, sealed: sealedA, call: call }, KEY);
         }).then(function (r) {
           eq([r.status, r.data.status], [200, 200]);
-          eq(r.data.data, { spend: {}, sales: {} }, 'the same reply as the tool\'s own request');
+          eq(r.data.data, { spend: {}, sales: {}, orders: {}, swipes: {} }, 'the same reply as the tool\'s own request');
           eq([sent.length, sent[0].params.grant_type, sent[0].params.refresh_token], [1, 'refresh_token', 'ref-1']);
           ok(auth.length === 2 && auth.every(function (a) { return a === 'Bearer acc-9'; }), 'the fresh session is used for Snapchat');
           ok(JSON.stringify(r.data).indexOf('acc-9') < 0 && JSON.stringify(r.data).indexOf('ref-1') < 0, 'neither the session nor the refresh token leaves the worker');
@@ -9523,18 +9536,53 @@
       eq([V.badDay(vday('d', 0, 0), 'sales', 3), V.dayLoss(vday('d', 0, 0), 'results')], [false, 0], 'no spend: not bad, no loss');
       eq([V.badDay(vday('d', 50, 0, 0), 'results'), V.dayLoss(vday('d', 50, 0, 0), 'results')], [true, 50], 'results ad: spend with no result');
       eq([V.badDay(vday('d', 50, 0, 2), 'results'), V.dayLoss(vday('d', 50, 0, 2), 'results')], [false, 0], 'results ad with results');
-      eq([V.SAVE_DAYS, V.BASE_DAYS, V.END_GOOD_DAYS], [3, 3, 2], 'saving 3 days (was 7), base 3 days, ends after 2 good days');
+      eq([V.SAVE_DAYS, V.BASE_DAYS, V.END_DAYS, V.SETTLE_DAYS, V.LOG_DAYS], [3, 3, 2, 7, 30], 'saving 3 days (was 7), base 3 days, ends once the alert is gone 2 days');
     });
-    test('«ما حققته» (الوحدة المشتركة): البداية الحقيقية للمشكلة من الأيام السيئة المتصلة، ونهايتها بعد يومين مش سيئين', function () {
+    test('«ما حققته» (الوحدة المشتركة): البداية الحقيقية للمشكلة من الأيام السيئة المتصلة، ومن غير ما تعدّي على مشكلة قبلها', function () {
       var days = [vday('2026-11-25', 100, 500), vday('2026-11-26', 100, 0), vday('2026-11-27', 100, 0), vday('2026-11-28', 100, 0),
         vday('2026-11-29', 100, 500), vday('2026-11-30', 100, 0), vday('2026-12-01', 100, 500), vday('2026-12-02', 0, 0)];
-      eq(V.streakStart(days, '2026-11-28', 'sales', 3), { start: '2026-11-26', edge: false }, 'the streak before the alert');
-      eq(V.streakStart(days, '2026-11-29', 'sales', 3), { start: '2026-11-26', edge: false }, 'the alert day itself good: from the last bad day before it');
-      eq(V.streakStart(days.slice(1), '2026-11-28', 'sales', 3), { start: '2026-11-26', edge: true }, 'reached the first known day: older days needed');
-      eq(V.streakStart([vday('2026-11-28', 100, 500)], '2026-11-28', 'sales', 3).start, '2026-11-28', 'no bad day: the alert day');
-      eq(V.problemEnd(days, '2026-11-26', '2026-12-02', 'sales', 3), '2026-11-30', 'one good day inside does not split it; two good days end it');
-      eq(V.problemEnd(days, '2026-11-26', '2026-11-30', 'sales', 3), null, 'not two good complete days yet: still open');
-      eq(V.problemEnd(days.filter(function (d) { return d.day !== '2026-11-29'; }), '2026-11-26', '2026-12-02', 'sales', 3), null, 'a missing day: wait, never end on missing numbers');
+      eq(V.streakStart(days, '2026-11-28', 'sales', 3), { start: '2026-11-26', edge: false, bad: true }, 'the streak before the alert');
+      eq(V.streakStart(days, '2026-11-29', 'sales', 3), { start: '2026-11-26', edge: false, bad: true }, 'the last complete day good: from the last bad day before it');
+      eq(V.streakStart(days.slice(1), '2026-11-28', 'sales', 3), { start: '2026-11-26', edge: true, bad: true }, 'reached the first known day: older days needed');
+      eq(V.streakStart([vday('2026-11-28', 100, 500)], '2026-11-28', 'sales', 3), { start: '2026-11-28', edge: true, bad: false }, 'no bad day among the known ones: older days needed');
+      // after = آخر يوم محسوب في مشكلة قبلها على نفس الإعلان: يوم واحد مبيتحسبش مرتين
+      eq(V.streakStart(days, '2026-11-28', 'sales', 3, '2026-11-27'), { start: '2026-11-28', edge: false, bad: true }, 'never goes back over the days an earlier problem counted');
+      eq(V.streakStart(days, '2026-11-29', 'sales', 3, '2026-11-28'), { start: '2026-11-29', edge: false, bad: false }, 'no bad day after the earlier problem: nothing new');
+    });
+    // المشكلة قايمة طول ما التنبيه العاجل قايم. القاعدة القديمة (يومين ورا بعض مش سيئين) كانت بتسيب إعلان بيبيع يوم ويوم مفتوح للأبد، وبتخلّص
+    // إعلان لسه عاجل وتسجّله من جديد مع كل تحديث
+    test('«ما حققته» (الوحدة المشتركة): المشكلة بتخلص لما تنبيهها يختفي يومين أو إعلانها يتعافى بوضوح، وآخرها آخر يوم سيئ — والأيام الناقصة مبتحرّكش نهاية متسجّلة', function () {
+      var good = function (d) { return vday(d, 100, 500); }, bad = function (d) { return vday(d, 100, 0); };
+      var days = [bad('2026-12-01'), good('2026-12-02'), bad('2026-12-03'), good('2026-12-04'), good('2026-12-05')];
+      eq(V.isOver(days, '2026-12-05', '2026-12-05', 'sales', 3), false, 'gone today and a bad day among the last two complete ones: it may be back tomorrow');
+      eq(V.isOver(days, '2026-12-06', '2026-12-06', 'sales', 3), true, 'gone today after two complete good days: clearly recovered');
+      eq(V.isOver(days, '2026-12-03', '2026-12-04', 'sales', 3), false, 'gone for one day only');
+      eq(V.isOver(days, '2026-12-03', '2026-12-05', 'sales', 3), true, 'gone for two days: over, even for an ad that sells every other day');
+      eq(V.isOver([good('2026-12-05')], '2026-12-06', '2026-12-06', 'sales', 3), false, 'an unknown day is not a good day');
+      eq(V.lastDayOf(days, '2026-12-05', '2026-12-05'), '2026-12-04', 'the day before the alert was first seen gone');
+      eq(V.lastDayOf(days.concat([vday('2026-12-06', 0, 0)]), '2026-12-05', '2026-12-07'), '2026-12-05', 'the ad stopped that day: what it spent before stopping counts');
+      eq(V.lastDayOf(days.concat([vday('2026-12-06', 0, 0)]), '2026-12-05', '2026-12-06'), '2026-12-04', 'today is not complete: a zero so far says nothing yet');
+      eq(V.lastBad(days, '2026-12-01', '2026-12-05', 'sales', 3), '2026-12-03', 'the last bad day');
+      var gap = days.filter(function (d) { return d.day !== '2026-12-04'; });
+      eq([V.lastBad(gap, '2026-12-01', '2026-12-05', 'sales', 3), V.lastBad(gap, '2026-12-01', '2026-12-05', 'sales', 3, '2026-12-01')], ['2026-12-04', '2026-12-01'],
+        'an unknown day may be the last one — but it never moves a recorded end');
+      eq([V.lastBad([good('2026-12-02')], '2026-12-02', '2026-12-02', 'sales', 3), V.lastBad([good('2026-12-02')], '2026-12-02', '2026-12-02', 'sales', 3, '2026-12-01')], ['2026-12-02', '2026-12-01'],
+        'sales arrived late and no day is bad any more');
+      // نوع الإعلان: اتسجّل «من غير ولا نتيجة» وبعدها باع = إعلان مبيعات، وإعلان محادثات اتنسب له طلب بيفضل زي ما هو
+      eq([V.typeOf('results', [vday('d', 10), vday('e', 10, 50, 1)]), V.typeOf('results', [vday('d', 10, 0, 3), vday('e', 10, 50, 1)]), V.typeOf('results', [vday('d', 10)]), V.typeOf('sales', [vday('d', 10, 0, 3)])],
+        ['sales', 'results', 'results', 'sales'], 'a purchase ad that had not sold yet, a messages ad with one order, nothing sold, already a sales ad');
+    });
+    // من المحرك نفسه: «التكلفة فوق الحد» بمبلغ أكبر بتبلع «العائد تحت الهدف» على نفس الإعلان (alerts.js also)، والإعلان بيخسر — بيتسجّل
+    test('«ما حققته» من المحرك: إعلان تحت الهدف وتنبيهه الظاهر «التكلفة فوق الحد» = مشكلة، والتكلفة لوحدها أو «مهم» = مش مشكلة', function () {
+      var six = function (n) { return [n, n, n, n, n, n, 0]; };
+      var ads = [ad('both', { daily: six(50), res: six(1), sales: six(147) }), ad('cost', { daily: six(50), res: six(1), sales: six(200) }), ad('zero', { daily: six(40) }),
+        ad('soon', { daily: six(5) })];
+      var r = engine(ads, {}, { roasTarget: 3, maxCost: { purchase: 20 } });
+      var red = function (id) { return r.byAd[id].issues.filter(function (i) { return i.level === 'critical'; }).map(function (i) { return [i.code, i.also || []]; }); };
+      eq([red('both'), red('cost')], [[['cost-max', ['loss']]], [['cost-max', []]]], 'what the cards show, and what was folded into it');
+      ok(red('soon').length === 0 && r.byAd.soon.issues.some(function (i) { return i.level === 'warning'; }), 'the last one is «important», not urgent');
+      ads[0].nativeId = '901';
+      eq(V.problemsOf(r.byAd, ads), [{ ad: '901', code: 'loss' }, { ad: 'zero', code: red('zero')[0][0] }], 'by the platform ad id');
     });
     test('«ما حققته» (الوحدة المشتركة): ضاع من البداية الحقيقية (قبل التنبيه وبعده)، والتوفير التقديري ٣ أيام، وكل يوم لفترته، والاكتمال بعد النسب', function () {
       // مثال الرسم: إعلان بلا نتيجة صرف ١٠٠ يومياً من ٢٩ نوفمبر، التنبيه ١ ديسمبر، والإيقاف ٣ ديسمبر الساعة ٤ العصر
@@ -9573,6 +9621,12 @@
       eq([own.lost, own.saving, own.base, own.final, Object.keys(own.byDay).length], [500, null, null, true, 5], 'acted before our alert arrived: the loss stays, no saving is credited');
       // التوقيت: يوم التنبيه بتوقيت الحساب
       eq(V.amounts(Object.assign({}, p, { alertAt: '2026-11-30T22:30:00Z' }), days, { tz: 'Asia/Riyadh', today: '2026-12-12' }).lostBefore, 200, 'the alert day in the account time zone (22:30 UTC = 1 Dec in Riyadh)');
+      // مشكلة أحدث على نفس الإعلان (cap): الأقدم بتقف قبلها. ويوم ناقص مش هيوصل خلاص (قبل gone) مبيمنعش «نهائي»
+      var capped = V.amounts({ start: '2026-11-29', alertAt: '2026-12-01T09:00:00Z', handledAt: null, end: null, kind: 'results' }, days, { tz: 'UTC', today: '2026-12-03', cap: '2026-11-30' });
+      eq([capped.lost, Object.keys(capped.byDay).sort()], [200, ['2026-11-29', '2026-11-30']], 'a newer problem on the same ad starts after it: no day in both');
+      var first = days.filter(function (d) { return d.day !== '2026-11-29'; });
+      eq([V.amounts(p, first, { tz: 'UTC', today: '2026-12-20' }).final, V.amounts(p, first, { tz: 'UTC', today: '2026-12-20', gone: '2026-11-30' }).final], [false, true],
+        'a missing day keeps it counting, unless that day can never arrive');
     });
 
     // التدقيق الشامل ١٣ نوفمبر ٢٠٢٦ (النتيجة ٦٣): حسابين يومهم مختلف — العنوان كان بأيام أول حساب بس. Kiritimati (+14) وPago_Pago (-11)
@@ -10134,10 +10188,10 @@
         restore();
       }).catch(function (e) { restore(); throw e; });
     });
-    // التسجيل (value.sync — تصميم ٦ ديسمبر ٢٠٢٦): الأداة بتبعت أيام إعلانات المشكلات (دلوقتي واللي لسه بتتحسب) برقم الإعلان ورقم الكارت، والتنبيهات
-    // العاجلة برقم الكارت، وسجل التعديلات لعناصر المشكلات اللي لسه من غير تصرّف بس، والفترة المختارة — ومرة واحدة لنفس الحالة. عنصر سجله مجاش
-    // (Snapchat بيجيب الشغّالة بس) = سجل التعديلات مش معروف
-    testAsync('قيمة الأداة: التسجيل في الخادم — أيام إعلانات المشكلات والتنبيهات برقم الكارت وسجل التعديلات لعناصرها بس، ومرة واحدة لنفس الحالة', function () {
+    // التسجيل (value.sync — تصميم ٦ ديسمبر ٢٠٢٦): الأداة بتبعت الإعلانات اللي عليها مشكلة دلوقتي (من حكم المحرك على كل إعلان) وأيامها وأيام إعلانات
+    // المشكلات اللي لسه بتتحسب، وسجل التعديلات للمشكلات اللي الخادم لسه محتاجه لها (needLog) بس، والفترة المختارة — ومرة واحدة لنفس الحالة. عنصر
+    // سجله مجاش (Snapchat بيجيب الشغّالة بس) = سجل التعديلات مش معروف. وأرقام الحساب فشلت = السجل بيتقري بس
+    testAsync('قيمة الأداة: التسجيل في الخادم — إعلانات المشكلات وأيامها وسجل التعديلات اللي الخادم محتاجه بس، ومرة واحدة لنفس الحالة، وأرقام فاشلة = قراءة بس', function () {
       var src = 'meta:act_9', calls = [], today = todayKeyInTz('UTC');
       var old = { act: activeSources.meta, cands: candidates, analysis: analysis, analysisNow: analysisNow, sync: window.syncCall, tok: window.platformTokenOf,
         load: loadingPlatforms.meta, pend: numbersPending.meta, period: period, state: userSetState, set: userSet };
@@ -10147,8 +10201,9 @@
         activeSources.meta = old.act; if (old.act === undefined) delete activeSources.meta;
         candidates = old.cands; analysis = old.analysis; analysisNow = old.analysisNow; window.syncCall = old.sync; window.platformTokenOf = old.tok;
         loadingPlatforms.meta = old.load; numbersPending.meta = old.pend; period = old.period; userSetState = old.state; userSet = old.set;
-        delete accountInfo[src]; delete valueRec[src]; delete valueActions[src]; delete valueState[src];
+        delete accountInfo[src]; delete valueRec[src]; delete valueActions[src]; delete valueState[src]; delete numbersBad[src];
       };
+      var said = function () { return JSON.stringify(calls.map(function (c) { return [c.action, (c.ads || []).map(function (a) { return a.id; }), c.actions ? c.actions.list.length : null]; })); };
       try {
         period = { preset: 'last7' };
         activeSources.meta = 'act_9'; accountInfo[src] = { timeZone: 'UTC', currency: 'SAR' };
@@ -10157,42 +10212,120 @@
           return { id: 'a' + id, nativeId: id, source: src, active: true, currency: 'SAR', adsetId: 's' + id, campaignId: 'c' + id, offer: 'Ad ' + id, campaignName: 'Camp',
             dailyDates: dates, daily: dates.map(function () { return spend; }), dailyResults: dates.map(function () { return 0; }), dailySales: dates.map(function () { return 0; }) };
         };
-        candidates = [cand('111', 90), cand('222', 50), cand('333', 10)];
-        analysisNow = analysis = { alerts: [{ level: 'critical', atRisk: true, amount: 300, adId: 'a111', code: 'waste-week', currency: 'SAR', money: { daily: 90 } },
-          { level: 'warning', adId: 'a333', code: 'waste' }], byAd: {} };
+        // ٧٧٧ عليه مشكلة عولجت ولسه توفيرها بيتحسب، و٨٨٨ عليه مشكلة الأداة متعرفهاش لسه (أول رد بيقولها)، و٩٩٩ سليم
+        candidates = [cand('111', 90), cand('222', 50), cand('333', 10), cand('444', 40), cand('777', 0), cand('888', 20), cand('999', 5)];
+        analysisNow = analysis = { alerts: [], byAd: { a111: { issues: [{ code: 'waste-week', level: 'critical' }] }, a333: { issues: [{ code: 'waste', level: 'warning' }] },
+          a444: { issues: [{ code: 'cost-max', level: 'critical', also: ['loss'] }] }, a999: { issues: [{ code: 'cost-max', level: 'critical', also: [] }] } } };
         window.platformTokenOf = function () { return 'tok_abcdefghijklmnopqrstuvwxyz'; };
-        // سجل الحساب: مشكلة لسه بتتحسب على ٢٢٢ (من غير تصرّف)
-        valueRec[src] = { consent: true, problems: [{ id: 5, ad: '222', adset: 's222', campaign: 'c222', handledAt: null, final: false, status: 'open' }] };
+        var P = function (id, ad, o) { return Object.assign({ id: id, ad: ad, adset: 's' + ad, campaign: 'c' + ad, handledAt: null, final: false, status: 'open', needLog: true }, o); };
+        var open = P(5, '222'), done = P(7, '777', { status: 'handled', handledAt: dates[3] + 'T10:00:00Z', needLog: false }), other = P(8, '888');
+        valueRec[src] = { consent: true, problems: [open, done] };
         var t1 = new Date(Date.now() - 3600000).toISOString();
         valueActions[src] = { since: Date.parse(shiftKey(today, -8) + 'T00:00:00Z'), complete: true, list: [
-          { kind: 'pause', level: 'adset', id: 's222', time: t1 }, { kind: 'pause', level: 'ad', id: '999', time: t1 }, { kind: 'launch', level: 'campaign', id: 'c111', time: t1 }] };
+          { kind: 'pause', level: 'adset', id: 's222', time: t1 }, { kind: 'pause', level: 'adset', id: 's777', time: t1 }, { kind: 'pause', level: 'ad', id: '999', time: t1 },
+          { kind: 'launch', level: 'campaign', id: 'c111', time: t1 }] };
         window.syncCall = function (body) {
           calls.push(JSON.parse(JSON.stringify(body)));
-          return Promise.resolve({ consent: true, track: 'ok', tracked: null, problems: [{ id: 5, ad: '222', adset: 's222', campaign: 'c222', status: 'open', final: false, handledAt: null },
-            { id: 6, ad: '111', adset: 's111', campaign: 'c111', status: 'open', final: false, handledAt: null }] });
+          return Promise.resolve({ consent: true, track: 'ok', tracked: null, problems: [open, P(6, '111'), done, other] });
         };
         valueState[src] = {};
         valueTick(); valueTick();
       } catch (e) { restore(); throw e; }
       return sleep(30).then(function () {
-        eq(calls.length, 1, 'one request for the same state (the problem the reply recorded was already sent): ' + JSON.stringify(calls.map(function (c) { return [c.action, c.accountId, (c.ads || []).map(function (a) { return a.id; }), c.actions ? c.actions.list.length : null, c.since, c.until]; })));
+        eq(calls.length, 2, 'the first, and one more with the days of the problem it did not know — not one per render: ' + said());
         var b = calls[0], r = resolvePeriodFor('UTC');
-        eq([b.action, b.platform, b.accountId, b.tz, b.currency, b.sales, b.since, b.until], ['value.sync', 'meta', 'act_9', 'UTC', 'SAR', false, r.since, r.until]);
-        eq(b.ads.map(function (a) { return [a.id, a.card, a.adset, a.campaign, a.name, a.days.length]; }), [['111', 'a111', 's111', 'c111', 'Ad 111', 8], ['222', 'a222', 's222', 'c222', 'Ad 222', 8]],
-          'the alert ad and the still-counted problem ad, with their card ids and days');
+        eq([b.action, b.platform, b.accountId, b.tz, b.day, b.currency, b.sales, b.since, b.until], ['value.sync', 'meta', 'act_9', 'UTC', today, 'SAR', false, r.since, r.until]);
+        eq(b.urgent, [{ ad: '111', code: 'waste-week' }, { ad: '444', code: 'loss' }], 'urgent problems only, by the platform ad id — and the one folded into «cost over your limit»');
+        eq(b.ads.map(function (a) { return [a.id, a.adset, a.campaign, a.name, a.campaignName, a.days.length]; }), [['111', 's111', 'c111', 'Ad 111', 'Camp', 8], ['222', 's222', 'c222', 'Ad 222', 'Camp', 8],
+          ['444', 's444', 'c444', 'Ad 444', 'Camp', 8], ['777', 's777', 'c777', 'Ad 777', 'Camp', 8]], 'the ads with a problem now and those still being counted, with their days');
         eq(b.ads[0].days[0], [dates[0], 90, 0, 0]);
-        eq(b.urgent, [{ code: 'waste-week', adId: 'a111', setMerged: [] }], 'urgent only, by card id');
         eq(b.actions, { since: shiftKey(today, -8) + 'T00:00:00.000Z', list: [{ level: 'adset', id: 's222', kind: 'pause', time: t1, from: null, to: null }] },
-          'only the change log of the still-unhandled problem\'s ad, set and campaign');
-        eq(valueRec[src].problems.length, 2, 'the record from the server');
+          'the change log only for the problem that still needs it (its ad, set and campaign)');
+        eq(calls[1].ads.map(function (a) { return a.id; }), ['111', '222', '444', '777', '888'], 'the second one adds only the ad it did not know');
+        eq(valueRec[src].problems.length, 4, 'the record from the server');
+        valueTick();
+        return sleep(30);
+      }).then(function () {
+        eq(calls.length, 2, 'the same state again: nothing sent');
         // سجل عنصر من عناصر المشكلة مجاش (Snapchat بيجيب الشغّالة بس): التعديلات مش معروفة — مفيش حكم من الأداة
         valueActions[src].objects = { 'ad:222': 1 };
         valueSync(src, true);
         return sleep(30);
       }).then(function () {
-        eq([calls.length, calls[1].actions], [2, null], 'a missing object log: unknown');
+        eq([calls.length, calls[2].action, calls[2].actions], [3, 'value.sync', null], 'a missing object log: unknown');
+        // أرقام الحساب فشلت (الكروت بأصفار): مبيتبعتش أي رقم ولا «مفيش مشكلات»، والسجل بيتقري بس
+        numbersBad[src] = true;
+        valueTick();
+        return sleep(30);
+      }).then(function () {
+        var b = calls[3] || {};
+        eq([calls.length, b.action, b.platform, b.accountId, !!b.since, 'ads' in b, 'urgent' in b, 'actions' in b, 'day' in b], [4, 'value.list', 'meta', 'act_9', true, false, false, false, false],
+          'failed numbers: the record is read and nothing is written');
+        // والتحميل اللي بعده نجح: بيتسجّل تاني
+        numbersBad[src] = false;
+        valueTick();
+        return sleep(30);
+      }).then(function () {
+        eq([calls.length, calls[4] && calls[4].action], [5, 'value.sync'], 'good numbers again: recorded');
         restore();
       }, function (e) { restore(); throw e; });
+    });
+    // سجل التعديلات بيتمسح مع كل تحميل للمنصة (كان بيفضل من التحميل اللي قبله: إعلان العميل لسه موقّفه بيبان «انتهت بدون تصرّف»)، وسجل عناصر
+    // Snapchat المتوقفة بيتطلب مع كل تحميل (كان مرة في الجلسة: تصرّف بعدها مكانش بيتشاف من الأداة)
+    testAsync('قيمة الأداة: كل تحميل بيبدأ من غير سجل تعديلات قديم لمنصته بس، وSnapchat بتطلب سجل عناصر المشكلات مرة مع كل تحميل', function () {
+      var src = 'snapchat:sc5', asked = [], today = todayKeyInTz('UTC');
+      var old = { act: activeSources.snapchat, cands: candidates, analysisNow: analysisNow, sync: window.syncCall, tok: window.platformTokenOf, ask: window.snapValueChanges,
+        load: loadingPlatforms.snapchat, pend: numbersPending.snapchat, seq: loadSeq.snapchat, meta: valueActions['meta:act_1'] };
+      var restore = function () {
+        activeSources.snapchat = old.act; if (old.act === undefined) delete activeSources.snapchat;
+        candidates = old.cands; analysisNow = old.analysisNow; window.syncCall = old.sync; window.platformTokenOf = old.tok; window.snapValueChanges = old.ask;
+        loadingPlatforms.snapchat = old.load; numbersPending.snapchat = old.pend; loadSeq.snapchat = old.seq;
+        if (old.meta === undefined) delete valueActions['meta:act_1']; else valueActions['meta:act_1'] = old.meta;
+        delete valueRec[src]; delete valueActions[src]; delete valueState[src]; delete valueTzOf[src];
+      };
+      var log = function () { return { since: Date.parse(shiftKey(today, -8) + 'T00:00:00Z'), complete: true, objects: { 'ad:z1': 1 }, list: [] }; };
+      try {
+        activeSources.snapchat = 'sc5'; loadingPlatforms.snapchat = false; numbersPending.snapchat = false; valueTzOf[src] = 'UTC';
+        candidates = [{ id: 's-z1', nativeId: 'z1', source: src, active: false, currency: 'SAR', adsetId: 'q1', campaignId: 'k1', dailyDates: [today], daily: [0], dailyResults: [0], dailySales: [0] }];
+        analysisNow = { alerts: [], byAd: {} };
+        window.platformTokenOf = function () { return 'tok_abcdefghijklmnopqrstuvwxyz'; };
+        window.snapValueChanges = function (id, objs) { asked.push([id, objs.map(function (o) { return o.level + ':' + o.id; })]); return Promise.resolve(false); };
+        var p = { id: 9, ad: 'z1', adset: 'q1', campaign: 'k1', status: 'open', final: false, handledAt: null, needLog: true };
+        window.syncCall = function () { return Promise.resolve({ consent: true, track: 'ok', tracked: null, problems: [p] }); };
+        valueRec[src] = { consent: true, problems: [p] }; valueState[src] = {}; valueActions[src] = log();
+        valueSync(src, true);
+      } catch (e) { restore(); throw e; }
+      return sleep(20).then(function () {
+        eq(asked, [['sc5', ['adsquad:q1', 'campaign:k1']]], 'the log of what the running ads did not cover');
+        valueSync(src, true);
+        return sleep(20);
+      }).then(function () {
+        eq(asked.length, 1, 'once per load');
+        valueActions['meta:act_1'] = log();
+        beginLoad('snapchat');
+        eq([valueActions[src] || null, !!valueActions['meta:act_1']], [null, true], 'a new load starts without the old log — that platform only');
+        valueActions[src] = log();
+        valueSync(src, true);
+        return sleep(20);
+      }).then(function () {
+        eq(asked.length, 2, 'asked again with the new load');
+        restore();
+      }, function (e) { restore(); throw e; });
+    });
+    // سطر «تحتاج نظرتك الآن» من غير عدد: كان بيعدّ إعلانات والمربع جنبه بيعدّ مشكلات، فرقمين مختلفين لنفس الكلام
+    test('قيمة الأداة: سطر الإعلانات اللي تحتاج نظرتك الآن من غير عدد يخالف المربع، ومن غير مبلغ لما مفيش خسارة', function () {
+      var line = function (lang, n, v) {
+        return withLang(lang, function () {
+          var alerts = [];
+          for (var i = 0; i < n; i++) alerts.push({ level: 'critical', atRisk: true, amount: 5, adId: 'q' + i, currency: 'SAR', money: { daily: v } });
+          var h = valuePanelHtml(valueData(null, alerts)), m = /<div class="value-pending"><span>([\s\S]*?)<\/span>/.exec(h);
+          return m ? m[1].split(String.fromCharCode(160)).join(' ') : null;
+        });
+      };
+      eq([line('ar', 0, 0), line('ar', 1, 30), line('ar', 3, 30), line('ar', 1, 0), line('ar', 3, 0)],
+        [null, 'فيه إعلان يحتاج نظرتك الآن، ويضيّع حوالي ٣٠ ر.س كل يوم.', 'فيه إعلانات تحتاج نظرتك الآن، وتضيّع حوالي ٩٠ ر.س كل يوم.', 'فيه إعلان يحتاج نظرتك الآن.', 'فيه إعلانات تحتاج نظرتك الآن.']);
+      eq([line('en', 1, 0), line('en', 3, 0)], ['One ad needs you now.', 'Some ads need you now.']);
+      ok(/^One ad needs you now, wasting about .*30.* a day\.$/.test(line('en', 1, 30)) && /^Some ads need you now, wasting about .*90.* a day\.$/.test(line('en', 3, 30)), line('en', 3, 30));
     });
     // حساب حقيقي ١٠ أكتوبر ٢٠٢٦: إعلانات فيديو Advantage+ والكتالوج كانت «الوجهة —»، وغلاف ١١ فيديو ١٦٠×١٦٠ مشوّش
     test('Meta: الوجهة من template_data (الكتالوج) وasset_feed_spec (نسخة لكل مكان ظهور)، والغلاف الصغير بيتأجل', function () {
@@ -15669,6 +15802,38 @@
     };
     var sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
     var statusText = function () { return document.getElementById('connectStatus').textContent; };
+
+    // سجل «ما حققته» مبيتكتبش من أرقام ناقصة (٧ ديسمبر ٢٠٢٦ — core.js numbersBad): الكروت ساعتها بأصفار أو من غير حملات PMax، فأصفار كانت هتتكتب فوق
+    // الأرقام الحقيقية ومشكلات قايمة كانت هتبان إنها خلصت
+    testAsync('«ما حققته»: طلب أرقام الحساب فشل = علامة عليه لحد تحميل ناجح — Meta وSnapchat وحملات PMax في Google', function () {
+      var realFetch = window.fetch, realInsights = window.insightsPromise, f = metaFake('act_71'), failed = true, all = ['meta:act_71', 'snapchat:acc-n', 'google:995'];
+      var restore = function () {
+        window.fetch = realFetch; window.insightsPromise = realInsights; f.restore();
+        all.forEach(function (s) { delete numbersBad[s]; delete accountInfo[s]; });
+      };
+      var flags = function () { return all.map(function (s) { return numbersBad[s]; }); };
+      window.insightsPromise = function (id, params) { return failed && params.time_increment ? Promise.resolve({ data: [], err: { code: 1, message: 'boom' } }) : realInsights(id, params); };
+      sessionTokens.snapchat = { token: 'tok', expiresAt: Date.now() + 3600000 };
+      sessionTokens.google = { token: 'tok', expiresAt: Date.now() + 3600000 };
+      snapchatAccessToken = googleAccessToken = 'tok';
+      accountInfo['google:995'] = { currency: 'EGP' };
+      var load = function () {
+        var range = { since: KEYS[0], until: KEYS[6] };
+        var snap = fakeFetch({ ads: [{ id: 'sa1', name: 'S', status: 'ACTIVE' }], stats: failed ? null : { timeseries_stats: [] }, statsError: failed ? 'boom' : null, periodStats: null,
+          storeStats: null, periodStoreStats: null, range: range, account: { currency: 'USD', timezone: 'UTC' } });
+        var goo = fakeFetch({ ads: [], metrics: [], periodMetrics: null, pmax: failed ? null : [], pmaxPeriod: null, pmaxError: failed ? 'boom' : null, range: range });
+        window.fetch = function (url) { return (/google/.test(String(url)) ? goo : snap).apply(this, arguments); };
+        loadAdsForAccount('act_71'); loadSnapchatAdsForAccount('acc-n'); loadGoogleAdsForAccount('995');
+        return sleep(120);
+      };
+      return load().then(function () {
+        eq(flags(), [true, true, true], 'every platform marks the account');
+        failed = false;
+        return load();
+      }).then(function () {
+        eq(flags(), [false, false, false], 'and a good load clears it');
+      }).then(restore, function (e) { restore(); throw e; });
+    });
 
     testAsync('Meta: الكروت متستناش أيام الفترة — المجموع أول، والأيام دفعات ٧ أيام بالتوازي من غير أيام الأسبوع', function () {
       period = { preset: 'last30' };

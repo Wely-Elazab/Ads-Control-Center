@@ -77,8 +77,9 @@ export function storeOrderAdIds() {
 }
 // إنفاق كل إعلان يوم بيوم من رد stats (granularity=DAY، breakdown=ad) — للإعلانات المطلوبة بس: { رقم الإعلان: { 'YYYY-MM-DD': إنفاق } }
 // (لوحة «قيمة الأداة» — action=daily تحت). المبالغ بالمايكرو في Snapchat
-// field = spend (الافتراضي) أو conversion_purchases_value (مبيعات «الأقرب للمتجر» — مشكلات «المبيعات أقل من الإنفاق»، ٢٦ نوفمبر ٢٠٢٦)
-export function snapDailySpend(data, ids, field) {
+// field = spend (الافتراضي) أو conversion_purchases_value (مبيعات «الأقرب للمتجر» — مشكلات «المبيعات أقل من الإنفاق»، ٢٦ نوفمبر ٢٠٢٦)،
+// أو عدد زي ما هو (المشتريات والسوايب — plain)
+export function snapDailySpend(data, ids, field, plain) {
   const want = {}, out = {}, key = field || 'spend';
   (ids || []).forEach(function (id) { want[id] = 1; });
   ((data && data.timeseries_stats) || []).forEach(function (e) {
@@ -88,7 +89,7 @@ export function snapDailySpend(data, ids, field) {
       const days = out[b.id] = out[b.id] || {};
       (b.timeseries || []).forEach(function (p) {
         const day = String((p && p.start_time) || '').slice(0, 10);
-        if (/^\d{4}-\d{2}-\d{2}$/.test(day)) days[day] = Number((p.stats && p.stats[key]) || 0) / 1000000;
+        if (/^\d{4}-\d{2}-\d{2}$/.test(day)) days[day] = Number((p.stats && p.stats[key]) || 0) / (plain ? 1 : 1000000);
       });
     });
   });
@@ -393,6 +394,8 @@ export default async function handler(req, res) {
       // + اللي ليها طلبات في «الأقرب للمتجر» بس (المرحلة ٤، ١٧ أكتوبر ٢٠٢٦): رقم المنصة بقى بيوم الظهور، فإعلان اتعرض قبل الفترة
       // واتشرى منه جواها مبيرجعش في أرقام المنصة — والأداة كانت بتشيله وتشيل طلبه (حساب حقيقي: ١٤ طلب بقوا ١٣)
       const keep = Object.assign(keptAdIds(stats.error ? null : stats.data, results[4]), storeOrderAdIds(results[5], results[6]));
+      // keepAds = إعلانات مشكلات «ما حققته» في القراءة اليومية (supabase/functions/sync/runner.ts valueReadSnap): بترجع حتى لو متوقفة ومن غير أرقام
+      (Array.isArray(body.keepAds) ? body.keepAds : []).slice(0, 500).forEach(function (v) { const id = shaped(v, /^[A-Za-z0-9-]{1,64}$/); if (id) keep[id] = 1; });
       const ads = adsResult.ads.filter(function (a) { return keep[a.id] || snapAdLive(a); });
       const usedSquads = {}, usedCreatives = {};
       ads.forEach(function (a) { usedSquads[a.ad_squad_id] = 1; if (a.creative_id) usedCreatives[a.creative_id] = 1; });
@@ -472,14 +475,16 @@ export default async function handler(req, res) {
       if (!ar.ok || !acc) { res.status(ar.ok ? 502 : ar.status).json({ error: snapError(ad, ar.status) }); return; }
       const tz = acc.timezone || clientTz, endKey = shiftDateKey(until, 1);
       // والمبيعات كمان (لوحة «ما حققته» بثلاثة أرقام — ٢٦ نوفمبر ٢٠٢٦: خسارة مشكلات «المبيعات أقل من الإنفاق» = الإنفاق ناقص المبيعات)
-      // بنفس نافذة «الأقرب للمتجر» اللي الكروت بتستخدمها: سحب ٧ أيام ومن غير مشاهدة
-      const r = await fetch(accountPath + '/stats?granularity=DAY&breakdown=ad&fields=spend,conversion_purchases_value' +
-        '&swipe_up_attribution_window=7_DAY&view_attribution_window=none' +
+      // بنفس نافذة «الأقرب للمتجر» اللي الكروت بتستخدمها (STORE_WINDOWS — ونوافذ غيرها = خطأ زي الكروت، مش أرقام بأساس تاني). وعدد المشتريات
+      // (orders) والسوايب: نتيجة الإعلان في أيامه الأقدم من الكروت (runner.ts valueOlderSnap)
+      const r = await fetch(accountPath + '/stats?granularity=DAY&breakdown=ad&fields=spend,swipes,' + STORE_FIELDS + STORE_WINDOWS +
         '&start_time=' + encodeURIComponent(since + 'T00:00:00.000' + tzOffsetString(since, tz)) +
         '&end_time=' + encodeURIComponent(endKey + 'T00:00:00.000' + tzOffsetString(endKey, tz)), { headers: headers });
       const data = await r.json().catch(function () { return null; });
       if (!r.ok || !data || data.request_status === 'ERROR') { res.status(r.ok ? 502 : r.status).json({ error: snapError(data, r.status) }); return; }
-      res.status(200).json({ spend: snapDailySpend(data, ids), sales: snapDailySpend(data, ids, 'conversion_purchases_value') });
+      if (!storeWindowsOk(data)) { res.status(502).json({ error: 'windows' }); return; }
+      res.status(200).json({ spend: snapDailySpend(data, ids), sales: snapDailySpend(data, ids, 'conversion_purchases_value'),
+        orders: snapDailySpend(data, ids, 'conversion_purchases', true), swipes: snapDailySpend(data, ids, 'swipes', true) });
       return;
     }
 

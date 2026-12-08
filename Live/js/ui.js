@@ -3544,7 +3544,7 @@
   // التصميم اللي اعتمده صاحب المنتج ٦ ديسمبر ٢٠٢٦ (Live/audit/2026-12-06-value-panel-redesign.md): السجل كله على خادمنا
   // (supabase/functions/sync/value.ts) — المشكلة ببدايتها الحقيقية، ووقت ما رصدناها، ووقت ما وصلت لك (Ads Center أو البريد)، والتصرّف
   // ووقته، وأرقام أيامها. الحساب نفسه على الخادم بالوحدة المشتركة js/value.js، والخادم بيقرا كل حساب متابَع يومياً. الأداة بتبعت اللي
-  // شايفاه مع كل تحديث (أيام إعلانات المشكلات، والتنبيهات العاجلة، وسجل التعديلات) وبتعرض اللي الخادم بيرجّعه: المشكلات بحالاتها الثلاث،
+  // شايفاه مع كل تحديث (الإعلانات اللي عليها مشكلة، وأيامها، وسجل التعديلات) وبتعرض اللي الخادم بيرجّعه: المشكلات بحالاتها الثلاث،
   // و«توفير تقديري»، و«ضاع قبل التصرّف» — كل مبلغ في يومه، فالفترة المختارة بتجمع أيامها هي — والقائمة التفصيلية.
   // قبل الموافقة الجديدة (prefs.valueAck3): قراءة بس، والملاحظة مرة واحدة (سياسة الخصوصية: «نوضّح التغيير قبل تفعيله»)
   var VALUE_PLATFORMS = ['meta', 'snapchat', 'google'];
@@ -3554,11 +3554,9 @@
     ['pauseproof.value.money.v1', 'pauseproof.value.money.v2', 'pauseproof.value.ack.v1', 'pauseproof.value.ack.v2'].forEach(function (k) { localStorage.removeItem(k); });
   } catch (e) { /* التخزين مقفول */ }
   var VALUE_RESYNC = 10 * 60000;
-  // تنبيهات المحرك اللي بتبقى «مشكلة» (نفس value.ts): الصرف من غير ولا نتيجة بكل درجاته، والعائد تحت الهدف — العاجل بس
-  var VALUE_CODES = { 'waste-week': 1, waste: 1, 'waste-early': 1, 'waste-new': 1, loss: 1 };
   var valueRec = {};        // المصدر ← آخر رد من الخادم { consent, track, tracked, problems, since, until }
   var valueActions = {};    // المصدر ← { since, complete, objects?, list } من سجل التعديلات (meta.js loadAdEdits، snapchat.js publishSnapValueActions، google.js)
-  var valueState = {};      // المصدر ← { key, at, busy, again, second, snapAsked, resume, req }
+  var valueState = {};      // المصدر ← { key, at, busy, again, second, snapAsked (رقم التحميل), resume, req }
   var valueTzOf = {};       // توقيت حساب Snapchat (snapchat.js) — Meta وGoogle من accountInfo
   // القائمة التفصيلية: الفلتر بالحالة والحساب، وأيام كل مشكلة اتفتحت (مفتاح = المصدر|رقم المشكلة). read = زرار «القراءة اليومية» لكل حساب،
   // وall = «أوقف التسجيل كله»: 'armed' (أول ضغطة — التانية بتأكّد)، 'busy'، 'err'. وack = حفظ الموافقة: 'busy'، 'err'
@@ -3610,31 +3608,19 @@
   function valueHasSales(source) {
     return candidates.some(function (c) { return c.source === source && (c.dailySales || []).slice(0, -1).some(function (v) { return v > 0; }); });
   }
-  // التنبيهات العاجلة اللي بتبقى مشكلة للحساب ده — من كل التنبيهات «الآن» مش المفلترة بالمنصة المختارة. برقم الكارت (الخادم بيربطه برقم
-  // الإعلان من card في الإعلانات)
-  function valueUrgent(alerts, source) {
-    var out = [];
-    alerts.forEach(function (a) {
-      if (a.level !== 'critical' || !VALUE_CODES[a.code] || !a.adId) return;
-      var c = findCandidate(a.adId);
-      if (!c || c.source !== source) return;
-      out.push({ code: a.code, adId: String(a.adId), setMerged: (a.setMerged || []).map(String).slice(0, 100) });
-    });
-    return out.slice(0, 500);
-  }
   // إعلان بأرقام أيام كارته (نفس شكل value.ts cleanSync): [اليوم، الإنفاق، النتائج، المبيعات]
   function valueAdRow(c) {
     var days = (c.dailyDates || []).map(function (d, i) {
       return [d, round2((c.daily || [])[i]), round2((c.dailyResults || [])[i]), round2((c.dailySales || [])[i])];
     });
-    var row = { id: String(c.nativeId || c.id), card: String(c.id), adset: c.adsetId ? String(c.adsetId) : null, campaign: c.campaignId ? String(c.campaignId) : null, days: days };
+    var row = { id: String(c.nativeId || c.id), adset: c.adsetId ? String(c.adsetId) : null, campaign: c.campaignId ? String(c.campaignId) : null, days: days };
     var name = c.offer || c.headline || c.name;
     if (name) row.name = String(name).slice(0, 300);
     if (c.campaignName) row.campaignName = String(c.campaignName).slice(0, 300);
     return row;
   }
   // سجل التعديلات لعناصر المشكلات اللي لسه من غير تصرّف (الإعلان ومجموعته وحملته) — null = مش معروف (مفيش حكم بتصرّف ولا بنهاية من الأداة).
-  // Snapchat بيجيب سجل الشغّالة بس: عنصر مشكلة سجله مجاش ({ need }) بيتطلب مرة في الجلسة (snapValueChanges)، ولحد ما يوصل = مش معروف
+  // Snapchat بيجيب سجل الشغّالة بس: عنصر مشكلة سجله مجاش ({ need }) بيتطلب مرة مع كل تحميل (snapValueChanges)، ولحد ما يوصل = مش معروف
   var VALUE_LEVELS = { ad: 'ad', adset: 'adset', adsquad: 'adset', campaign: 'campaign' };
   function valueActionsFor(source, objs) {
     var acts = valueActions[source];
@@ -3668,46 +3654,49 @@
       if (source && valueReady(source)) valueSync(source);
     });
   }
-  // تسجيل الحساب (value.sync): إعلانات المشكلات دلوقتي وإعلانات المشكلات اللي لسه بتتحسب بأرقام أيامها، والتنبيهات العاجلة، وسجل التعديلات،
-  // والفترة المختارة (الخادم بيرجّع مبالغها من أيامها) — والرد = سجل الحساب كله. Snapchat: النسخة المقفولة كمان (القراءة اليومية). نفس الطلب
-  // مع كل تحديث للأرقام أو تغيير الفترة أو وصول سجل التعديلات، وكل ١٠ دقايق بالكتير من غير تغيير
+  // تسجيل الحساب (value.sync): الإعلانات اللي عليها مشكلة دلوقتي (js/value.js problemsOf — من حكم «الآن» مش الفترة، ولكل إعلانات الحساب مش المفلترة)،
+  // وأيامها وأيام إعلانات المشكلات اللي لسه بتتحسب، وسجل التعديلات، والفترة المختارة (الخادم بيرجّع مبالغها من أيامها) — والرد = سجل الحساب كله.
+  // day = آخر يوم في أرقام الكروت: تبويب مفتوح من امبارح الخادم مبيسجّلش منه. Snapchat: النسخة المقفولة كمان (القراءة اليومية). نفس الطلب مع كل تحميل
+  // (loadSeq) أو تغيير الفترة أو وصول سجل التعديلات، وكل ١٠ دقايق بالكتير من غير تغيير. أرقام الحساب فشلت (numbersBad) = قراءة السجل بس (value.list)
   function valueSync(source, force) {
     var st = valueState[source] = valueState[source] || {};
     if (st.busy) { st.again = true; return; }
     // «استأنفها» (القراءة اليومية اللي وقّفها — valueReadToggle تحت): طلب المستخدم نفسه، بيتبعت مرة واحدة
     var resume = st.resume === true;
-    var p = platformOfSource(source), tz = valueTz(source), r = resolvePeriodFor(tz);
-    var urgent = valueUrgent(analysisNow.alerts, source), rec = valueRec[source];
+    var p = platformOfSource(source), tz = valueTz(source), r = resolvePeriodFor(tz), bad = !!numbersBad[source];
+    var cards = candidates.filter(function (c) { return c.source === source; }), urgent = window.PauseProofValue.problemsOf(analysisNow.byAd, cards).slice(0, 2000), rec = valueRec[source];
     var live = rec && rec.problems ? rec.problems.filter(function (x) { return !x.final; }) : [];
     var want = {}, objs = [], seen = {};
     var addObj = function (level, id) { if (id && !seen[level + ':' + id]) { seen[level + ':' + id] = 1; objs.push({ level: level, id: String(id) }); } };
-    urgent.forEach(function (u) {
-      [u.adId].concat(u.setMerged).forEach(function (card) { var c = findCandidate(card); if (c && c.source === source) want[String(c.nativeId || c.id)] = c; });
-    });
-    // عناصر المشكلة اللي سجل تعديلاتها بيتبعت: من سجلها، ومن الكارت لو ناقصة فيه (مشكلة اتسجّلت من غير مجموعتها أو حملتها)
+    urgent.forEach(function (u) { want[u.ad] = valueAdOf(source, u.ad); });
+    // عناصر المشكلة اللي سجل تعديلاتها بيتبعت (needLog من الخادم: لسه ممكن يظهر لها تصرّف): من سجلها، ومن الكارت لو ناقصة فيه (مشكلة اتسجّلت من غير
+    // مجموعتها أو حملتها)
     live.forEach(function (x) {
       var c = valueAdOf(source, x.ad);
       if (c) want[x.ad] = c;
-      if (!x.handledAt) { addObj('ad', x.ad); addObj('adset', x.adset || (c && c.adsetId)); addObj('campaign', x.campaign || (c && c.campaignId)); }
+      if (x.needLog) { addObj('ad', x.ad); addObj('adset', x.adset || (c && c.adsetId)); addObj('campaign', x.campaign || (c && c.campaignId)); }
     });
     var ads = Object.keys(want).map(function (id) { return valueAdRow(want[id]); }).slice(0, 400);
     var acts = valueActionsFor(source, objs);
     if (acts && acts.need) {
-      if (!st.snapAsked && p === 'snapchat' && typeof snapValueChanges === 'function') {
-        st.snapAsked = true;
+      if (st.snapAsked !== loadSeq[p] && p === 'snapchat' && typeof snapValueChanges === 'function') {
+        st.snapAsked = loadSeq[p];
         snapValueChanges(source.slice('snapchat:'.length), acts.need.map(function (o) { return { level: o.level === 'adset' ? 'adsquad' : o.level, id: o.id }; }), tz)
           .then(function (got) { if (got) valueSync(source, true); });
       }
       acts = null;
     }
-    // نفس الحالة = نفس الإعلانات المبعوتة ونفس الفترة والسجل والموافقة (المشكلة اللي الرد نفسه سجّلها مبتعملش طلب تاني: إعلانها اتبعت أصلاً)
+    // نفس الحالة = نفس التحميل ونفس الإعلانات المبعوتة ونفس الفترة والسجل والموافقة (المشكلة اللي الرد نفسه سجّلها مبتعملش طلب تاني: إعلانها اتبعت أصلاً)
     // والسجل بنفسه (بدايته وعدده) مش اللي اتبعت منه: مشكلة جديدة بتضيف عناصرها، وتعديلاتها كلها قبل تنبيهها فمبتفرقش
     var log = valueActions[source];
-    var key = JSON.stringify([urgent.map(function (u) { return u.adId; }).sort(), Object.keys(want).sort(), r.since, r.until,
+    var key = JSON.stringify([loadSeq[p], bad, urgent.map(function (u) { return u.ad; }).sort(), Object.keys(want).sort(), r.since, r.until,
       acts && log ? [log.since, (log.list || []).length] : null, valueAcked()]);
     if (!force && !resume && st.key === key && Date.now() - st.at < VALUE_RESYNC) return;
     st.busy = true; st.key = key; st.at = Date.now(); st.resume = false;
-    var body = { tz: tz, sales: valueHasSales(source), ads: ads, urgent: urgent, actions: acts, since: r.since, until: r.until };
+    // آخر يوم في أرقام الكروت = النهارده بتوقيت الحساب وقت التحميل
+    var day = cards.map(function (c) { return (c.dailyDates || []).slice(-1)[0] || ''; }).sort().pop();
+    var body = bad ? { since: r.since, until: r.until } :
+      { tz: tz, day: day, sales: valueHasSales(source), ads: ads, urgent: urgent, actions: acts, since: r.since, until: r.until };
     if (resume) body.resume = true;
     var cur = valueCurrency(source);
     if (/^[A-Z]{3}$/.test(cur)) body.currency = cur;
@@ -3715,16 +3704,16 @@
     // السجل اللي الطلب رايح له: صاحب الحساب («كل حساب بمتجره»)، أو المتجر المفتوح لو الخادم لسه قبل التحديث (accountCall)
     var recordOf = function () { return routed() ? ownerKeyOf(source) : storeId(); }, owner = recordOf();
     // st.req: فصل المنصة والطلب ده شغّال (digestDisconnect)
-    st.req = accountCall('value.sync', source, body);
+    st.req = accountCall(bad ? 'value.list' : 'value.sync', source, body);
     st.req.then(function (res) {
       st.busy = false;
       if (resume) valueView.read[source] = res && res.track === 'ok' ? null : 'err';
       if (!res || !Array.isArray(res.problems) || sourceOf(p) !== source || recordOf() !== owner) return;
       valueRec[source] = { consent: res.consent === true, track: res.track || null, tracked: res.tracked || null, problems: res.problems, since: r.since, until: r.until };
-      // أول طلب في الجلسة: مشكلات لسه بتتحسب ومبعتناش أيامها (مكناش نعرفها) — طلب تاني على طول بأيامها
-      if (!st.second && res.problems.some(function (x) { return !x.final && !want[x.ad] && valueAdOf(source, x.ad); })) {
+      // أول طلب في الجلسة: مشكلات لسه بتتحسب ومبعتناش أيامها (مكناش نعرفها) — طلب تاني على طول بأيامها (وst.again تحت ممكن يكون بعته: نفس المفتاح)
+      if (!st.second && !bad && res.problems.some(function (x) { return !x.final && !want[x.ad] && valueAdOf(source, x.ad); })) {
         st.second = true;
-        setTimeout(function () { valueSync(source, true); }, 0);
+        setTimeout(function () { valueSync(source); }, 0);
       }
       if (st.again) { st.again = false; valueSync(source); }
       renderValueAgain();
@@ -3774,11 +3763,10 @@
   }
   // سجل التعديلات وصل (meta.js / snapchat.js / google.js): الحساب بيتسجّل تاني بيه (التصرّف ووقته الحقيقي)
   function valueActionsArrived(source) { if (valueReady(source)) valueSync(source); loadExtraAlerts(source); }
-  // عدد المشكلات جوه جملة: «مشكلة واحدة» / «مشكلتين» (مرفوعة: «مشكلتان») / «٣ مشكلات» / «١١ مشكلة» — «١ مشكلة» و«٢ مشكلة» مش فصحى
-  // (فحص حي ١٢ نوفمبر ٢٠٢٦: «٢ مشكلة تنتظر نظرتك»). بالإنجليزي زي ما هو
-  function problemsText(n, nominative) {
+  // عدد المشكلات جوه جملة: «مشكلة واحدة» / «مشكلتين» / «٣ مشكلات» / «١١ مشكلة» — «١ مشكلة» و«٢ مشكلة» مش صح (فحص حي ١٢ نوفمبر ٢٠٢٦). بالإنجليزي زي ما هو
+  function problemsText(n) {
     if (isAr() && n === 1) return 'مشكلة واحدة';
-    if (isAr() && n === 2) return nominative ? 'مشكلتان' : 'مشكلتين';
+    if (isAr() && n === 2) return 'مشكلتين';
     return ar(n) + ' ' + noun(n, 'n.problem');
   }
   function valueStatusOf(x) { return x.status === 'handled' ? 'handled' : (x.status === 'ended' ? 'ended' : 'open'); }
@@ -3989,12 +3977,10 @@
         tile(t('val.lost.k'), moneyByCur(d.period.lost), t('val.lost.s'), 'value-tile-lost') + '</div>';
     }
     if (d.pending.n) {
-      // المثنى ليه جملته (الفعلين بيتثنّوا: «مشكلتان تنتظران… وتهدران…»). ومن غير أي مبلغ يومي (إعلانات مصرفتش في آخر أيام) الجملة من غير
-      // «وتهدر نحو ٠ … يومياً»
-      var two = isAr() && d.pending.n === 2, pn = problemsText(d.pending.n, true);
-      var wastes = Object.keys(d.pending.daily).some(function (k) { return d.pending.daily[k] > 0; });
-      var ptxt = wastes ? t(two ? 'val.pending2' : 'val.pending', { n: pn, v: moneyInLine(d.pending.daily) }) : t(two ? 'val.pendingOnly2' : 'val.pendingOnly', { n: pn });
-      html += '<div class="value-pending"><span>' + esc(ptxt) + '</span>' +
+      // من غير عدد: التنبيهات المعرّضة للهدر «الآن» غير «تحتاج تدخّلك» اللي في المربع (مشكلات الفترة المختارة) — رقمين مختلفين لنفس المعنى جنب بعض كانوا
+      // بيلخبطوا. ومن غير أي مبلغ يومي (إعلانات مصرفتش في آخر أيام) الجملة من غير «وتضيّع حوالي ٠»
+      var one = d.pending.n === 1 ? '1' : '', wastes = Object.keys(d.pending.daily).some(function (k) { return d.pending.daily[k] > 0; });
+      html += '<div class="value-pending"><span>' + esc(wastes ? t('val.pending' + one, { v: moneyInLine(d.pending.daily) }) : t('val.pendingOnly' + one)) + '</span>' +
         '<button type="button" class="value-cta" data-kpi="risk">' + esc(t('val.cta')) + '</button></div>';
     }
     // من أول مشكلة اتسجّلت (قرار صاحب المنتج ٢٦ نوفمبر: «يظل العميل يشعر بقيمة الأداة من وقت تسجيله») — لو فيه أكتر من مشكلات الفترة

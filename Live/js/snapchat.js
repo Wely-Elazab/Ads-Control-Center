@@ -106,6 +106,7 @@
       }
       var adsList = payload.ads || [];
       var statsList = (payload.stats && payload.stats.timeseries_stats) || [];
+      numbersBad['snapchat:' + adAccountId] = !!payload.statsError;
       if (!adsList.length) {
         setPlatformState('snapchat', { kind: 'empty' });
         setLoading('snapchat', false, msg('s.noAds'));

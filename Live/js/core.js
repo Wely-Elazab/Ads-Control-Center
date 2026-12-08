@@ -403,7 +403,13 @@
   // لو المستخدم بدّل الحساب بسرعة، رد الحساب القديم ممكن يوصل بعد الجديد ويكتب فوقه.
   // كل عملية تحميل لمنصة بتاخد رقم، والرد بيتجاهل نفسه لو بقى قديم
   var loadSeq = {};
-  function beginLoad(platform) { loadSeq[platform] = (loadSeq[platform] || 0) + 1; return loadSeq[platform]; }
+  // وسجل تعديلات حسابات المنصة (ui.js valueActions) بيتمسح مع كل تحميل: سجل أقدم من الأرقام كان هيقول «انتهت بدون تصرّف» على إعلان العميل لسه موقّفه،
+  // لحد ما السجل الجديد يوصل
+  function beginLoad(platform) {
+    loadSeq[platform] = (loadSeq[platform] || 0) + 1;
+    if (typeof valueActions !== 'undefined') Object.keys(valueActions).forEach(function (k) { if (k.indexOf(platform + ':') === 0) delete valueActions[k]; });
+    return loadSeq[platform];
+  }
   function isCurrentLoad(platform, token) { return loadSeq[platform] === token; }
 
   // ---------- فترة البيانات ----------
@@ -693,6 +699,9 @@
   // numbersPending = أرقام المنصة دي لسه مجاتش (الكروت ممكن تكون ظاهرة من غير أرقام) — قفل الصفحة (renderPageLock في ui.js)
   // بيستناها. opts.bg = الأرقام وصلت وفاضل تحميل في الخلفية بس (الإعلانات المتوقفة) — مفيش قفل
   var numbersPending = {};
+  // numbersBad = أرقام الحساب ده طلبها فشل أو وصلت ناقصة (الكروت ظاهرة بأصفار أو من غير حملات PMax، والحالة بتقول كده): سجل «ما حققته» بيتقري بس ومبيتسجّلش
+  // فيه (ui.js valueSync) — أصفار فوق أرقام حقيقية، ومشكلات قايمة كانت هتبان إنها خلصت
+  var numbersBad = {};
   function setLoading(platform, on, text, opts) {
     loadingPlatforms[platform] = !!on;
     numbersPending[platform] = !!on && !(opts && opts.bg);

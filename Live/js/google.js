@@ -262,6 +262,7 @@
       }
       var days = daysFromRange(payload.range), extra = googleExtra(payload);
       googleOrders[customerId] = extra.orders;
+      numbersBad['google:' + customerId] = !!payload.pmaxError;
       // حملات Performance Max بتتعرض ككارت لكل حملة جنب الإعلانات (Google مبترجّعش إعلاناتها منفصلة)
       var pmaxCandidates = transformGooglePmax(payload.pmax, payload.pmaxPeriod, days, info.currency, payload.storePmax, payload.storePmaxPeriod,
         payload.pmaxPeriodDaily, payload.storePmaxPeriodDaily, payload.period, extra);
