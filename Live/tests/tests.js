@@ -10055,11 +10055,12 @@
     // القراءة اليومية بيد المستخدم (سياسة الخصوصية — ٧ ديسمبر ٢٠٢٦): «أوقف» بضغطتين، و«استأنفها» مع طلب التسجيل (resume مرة واحدة)، والتركيز بيفضل
     // على الزرار بعد كل رسم (اللوحة بتترسم من الأول مع كل ضغطة)
     testAsync('قيمة الأداة: القراءة اليومية بيد المستخدم — «أوقف» بضغطتين، وبعدها «استأنفها»، والفشل بيتقال، والتركيز بيفضل على الزرار', function () {
-      var src = 'meta:act_7', calls = [], fail = false, box = document.getElementById('dxWaste'), home = box.parentNode, next = box.nextSibling;
+      var src = 'meta:act_7', calls = [], writes = [], fail = false, box = document.getElementById('dxWaste'), home = box.parentNode, next = box.nextSibling;
       var old = { act: activeSources.meta, info: accountInfo[src], rec: valueRec[src], st: valueState[src], sync: window.syncCall, tok: window.platformTokenOf, last: valueLast, period: period,
-        opts: platformOptions.meta, lang: I18N.lang };
+        opts: platformOptions.meta, lang: I18N.lang, state: userSetState, set: userSet, write: window.writeUserSettings };
       var restore = function () {
         I18N.setLang(old.lang);
+        userSetState = old.state; userSet = old.set; window.writeUserSettings = old.write;
         activeSources.meta = old.act; if (old.act === undefined) delete activeSources.meta;
         if (old.info === undefined) delete accountInfo[src]; else accountInfo[src] = old.info;
         if (old.rec === undefined) delete valueRec[src]; else valueRec[src] = old.rec;
@@ -10072,6 +10073,10 @@
       var state = function () { return [btn().textContent, btn().getAttribute('data-do'), document.activeElement === btn()]; };
       try {
         I18N.setLang('ar');
+        // الإعدادات ثابتة هنا: ملاحظة التسجيل الجديد ظهرت قبل كده (valueSeen3). اللوحة ظاهرة، فلو الملاحظة لسه مستنية كانت بتتكتب لوحدها مع أول رسم في
+        // المتصفح اللي بيرسم فعلاً (CI ١٢ ديسمبر ٢٠٢٦: usettings.set زيادة في الطلبات) — ومحليّاً من غير رسم مبتحصلش
+        userSetState = 'ready'; userSet = { prefs: { valueSeen3: true } };
+        window.writeUserSettings = function (x) { writes.push(x); return Promise.resolve({}); };
         document.body.appendChild(box);   // ظاهرة، عشان التركيز يشتغل
         period = { preset: 'last7' };
         activeSources.meta = 'act_7'; accountInfo[src] = { timeZone: 'UTC', currency: 'SAR' }; platformOptions.meta = [{ value: 'act_7', label: 'Meta — متجر النخبة' }];
@@ -10119,6 +10124,7 @@
         valueRec[src].tracked = { status: 'ok', readOn: null, own: null, others: true };
         paintValue();
         eq(btn(), null, 'not followed by this user: no button');
+        eq(writes, [], 'no settings written (the notice was already shown)');
         restore();
       }, function (e) { restore(); throw e; });
     });
