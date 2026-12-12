@@ -3683,18 +3683,21 @@
     // التدقيق الشامل ٢٥ نوفمبر ٢٠٢٦ (٦٧ — dxReloaders.google وcmpLoaders.google متنفّذوش): تغيير «قارن مع» لوحده بيعيد ملخص المتجر
     // وأرقام المقارنة لكل منصة شغّالة (ui.js applyCompare — اتختبر لـ Meta بدالة بديلة بس). الحساب لما يتحمّل بيسجّل دواله للحساب نفسه،
     // ودوال حساب اتبدّل مبتطلبش حاجة (رد قديم ميكتبش فوق الحساب الجديد)
-    testAsync('Google: تغيير المقارنة بيعيد ملخص المتجر وأرقام المقارنة للحساب الحالي بس', function () {
-      var realFetch = window.fetch, prevDx = window.loadGoogleDiagnosis, prevCmp = window.loadGoogleCompare, asked = [], first = {};
-      var restore = function () { window.fetch = realFetch; window.loadGoogleDiagnosis = prevDx; window.loadGoogleCompare = prevCmp; };
+    testAsync('Google: تغيير المقارنة بيعيد ملخص المتجر وأرقام المقارنة للحساب الحالي بس، وفتح الحساب بيجدد صلاحيته في البريد', function () {
+      var realFetch = window.fetch, prevDx = window.loadGoogleDiagnosis, prevCmp = window.loadGoogleCompare, prevAuto = window.digestAutoRefresh, asked = [], renewed = [], first = {};
+      var restore = function () { window.fetch = realFetch; window.loadGoogleDiagnosis = prevDx; window.loadGoogleCompare = prevCmp; window.digestAutoRefresh = prevAuto; };
       window.fetch = fakeFetch({ ads: [], metrics: [], periodMetrics: null, pmax: rows, pmaxPeriod: null, pmaxError: null, range: { since: KEYS[0], until: KEYS[6] } });
       window.loadGoogleDiagnosis = function (id) { asked.push('dx:' + id); };
       window.loadGoogleCompare = function (id) { asked.push('cmp:' + id); };
+      // Google في البريد (١٢ ديسمبر ٢٠٢٦): الحساب لما يتفتح نسخته على الخادم بتتجدد (ui.js digestAutoRefresh — مرة في الجلسة)
+      window.digestAutoRefresh = function (id, platform) { renewed.push(id + ':' + platform); };
       accountInfo['google:991'] = { currency: 'EGP' }; accountInfo['google:992'] = { currency: 'EGP' };
       sessionTokens.google = { token: 'tok', expiresAt: Date.now() + 3600000 };
       googleAccessToken = 'tok';
       loadGoogleAdsForAccount('991');
       return tick().then(tick).then(function () {
         eq(asked, ['dx:991', 'cmp:991'], 'loading asks both once');
+        eq(renewed, ['991:google'], 'the email access is renewed when the account opens');
         first = { dx: dxReloaders.google, cmp: cmpLoaders.google };
         asked.length = 0;
         first.dx(); first.cmp();
@@ -5577,7 +5580,9 @@
           (invite.match(/وتشوف أرقام إعلاناته بصلاحيتك أنت على المنصة/g) || []).length === 2, 'invite page: both roles, their own access');
         ok(help.indexOf('لمسؤول الإعلانات') < 0 && help.indexOf('ولا يراها غيرك') < 0 && help.indexOf('وما يشوفها غيرك') < 0 && help.indexOf('ونحفظ الإعدادات للمتجر') > -1 &&
           help.indexOf('فنحفظ إعداداته لك أنت بس') > -1, 'help: the store\'s settings, and an account outside your stores');
-        ok(help.indexOf('بعد ربط المتجر به') < 0 && help.indexOf('once the store is connected') < 0 && help.indexOf('ومتاح لحسابات Meta وSnapchat.') > -1, 'help: no Google email through a store connection');
+        // Google في البريد بصلاحية المستخدم نفسه من ١٢ ديسمبر ٢٠٢٦ (زي Snapchat) — مش بربط المتجر
+        ok(help.indexOf('بعد ربط المتجر به') < 0 && help.indexOf('once the store is connected') < 0 && help.indexOf('ومتاح لحسابات Meta وSnapchat وGoogle Ads.') > -1 &&
+          help.indexOf('available for Meta, Snapchat and Google Ads accounts.') > -1, 'help: Google email with your own access, not through a store connection');
         ok(help.indexOf('summary, email and schedule') > -1, 'help: each teammate has their own schedule (the settings follow the account)');
         ok(terms.indexOf('ربط المتجر') < 0 && terms.indexOf('store\'s connection') < 0, 'terms: no store connection');
         ok(home.indexOf('بدون ما يحتاجون صلاحية') < 0 && home.indexOf('no platform access needed') < 0 && home.indexOf('اربط متجرك بكل منصة') < 0 &&
@@ -7776,6 +7781,88 @@
         }).then(function () { window.fetch = platformFetch; }, function (e) { window.fetch = platformFetch; throw e; });
       });
     });
+    // Google في البريد (١٢ ديسمبر ٢٠٢٦ — زي Snapchat): نفس الباب بمفتاح المُشغّل، والنسخة بتتفتح لصاحبها بس، ودوال الأداة نفسها (قراءة بس)
+    // بجلسة جديدة — مفتاح الجلسة اللي جاي في الطلب بيتجاهل، ومفتاح الجلسة ومفتاح التجديد مبيطلعوش
+    testAsync('المُشغّل: /api/digest-fetch لـ Google — دوال القراءة الثلاثة بس، والنسخة لصاحبها بس، وجلسة جديدة مش اللي في الطلب، والرفض = AUTH والعطل = UPSTREAM', function () {
+      var w, env = { GOOGLE_CLIENT_ID: 'gid', GOOGLE_CLIENT_SECRET: 'gsecret' }, KEY = new Array(65).join('k');
+      var A = '11111111-2222-3333-4444-555555555555', B = '99999999-8888-7777-6666-555555555555';
+      var asked = [], sealedA;
+      var seal = function (token) { return import('/api/_seal.js').then(function (s) { return s.sealToken('google', 'gsecret', token, undefined, A); }); };
+      return withPlatform(function (u, p) {
+        if (u.indexOf('/tokeninfo') > -1) return { body: { azp: 'gid', aud: 'gid', scope: 'https://www.googleapis.com/auth/adwords', expires_in: 3000 } };
+        if (p.refresh_token === 'g-ref-1') return { body: { access_token: 'ya29.fresh-1', expires_in: 3600 } };
+        if (p.refresh_token === 'g-ref-rot') return { body: { access_token: 'ya29.fresh-2', expires_in: 3600, refresh_token: 'g-ref-rotated' } };
+        if (p.refresh_token === 'g-ref-down') return { status: 503, body: { error: 'backend_error' } };   // Google واقعة وقت التجديد
+        return { status: 400, body: { error: 'invalid_grant' } };
+      }, function (sent) {
+        var refreshes = function () { return sent.filter(function (x) { return x.params.grant_type === 'refresh_token'; }); };
+        var platformFetch = window.fetch;
+        var reply = function (obj, status) { return Promise.resolve(new Response(JSON.stringify(obj), { status: status || 200, headers: { 'Content-Type': 'application/json' } })); };
+        window.fetch = function (url, opts) {
+          var u = String(url);
+          if (u.indexOf('/rest/v1/rpc/runner_key_check') > -1) return reply(JSON.parse(opts.body).p_key === KEY);
+          if (u.indexOf('googleads.googleapis.com') > -1) {
+            asked.push(new Headers((opts && opts.headers) || {}).get('authorization'));
+            if (u.indexOf(':listAccessibleCustomers') > -1) return reply({ resourceNames: ['customers/1234567890'] });
+            return reply([{ results: [{ customerClient: { id: '1234567890', descriptiveName: 'G Store', manager: false, status: 'ENABLED', currencyCode: 'SAR', timeZone: 'Asia/Riyadh' } }] }]);
+          }
+          return platformFetch.apply(this, arguments);
+        };
+        var runner = function (body, key) {
+          var h = { 'Content-Type': 'application/json' };
+          if (key) h['x-runner-key'] = key;
+          return w.default.fetch(new Request(location.origin + '/api/digest-fetch', { method: 'POST', headers: h, body: JSON.stringify(body) }),
+            Object.assign({ ASSETS: { fetch: function (req) { return fetch(new URL(req.url).pathname); } } }, env)).then(json);
+        };
+        var list = function (sealed, extra) {
+          return Object.assign({ platform: 'google', user: A, sealed: sealed, endpoint: 'google-list-accounts', params: { accessToken: 'ya29.from-the-request' } }, extra || {});
+        };
+        return seal('g-ref-1').then(function (sl) {
+          sealedA = sl;
+          return worker();
+        }).then(function (m) {
+          w = m;
+          return runner(list(sealedA), null);
+        }).then(function (r) {
+          eq([r.status, r.data.code, sent.length], [403, 'RUNNER', 0], 'no runner key: refused before anything');
+          return Promise.all([runner(list(sealedA, { user: B }), KEY), runner(list(sealedA, { endpoint: 'google-token' }), KEY), runner(list(sealedA, { endpoint: '__proto__' }), KEY),
+            runner(list(sealedA, { endpoint: 'constructor' }), KEY), runner(list(sealedA, { endpoint: 'snapchat-ads-fetch' }), KEY), runner(list(sealedA, { params: ['x'] }), KEY),
+            runner(list(sealedA, { params: null }), KEY), runner(list(sealedA, { user: 'not-a-user' }), KEY), runner(list(''), KEY)]);
+        }).then(function (rs) {
+          eq(rs.map(function (r) { return [r.status, r.data.code || null]; }), [[401, 'AUTH'], [400, 'BAD_REQUEST'], [400, 'BAD_REQUEST'], [400, 'BAD_REQUEST'], [400, 'BAD_REQUEST'],
+            [400, 'BAD_REQUEST'], [400, 'BAD_REQUEST'], [400, 'BAD_REQUEST'], [400, 'BAD_REQUEST']],
+            'another user\'s copy does not open; only the three read functions, with params, a user and a copy');
+          eq(refreshes().length, 0, 'nothing renewed for a refused request');
+          return runner(list(sealedA), KEY);
+        }).then(function (r) {
+          eq([r.status, r.data.status], [200, 200]);
+          eq(r.data.data.accounts.map(function (a) { return [a.id, a.loginCustomerId, a.timeZone]; }), [['1234567890', '1234567890', 'Asia/Riyadh']], 'the tool\'s own reply');
+          var rf = refreshes();
+          eq([rf.length, rf[0].params.refresh_token, rf[0].params.client_id, rf[0].params.client_secret], [1, 'g-ref-1', 'gid', 'gsecret']);
+          ok(asked.length === 2 && asked.every(function (a) { return a === 'Bearer ya29.fresh-1'; }), 'Google Ads is asked with the fresh session, never the one in the request: ' + asked.join(' | '));
+          var out = JSON.stringify(r.data);
+          ok(out.indexOf('ya29.fresh-1') < 0 && out.indexOf('g-ref-1') < 0, 'neither the session nor the refresh token leaves the worker');
+          ok(/^v2\./.test(r.data.sealed) && r.data.sealed !== sealedA, 'a fresh copy for the server');
+          return import('/api/_seal.js').then(function (s) {
+            return Promise.all([s.unsealToken('google', 'gsecret', r.data.sealed, undefined, A), s.unsealToken('google', 'gsecret', r.data.sealed, undefined, B),
+              s.unsealToken('snapchat', 'gsecret', r.data.sealed, undefined, A)]);
+          });
+        }).then(function (o) {
+          eq(o, ['g-ref-1', null, null], 'the fresh copy: the same refresh token, still bound to its owner and to Google');
+          return seal('g-ref-rot').then(function (sl) { return runner(list(sl), KEY); });
+        }).then(function (r) {
+          eq(r.status, 200);
+          return import('/api/_seal.js').then(function (s) { return s.unsealToken('google', 'gsecret', r.data.sealed, undefined, A); });
+        }).then(function (rt) {
+          eq(rt, 'g-ref-rotated', 'a new refresh token from Google is the one kept');
+          return Promise.all([seal('g-ref-revoked'), seal('g-ref-down')]);
+        }).then(function (sl) {
+          return Promise.all([runner(list(sl[0]), KEY), runner(list(sl[1]), KEY)]);
+        }).then(function (rs) {
+          eq(rs.map(function (r) { return [r.status, r.data.code]; }), [[401, 'AUTH'], [502, 'UPSTREAM']], 'Google refused the refresh token = connect again; Google down = try again later');
+        }).then(function () { window.fetch = platformFetch; }, function (e) { window.fetch = platformFetch; throw e; });
+      });
+    });
 
     // ربط المتجر (المرحلة ٢ — ٢٨ نوفمبر ٢٠٢٦): خادمنا بس (مفتاح المُشغّل)، والكود بيتبدّل بمفتاح تجديد للمتجر مقفول بيه — مفتاح المنصة عمره ما بيطلع
     testAsync('ربط المتجر: /api/store-fetch لخادمنا بس — الكود بيتبدّل بمفتاح تجديد مقفول بالمتجر، والقراءة بالكاش أو بالتجديد، ونسخة متجر متتفتحش لمتجر تاني', function () {
@@ -8738,20 +8825,26 @@
 
     // التدقيق الشامل ١٥ نوفمبر ٢٠٢٦ (٨٩–٩١ — قرار صاحب المنتج «صحّحها باللغتين وانشرها»): الصفحات العامة كانت بتقول إن الملخص بالبريد
     // لحسابات Meta بس (وهو لـ Snapchat من ٣١ أكتوبر)، وإن Google في وضع الاختبار (وهي في الإنتاج من ٣١ أكتوبر)، والخصوصية من غير Have I Been Pwned
-    testAsync('الصفحات العامة: الملخص بالبريد لـ Meta وSnapchat، وGoogle مش في وضع الاختبار، وكل طرف ثالث مذكور — باللغتين', function () {
+    testAsync('الصفحات العامة: الملخص بالبريد لـ Meta وSnapchat وGoogle Ads (بصلاحية المستخدم)، وGoogle مش في وضع الاختبار، وكل طرف ثالث مذكور — باللغتين', function () {
       var pages = ['/home.html', '/help.html', '/terms.html', '/privacy.html', '/data-deletion.html'];
       return Promise.all(pages.map(function (u) { return fetch(u + '?t=' + Date.now()).then(function (r) { return r.text(); }); })).then(function (files) {
         var all = files.join('\n').replace(/<!--[\s\S]*?-->/g, '');
         var gone = [/لكل حساب Meta على حدة/, /per Meta account/, /وضع الاختبار/, /testing mode/, /كل ٧ أيام تقريباً/, /once every 7 days/, /Test users?\b/, /مستخدمي الاختبار/,
           /لم يُفعَّل في التجربة/, /hasn't been activated in the pilot/, /بريدك الإلكتروني لدى Google/, /your email with Google/, /ولحسابات Meta (يصلك|يمكنك)/, /For Meta accounts,/,
-          /تفعّلها بنفسك لحساب Meta/, /for a Meta account,/, /بجانب Meta —/, /next to Meta —/, /حسابات Google وTikTok/, /Google and TikTok accounts/, /انتظر رسالتنا التي تؤكد/, /Wait for our message/]
+          /تفعّلها بنفسك لحساب Meta/, /for a Meta account,/, /بجانب Meta —/, /next to Meta —/, /حسابات Google وTikTok/, /Google and TikTok accounts/, /انتظر رسالتنا التي تؤكد/, /Wait for our message/,
+          // Google في البريد بصلاحية المستخدم نفسه من ١٢ ديسمبر ٢٠٢٦ (زي Snapchat): مبقاش «بعد ربط المتجر» ولا Meta وSnapchat بس
+          /بعد ما تربط متجرك فيه/, /once your store is connected to it/, /و١٠ من Google Ads عن طريق ربط المتجر/, /10 from Google Ads through the store's connection/,
+          /ومتاح لحسابات Meta وSnapchat\./, /available for Meta and Snapchat accounts/, /بجانب Meta أو Snapchat،/, /next to Meta or Snapchat,/, /تفعّلها بنفسك لحساباتك في Meta وSnapchat،/,
+          /for your Meta and Snapchat accounts;/, /إلا ربط المتجر إن ربط مالكه المتجر بـ Google/, /except the store's connection if its owner/]
           .filter(function (re) { return re.test(all); }).map(String);
         eq(gone, [], 'no outdated statement left');
         eq((files[3].match(/Have I Been Pwned/g) || []).length, 2, 'the privacy policy names the password-breach check, in both languages');
-        ok(/لحساباتك في Meta وSnapchat/.test(files[2]) && /your Meta and Snapchat accounts/.test(files[2]), 'the terms: the email summary is for Meta and Snapchat');
-        // الصفحة الرئيسية من ٢٩ نوفمبر ٢٠٢٦ (المرحلة ٥): Google كمان — بعد ربط المتجر بيه (المرحلة ٤ب)
-        ok(/لحسابات Meta وSnapchat، ولحساب Google Ads بعد ما تربط متجرك فيه/.test(files[0]) &&
-          /for Meta and Snapchat accounts, and for your Google Ads account once your store is connected to it/.test(files[0]), 'the home page too');
+        ok(/لحساباتك في Meta وSnapchat وGoogle Ads/.test(files[2]) && /your Meta, Snapchat and Google Ads accounts/.test(files[2]), 'the terms: the email summary is for all three');
+        ok(/لحسابات Meta وSnapchat وGoogle Ads\./.test(files[0]) && /for Meta, Snapchat and Google Ads accounts\./.test(files[0]), 'the home page too');
+        // الخصوصية: نسخة Google المحفوظة للبريد — متى تتحفظ ومتى تتمسح وإنها بتتفتح في الخادم بس، باللغتين
+        ok(/إذا أضفت حساب Google Ads إلى ملخصك بالبريد/.test(files[3]) && /if you add a Google Ads account to your email summary/.test(files[3]), 'privacy: the Google copy for the email');
+        ok(/ولا تُفتح نسخ Snapchat وGoogle Ads إلا داخل خادم Ads Center/.test(files[3]) && /The Snapchat and Google Ads copies can only be opened inside Ads Center's server/.test(files[3]),
+          'privacy: opened only inside our server');
       });
     });
     // نفس الجمل جوه الأداة نفسها (٩٨ — قراءة كل جملة): رسالتا فشل الدخول بـ Google كانوا لسه بيقولوا «هذا البريد لم يُفعَّل في التجربة بعد» عن
@@ -10223,32 +10316,35 @@
     });
     // «فصل» طلبه موصلش: بيتبعت تاني في الفتح الجاي — إلا لو المنصة اتربطت تاني (كان هيمسح ملخصه ومتابعاته الجديدة). ولو فيه طلب شغّال، العلامة
     // بتفضل لحد ما آخر فصل يوصل
-    testAsync('«فصل» منصة وقع النت وقتها: بيتبعت تاني في الفتح الجاي، وربطها من جديد بيلغيه', function () {
+    testAsync('«فصل» منصة وقع النت وقتها: بيتبعت تاني في الفتح الجاي (Google كمان)، وربطها من جديد بيلغيه', function () {
       var src = 'meta:act_7', calls = [], fail = true, done, stored = localStorage.getItem(UNLINK_KEY), old = { sync: window.syncCall, st: valueState[src], req: digestReq, ref: digestRefreshed, known: digestKnown,
-        has: digestHas, ui: digestUi, last: lastAccounts.meta, snap: lastAccounts.snapchat, conn: window.isConnected, state: userSetState, stores: storeState, auth: window.AuthLogin };
+        has: digestHas, ui: digestUi, last: lastAccounts.meta, snap: lastAccounts.snapchat, goo: lastAccounts.google, conn: window.isConnected, state: userSetState, stores: storeState, auth: window.AuthLogin };
       var restore = function () {
         window.syncCall = old.sync; window.isConnected = old.conn; window.AuthLogin = old.auth; if (old.st === undefined) delete valueState[src]; else valueState[src] = old.st;
         digestReq = old.req; digestRefreshed = old.ref; digestKnown = old.known; digestHas = old.has; digestUi = old.ui; userSetState = old.state; storeState = old.stores;
         if (old.last === undefined) delete lastAccounts.meta; else lastAccounts.meta = old.last;
         if (old.snap === undefined) delete lastAccounts.snapchat; else lastAccounts.snapchat = old.snap;
+        if (old.goo === undefined) delete lastAccounts.google; else lastAccounts.google = old.goo;
         if (stored == null) localStorage.removeItem(UNLINK_KEY); else localStorage.setItem(UNLINK_KEY, stored);
       };
       try {
         localStorage.removeItem(UNLINK_KEY);
-        digestReq = {}; delete valueState[src]; delete lastAccounts.meta; delete lastAccounts.snapchat;
+        digestReq = {}; delete valueState[src]; delete lastAccounts.meta; delete lastAccounts.snapchat; delete lastAccounts.google;
         window.isConnected = function () { return false; };
         window.syncCall = function (b) { calls.push(b.action + ':' + (b.platform || 'meta')); return fail ? Promise.reject(new Error('offline')) : Promise.resolve({ ok: true }); };
         digestDisconnect('meta');
         digestDisconnect('snapchat');
+        // Google في البريد من ١٢ ديسمبر ٢٠٢٦: «فصل» بتاعه بيتحفظ ويتبعت تاني زي التانيين
+        digestDisconnect('google');
       } catch (e) { restore(); throw e; }
       return sleep(20).then(function () {
-        eq([calls.length, unlinkWaiting()], [2, ['meta', 'snapchat']], 'both are kept for the next visit');
-        // الفتح الجاي: Snapchat اتربطت تاني، وMeta لأ — وطلب الإعدادات نفسه هو اللي بيبعته
+        eq([calls.length, unlinkWaiting()], [3, ['meta', 'snapchat', 'google']], 'all three are kept for the next visit');
+        // الفتح الجاي: Snapchat اتربطت تاني، وMeta وGoogle لأ — وطلب الإعدادات نفسه هو اللي بيبعته
         calls = []; fail = false; lastAccounts.snapchat = 'acc-1';
         window.AuthLogin = { read: function () { return { email: 'x@example.com' }; } };
         userSetState = 'none'; storeState = 'ready';
         pullUserSettings();
-        eq(calls.slice(0, 1), ['digest.disconnect:meta'], 'sent again with the first request of the visit');
+        eq(calls.slice(0, 2), ['digest.disconnect:meta', 'digest.disconnect:google'], 'sent again with the first request of the visit');
         ok(calls.indexOf('digest.disconnect:snapchat') < 0, 'reconnected since: not sent');
         return sleep(20);
       }).then(function () {
@@ -13910,6 +14006,89 @@
             return openPanel();
           }).then(function () {
             ok(!panel().querySelector('[data-digest-add="snapchat"]'), 'no sealed copy on the device = no add button');
+          });
+        });
+      });
+    });
+    // Google في البريد (١٢ ديسمبر ٢٠٢٦ — قرار صاحب المنتج ٥ ديسمبر: «اضف ملخص جوجل مثل ميتا وسناب شات»): نفس طريق Snapchat بنسخة Google
+    // المقفولة اللي على الجهاز (core.js sealedFor). قبلها Google كان بربط المتجر بس، والربط اتشال
+    var G_ACC = '1234567890', G_SEALED = 'v2.' + new Array(17).join('C') + '.' + new Array(41).join('D');
+    var withGoogle = function (fn) {
+      var saved = { g: activeSources.google, opts: platformOptions.google, info: accountInfo['google:' + G_ACC], sealed: sealedFor('google') };
+      activeSources.google = G_ACC;
+      platformOptions.google = [{ value: G_ACC, label: 'Google Ads — G store' }];
+      accountInfo['google:' + G_ACC] = { timeZone: 'Asia/Kuwait', loginCustomerId: '9876543210' };
+      keepSealed('google', G_SEALED);
+      var restore = function () {
+        if (saved.g == null) delete activeSources.google; else activeSources.google = saved.g;
+        if (saved.opts === undefined) delete platformOptions.google; else platformOptions.google = saved.opts;
+        if (saved.info === undefined) delete accountInfo['google:' + G_ACC]; else accountInfo['google:' + G_ACC] = saved.info;
+        keepSealed('google', saved.sealed);
+      };
+      return Promise.resolve().then(fn).then(function (v) { restore(); return v; }, function (e) { restore(); throw e; });
+    };
+    testAsync('ملخص بحساب Google (زي Snapchat): التفعيل بالنسخة المقفولة واسم الحساب وتوقيته، وتجديدها لما يتفتح، و«فصل» Google بيخرّجه من البريد ويلغي الصلاحية عند Google', function () {
+      var state = { settings: null, accounts: [] };
+      return withDigest(function (b) {
+        if (b.action === 'digest.enable') state = { settings: ON, accounts: [{ platform: 'google', accountId: G_ACC, name: 'G store', tokenExpiresAt: '2027-02-10T00:00:00Z' }] };
+        return ok200(Object.assign({ ok: true, enabled: true }, state));
+      }, function (calls) {
+        return withGoogle(function () {
+          delete activeSources.meta;   // Google بس (withDigest بيرجّعه)
+          return openPanel().then(function () {
+            eq([calls[0].action, calls[0].platform, calls[0].accountId], ['digest.get', 'google', G_ACC], 'asks about the open Google account');
+            ok(panel().querySelector('#dxAutoEmail'), 'the form: a Google account can start a summary');
+            withLang('ar', function () { ok(panel().textContent.indexOf(t('dx.auto.intro', { name: 'G store' })) > -1, 'names the Google account'); });
+            panel().querySelector('#dxAutoEmail').value = 'a@store.com';
+            panel().querySelector('#dxAutoConsent').checked = true;
+            panel().querySelector('[data-digest-save]').click();
+            return tick2();
+          }).then(function () {
+            var c = calls[calls.length - 1];
+            eq([c.action, c.platform, c.accountId, c.sealed, c.name, c.timezone, 'token' in c], ['digest.enable', 'google', G_ACC, G_SEALED, 'G store', 'Asia/Kuwait', false],
+              'the sealed copy from the device, the account name and its time zone — no Meta token');
+            ok(panel().querySelector('.dx-auto-accts') && panel().textContent.indexOf('G store') > -1, 'listed in the summary');
+            // فتح الحساب بيجدد نسخته على الخادم (مرة في الجلسة — google.js بعد ما الإعلانات توصل)
+            var before = calls.length;
+            digestAutoRefresh(G_ACC, 'google'); digestAutoRefresh(G_ACC, 'google');
+            eq(calls.length - before, 1, 'once per session');
+            var r = calls[calls.length - 1];
+            eq([r.action, r.platform, r.accountId, r.sealed], ['digest.refresh', 'google', G_ACC, G_SEALED]);
+            // «فصل» Google: حساباته بتخرج من الملخص ونسخه على الخادم بتتمسح (قبل كده مكانش بيتبعت)، والصلاحية بتتلغي عند Google نفسها
+            var n = calls.length;
+            disconnectPlatform('google', true);
+            eq(calls.slice(n).filter(function (x) { return x && x.action === 'digest.disconnect'; }), [{ action: 'digest.disconnect', platform: 'google' }]);
+            // طلب الإلغاء بيطلع بعد لحظة (apiPost بيستنى دخول الأداة)
+            return tick2().then(function () {
+              eq(calls.slice(n).filter(function (x) { return x && x.revoke === true; }), [{ sealed: G_SEALED, revoke: true }], 'and the access is revoked at Google');
+            });
+          });
+        });
+      });
+    });
+    testAsync('الملخص مفعّل بحساب Meta وحساب Google مفتوح مش فيه: زرار إضافته بنسخته المقفولة، ومن غير نسخة مفيش زرار', function () {
+      var accounts = [{ platform: 'meta', accountId: 'act_1', name: 'Store', tokenExpiresAt: '2026-11-27T20:42:24Z' }];
+      return withDigest(function (b) {
+        if (b.action === 'digest.add') accounts = accounts.concat([{ platform: b.platform || 'meta', accountId: b.accountId, name: b.name, tokenExpiresAt: '2027-02-10T00:00:00Z' }]);
+        return ok200({ ok: true, settings: ON, accounts: accounts, current: { accountId: 'act_1', included: true, tokenWorks: true } });
+      }, function (calls) {
+        return withGoogle(function () {
+          return openPanel().then(function () {
+            var add = panel().querySelector('[data-digest-add="google"]');
+            ok(add, 'offered to add the open Google account');
+            withLang('ar', function () { eq(add.textContent, t('dx.auto.add', { name: 'G store' })); });
+            add.click();
+            return tick2();
+          }).then(function () {
+            var c = calls[calls.length - 1];
+            eq([c.action, c.platform, c.accountId, c.sealed, c.name, 'token' in c], ['digest.add', 'google', G_ACC, G_SEALED, 'G store', false]);
+            ok(!panel().querySelector('[data-digest-add]') && panel().querySelectorAll('.dx-auto-accts li').length === 2, 'both listed, nothing left to add');
+            accounts = accounts.slice(0, 1);
+            keepSealed('google', null);
+            digestUi = digestFresh();
+            return openPanel();
+          }).then(function () {
+            ok(!panel().querySelector('[data-digest-add="google"]'), 'no sealed copy on the device = no add button');
           });
         });
       });

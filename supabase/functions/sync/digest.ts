@@ -4,14 +4,15 @@
 // إعدادات التنبيهات (العائد المستهدف والحدود) مش هنا: إعدادات المستخدم (settings.ts)
 //
 // صلاحية Meta: بنبدّل المفتاح القصير (ساعة أو اتنين) بمفتاح طويل (نحو ٦٠ يوم) بسر التطبيق، ونشفّره AES-256-GCM بـ TOKEN_ENC_KEY
-// ومربوط برقم الحساب، ونحفظه للمستخدم عن طريق دوال vault_user_* بس. Snapchat (من ٣١ أكتوبر): النسخة المقفولة من مفتاح التجديد،
-// مشفّرة تاني بنفس المفتاح، عن طريق دوال vault_sealed_* (storeSealed تحت).
+// ومربوط برقم الحساب، ونحفظه للمستخدم عن طريق دوال vault_user_* بس. Snapchat (من ٣١ أكتوبر) وGoogle (من ١٢ ديسمبر ٢٠٢٦): النسخة
+// المقفولة من مفتاح التجديد، مشفّرة تاني بنفس المفتاح، عن طريق دوال vault_sealed_* (storeSealed تحت).
 // الإيقاف (أو «فصل» أو رابط الإيقاف) = الصلاحيات والإعدادات بيتمسحوا فوراً. سياسة الخصوصية، البندين ٣ و٧
 
 import { GRAPH, META_APP_ID, META_ID, MAIL_REPLY_TO, SITE, TOKEN, UUID_SHAPE, USER_ID, db, rpc, metaAccount, reply, sendEmail, mailHtml, esc, stripHidden, unsubHeaders } from './lib.ts';
 
 // سياسة الخصوصية: ملخص لكل مستخدم بإعداداته وحساباته، وحسابات Snapchat فيه، ومن ٢٩ نوفمبر ٢٠٢٦ حساب المتجر بربط المتجر (المرحلة ٤)،
-// ومن ١٢ ديسمبر ٢٠٢٦ الصلاحية بتتمسح مع الإيقاف إلا اللي سجل «ما حققته» محتاجه (نص dx.auto.consent اتغيّر، فنسخته بتتسجل مع الموافقة)
+// ومن ١٢ ديسمبر ٢٠٢٦ الصلاحية بتتمسح مع الإيقاف إلا اللي سجل «ما حققته» محتاجه (نص dx.auto.consent اتغيّر، فنسخته بتتسجل مع الموافقة).
+// Google بالصلاحية الشخصية (١٢ ديسمبر ٢٠٢٦) مغيّرش النص: «صلاحية قراءة الحسابات التي أضيفها» لأي منصة، والإضافة نفسها بزرار المستخدم
 const CONSENT_VERSION = '2026-12-12-value';
 // شكل المعرّف (UUID_SHAPE وUSER_ID) في lib.ts — تعريف واحد لكل الملفات
 const PLATFORMS = ['meta', 'snapchat', 'google', 'tiktok'];
@@ -188,7 +189,8 @@ export type StoreLinks = {
 };
 let links: StoreLinks | null = null;
 export function setStoreLinks(l: StoreLinks | null) { links = l; }
-// المنصات اللي الملخص بيقراها بربط المتجر — Google من ٤ب (٢٩ نوفمبر ٢٠٢٦)، وبالربط بس: مفيش صلاحية Google شخصية محفوظة عندنا
+// المنصات اللي الملخص بيقراها بربط المتجر — Google من ٤ب (٢٩ نوفمبر ٢٠٢٦). ومن ١٢ ديسمبر ٢٠٢٦ Google بالصلاحية الشخصية كمان زي Snapchat
+// (الربط بيتشال — قرار صاحب المنتج ٥ ديسمبر)، والربط لسه بيتجرّب الأول للي عنده لحد ما يتمسح
 const LINK_DIGEST = ['meta', 'snapchat', 'google'];
 const GOOGLE_ID = /^\d{10}$/;
 const STORE_SHAPE = new RegExp('^' + UUID_SHAPE + '$', 'i');
@@ -418,7 +420,7 @@ async function storedTokenWorks(user: string, account: string): Promise<boolean 
 // ---------- العمليات ----------
 // كل العمليات لصاحب الدخول (userId من handler.ts requireLogin) — ملخصه هو بس. إضافة حساب Meta محتاجة مفتاحه (token) بيثبت إن صاحبه
 // شايف الحساب. رابط الإيقاف (stop) من غير دخول: توقيعه هو الإثبات
-// الحساب المفتوح (open) = Meta: { accountId, token }، أو Snapchat: { platform: 'snapchat', accountId, sealed, name?, timezone? }
+// الحساب المفتوح (open) = Meta: { accountId, token }، أو Snapchat وGoogle: { platform, accountId, sealed, name?, timezone? }
 //   digest.get     ← { platform?, accountId? }  الملخص وحساباته (ولو الحساب المفتوح في الملخص: صلاحيته شغالة؟)
 //   digest.enable  ← { ...open, email, days?, hour?, lang, consent: true }  تفعيل بالحساب المفتوح
 //   digest.add     ← { ...open }                 إضافة الحساب المفتوح للملخص
@@ -511,7 +513,8 @@ export async function handleDigest(action: string, body: any, origin: string | n
   if (action === 'digest.disconnect') {
     // «فصل» منصة في الأداة: كل حساباتها بتخرج من ملخص المستخدم وصلاحياتها بتتمسح (الملخص بيفضل لو فيه حسابات من منصات تانية).
     // إلا اللي بيتقري بربط المتجر (المرحلة ٤): «فصل» بيشيل ربطه الشخصي هو، وربط المتجر لسه شغّال للفريق كله
-    const platform = body.platform === 'snapchat' ? 'snapchat' : 'meta';
+    // Google من ١٢ ديسمبر ٢٠٢٦ (صلاحيته الشخصية في الملخص). قبلها أي منصة غير Snapchat كانت بتتقري Meta — «فصل» Google مكانش بيتبعت أصلاً
+    const platform = body.platform === 'snapchat' || body.platform === 'google' ? body.platform : 'meta';
     // و«فصل» بيوقف القراءة اليومية لـ«ما حققته» لحسابات المنصة دي كمان (value.ts) — قبل إخراجها من الملخص، عشان صلاحياتها تتمسح معاها.
     // فشله ميوقفش الفصل: الصلاحيات بتتمسح تحت على أي حال، والقراءة اليومية بتلاقي الوصول ضاع. واللي المستخدم وقّف قراءته اليومية ('off')
     // بيفضل واقف بعد ما يربط المنصة تاني
@@ -528,13 +531,14 @@ export async function handleDigest(action: string, body: any, origin: string | n
   }
 
   // باقي العمليات بالحساب المفتوح في الأداة وإثبات الوصول ليه: Meta = { accountId, token } — بنتأكد من Meta دلوقتي ونبدّله بمفتاح طويل.
-  // Snapchat = { platform: 'snapchat', accountId, sealed, name?, timezone? } — النسخة المقفولة (SNAP_ID فوق)، وSnapchat بتتأكد في أول فحص.
+  // Snapchat وGoogle = { platform, accountId, sealed, name?, timezone? } — النسخة المقفولة (SNAP_ID وGOOGLE_ID فوق)، والمنصة بتتأكد في أول فحص
+  // (مفيش طريقة نتأكد بيها هنا: النسخة بتتفتح في الـ Worker بس — api/digest-fetch.js).
   // ربط المتجر (المرحلة ٤) = { via: 'store', store, platform, accountId, name?, timezone? } — عضويته وحساب المتجر والربط هم الإثبات
   // (links.proof)، ومفيش مفتاح منصة بيتحفظ له: المُشغّل بيقرا بالربط طول ما هو عضو
   const viaStore = body.via === 'store';
   const platform = body.platform === undefined ? 'meta' : body.platform;
-  // Google بربط المتجر بس (٤ب): مفيش إثبات شخصي لـ Google على الخادم
-  if (platform !== 'meta' && platform !== 'snapchat' && !(platform === 'google' && viaStore)) return reply(400, { error: 'platform' }, origin);
+  // Google: بربط المتجر من ٤ب، وبالصلاحية الشخصية من ١٢ ديسمبر ٢٠٢٦ (النسخة المقفولة زي Snapchat)
+  if (platform !== 'meta' && platform !== 'snapchat' && platform !== 'google') return reply(400, { error: 'platform' }, origin);
   const account = body.accountId;
   if (typeof account !== 'string' || !(platform === 'meta' ? META_ID : platform === 'google' ? GOOGLE_ID : SNAP_ID).test(account)) return reply(400, { error: 'account' }, origin);
   let acc: any = null, linkStore: string | null = null;

@@ -284,6 +284,8 @@
       else if (!Array.isArray(payload.periodDaily) || (Array.isArray(payload.pmaxPeriod) && !Array.isArray(payload.pmaxPeriodDaily))) gNotes.push(msg('note.periodDaily'));
       setLoading('google', false, connectedText(gNotes));
       render();
+      // الحساب في ملخص المستخدم بالبريد؟ نسخته المحفوظة على الخادم بتتجدد (٦٠ يوم من النهارده) — ui.js digestAutoRefresh (زي Snapchat)
+      if (typeof digestAutoRefresh === 'function') digestAutoRefresh(customerId, 'google');
       loadGoogleDiagnosis(customerId, info, token);
       loadGoogleValueActions(customerId, info, token);
       dxReloaders.google = function () { if (isCurrentLoad('google', token)) loadGoogleDiagnosis(customerId, info, token); };

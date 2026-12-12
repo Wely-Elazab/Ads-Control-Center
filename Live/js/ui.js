@@ -276,8 +276,9 @@
   // فصل منصة = تسجيل خروج من الأداة بس: بيمسح إعلاناتها وحساباتها ومفتاح الدخول وآخر حساب محفوظ
   // من المتصفح ده. العميل بيفضل داخل على فيسبوك/Google نفسهم (مش شغلنا نخرّجه منهم)
   function disconnectPlatform(platform, quiet) {
-    // «فصل» Meta أو Snapchat بيخرّج حساباتها من الملخص التلقائي ويحذف صلاحياتها من السيرفر (سياسة الخصوصية، البند ٧) — قبل ما الجلسة تتمسح
-    if (platform === 'meta' || platform === 'snapchat') digestDisconnect(platform);
+    // «فصل» Meta أو Snapchat أو Google بيخرّج حساباتها من الملخص التلقائي ويحذف صلاحياتها من السيرفر (سياسة الخصوصية، البند ٧) — قبل ما
+    // الجلسة تتمسح
+    if (platform === 'meta' || platform === 'snapchat' || platform === 'google') digestDisconnect(platform);
     // الربط المحفوظ على الجهاز بيتمسح. Google: الخادم بيلغي الصلاحية عند Google نفسها كمان (لو حد نسخ
     // النسخة المقفولة قبل كده، متنفعش). Snapchat ملهاش إلغاء من عندنا — العميل يقدر يشيل الأداة من إعدادات حسابه
     var sealed = sealedFor(platform);
@@ -2116,15 +2117,15 @@
     } catch (e) { /* التلميح هيرجع في الجلسة الجاية — مش مشكلة */ }
   }
   // الحسابات المفتوحة اللي ينفع تتضاف للملخص، بإثبات الوصول ليها: Meta = مفتاح الجلسة (السيرفر بيبدّله بمفتاح طويل)، وSnapchat (من ٣١ أكتوبر
-  // ٢٠٢٦ — «واجعل الملخص لكل المنصات») = النسخة المقفولة من مفتاح التجديد اللي على الجهاز (core.js sealedFor) — بتتحفظ مشفّرة تاني على
-  // الخادم ومتتفتحش غير في الـ Worker (api/digest-fetch.js). Meta الأول: التفعيل بأول حساب مفتوح، والباقي بزرار «أضف»
-  // Snapchat: شكل UUID بالظبط زي الخادم (supabase/functions/sync/lib.ts UUID_SHAPE وapi/_input.js UUID) — المتساهل كان بيقبل ٣٦ شرطة
-  // Google: مش في الملخص لحد ما مساره الشخصي يتبني (كان بربط المتجر بس، واتشال ٥ ديسمبر ٢٠٢٦) — رقم الحساب ١٠ أرقام زي digest.ts GOOGLE_ID
+  // ٢٠٢٦ — «واجعل الملخص لكل المنصات») وGoogle (من ١٢ ديسمبر ٢٠٢٦ — «اضف ملخص جوجل مثل ميتا وسناب شات») = النسخة المقفولة من مفتاح التجديد
+  // اللي على الجهاز (core.js sealedFor) — بتتحفظ مشفّرة تاني على الخادم ومتتفتحش غير في الـ Worker (api/digest-fetch.js). Meta الأول: التفعيل
+  // بأول حساب مفتوح، والباقي بزرار «أضف»
+  // Snapchat: شكل UUID بالظبط زي الخادم (supabase/functions/sync/lib.ts UUID_SHAPE وapi/_input.js UUID) — المتساهل كان بيقبل ٣٦ شرطة.
+  // Google: رقم الحساب ١٠ أرقام زي digest.ts GOOGLE_ID
   var DIGEST_ID = { meta: /^act_\d{1,30}$/, snapchat: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, google: /^\d{10}$/ };
   function digestOpen() {
     return ['meta', 'snapchat', 'google'].map(function (p) { return { platform: p, accountId: activeSources[p] }; }).filter(function (o) {
-      return DIGEST_ID[o.platform].test(o.accountId || '') &&
-        (o.platform === 'meta' ? !!metaAccessToken() : o.platform === 'snapchat' && !!sealedFor(o.platform));
+      return DIGEST_ID[o.platform].test(o.accountId || '') && (o.platform === 'meta' ? !!metaAccessToken() : !!sealedFor(o.platform));
     });
   }
   // مفتاح الحساب في digestKnown و«لاحقاً»: رقم Meta لوحده (زي قبل ٣١ أكتوبر — اللي ضغط «لاحقاً» ميتسألش تاني)، وغيره بالمنصة
@@ -2134,14 +2135,13 @@
   function digestTz(platform, accountId) {
     return (platform === 'snapchat' ? valueTzOf['snapchat:' + accountId] : (accountInfo[(platform === 'google' ? 'google:' : 'meta:') + accountId] || {}).timeZone) || '';
   }
-  // إثبات الوصول لحساب على المنصة دي (المفتوح لو مفيش رقم): Meta = مفتاح الجلسة، Snapchat = النسخة المقفولة واسم الحساب وتوقيته (الخادم
-  // مبيقدرش يفتحها يتأكد منهم — Snapchat نفسها بترفض في أول فحص لو مفيش صلاحية). الاتنين لدخول المنصة كله مش لحساب واحد
+  // إثبات الوصول لحساب على المنصة دي (المفتوح لو مفيش رقم): Meta = مفتاح الجلسة، Snapchat وGoogle = النسخة المقفولة واسم الحساب وتوقيته (الخادم
+  // مبيقدرش يفتحها يتأكد منهم — المنصة نفسها بترفض في أول فحص لو مفيش صلاحية). الكل لدخول المنصة كله مش لحساب واحد
   function digestProof(platform, accountId) {
     var id = accountId || activeSources[platform];
     if (!DIGEST_ID[platform] || !DIGEST_ID[platform].test(id || '')) return null;
     var o = (platformOptions[platform] || []).filter(function (x) { return x.value === id; })[0];
     if (platform === 'meta') { var token = metaAccessToken(); return token ? { token: token, accountId: id } : null; }
-    if (platform !== 'snapchat') return null;   // Google: مساره الشخصي لسه (الخطوة الجاية)
     var sealed = sealedFor(platform);
     return sealed ? { platform: platform, accountId: id, sealed: sealed, name: o ? acctName(o.label) : null, timezone: digestTz(platform, id) || null } : null;
   }
@@ -2381,8 +2381,8 @@
       open.forEach(function (o) { digestHintSnooze(digestKey(o.platform, o.accountId)); });
     });
   }
-  // لما حساب يتفتح (meta.js لـ Meta، وsnapchat.js لـ Snapchat): لو في ملخص المستخدم، السيرفر بيجدد صلاحيته المحفوظة (مرة في الجلسة) —
-  // بتفضل صالحة طول ما العميل بيستخدم الأداة (Snapchat: ٦٠ يوم من آخر فتح)
+  // لما حساب يتفتح (meta.js لـ Meta، وsnapchat.js لـ Snapchat، وgoogle.js لـ Google): لو في ملخص المستخدم، السيرفر بيجدد صلاحيته المحفوظة (مرة
+  // في الجلسة) — بتفضل صالحة طول ما العميل بيستخدم الأداة (Snapchat وGoogle: ٦٠ يوم من آخر فتح)
   function digestAutoRefresh(accountId, platform) {
     platform = platform || 'meta';
     var k = digestKey(platform, accountId);
@@ -2407,7 +2407,7 @@
   // للمستخدم، فمبيتبعتش. العلامة لصاحب الدخول بس (auth.js DEVICE_KEYS)
   var UNLINK_KEY = 'acc.unlink.v1';
   function unlinkWaiting() {
-    try { var v = JSON.parse(localStorage.getItem(UNLINK_KEY) || '[]'); return Array.isArray(v) ? v.filter(function (p) { return p === 'meta' || p === 'snapchat'; }) : []; } catch (e) { return []; }
+    try { var v = JSON.parse(localStorage.getItem(UNLINK_KEY) || '[]'); return Array.isArray(v) ? v.filter(function (p) { return p === 'meta' || p === 'snapchat' || p === 'google'; }) : []; } catch (e) { return []; }
   }
   function markUnlink(platform, on) {
     var list = unlinkWaiting().filter(function (p) { return p !== platform; });

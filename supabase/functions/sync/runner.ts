@@ -1559,23 +1559,49 @@ async function checkSnapAccount(s: Settings, a: DAcct, us: Record<string, unknow
   return res;
 }
 
-// ---------- Google (المرحلة ٤ب — ٢٩ نوفمبر ٢٠٢٦، التصميم القسم ١٣): بربط المتجر بس ----------
-// مفيش صلاحية Google شخصية محفوظة عندنا (نسخة الربط الشخصي على جهاز العميل بس — سياسة الخصوصية)، فحساب Google في الملخص بيتقري بربط
-// المتجر وبس. نفس طلبات الأداة (js/google.js loadGoogleAdsForAccount وloadGoogleDiagnosis) عن طريق الـ Worker (connect.ts linkCall)، بحساب
-// المتجر ورقم المدير (MCC) من الربط — زي الفريق في الأداة (connect.ts storeFetch). الكروت من نفس دوال الأداة (google.js في المحرك)، فالبريد
-// يطابقها. وسم «عُدّل…» مفيش لـ Google في الأداة نفسها، فمفيش سجل تعديلات هنا
-type GoogleCtx = { store: string; conn: any; account: string; login: string | null; info: { name?: string; currency?: string | null; timeZone?: string | null } };
+// ---------- Google (المرحلة ٤ب — ٢٩ نوفمبر ٢٠٢٦ بربط المتجر، ومن ١٢ ديسمبر ٢٠٢٦ بالصلاحية الشخصية زي Snapchat) ----------
+// قرار صاحب المنتج ٥ ديسمبر ٢٠٢٦: «اضف ملخص جوجل مثل ميتا وسناب شات، وارسال التنبيهات العاجلة والملخص على الايميل» — وربط المتجر بيتشال.
+// مصدرين بالترتيب (checkGoogleAccount): ربط المتجر لو لسه موجود (connect.ts linkCall، ورقم المدير MCC من الربط)، وبعده النسخة الشخصية
+// المقفولة (user + sealed) اللي بتروح للـ Worker يفتحها لصاحبها (api/digest-fetch.js — زي snapCall)، ورقم المدير من قائمة حسابات صاحبها
+// (google-list-accounts بيرجّع loginCustomerId لكل حساب — زي الأداة). نفس طلبات الأداة (js/google.js loadGoogleAdsForAccount
+// وloadGoogleDiagnosis)، والكروت من نفس دوال الأداة (google.js في المحرك)، فالبريد يطابقها. وسم «عُدّل…» مفيش لـ Google في الأداة نفسها،
+// فمفيش سجل تعديلات هنا
+type GoogleCtx = { user: string; sealed: string; store?: string; conn?: any; account: string; login: string | null;
+  info: { name?: string; currency?: string | null; timeZone?: string | null; loginCustomerId?: string | null } };
 // inactive = حساب المتجر مقفول أو إعداده ما خلصش على Google Ads نفسها (CUSTOMER_NOT_ENABLED — نفس api/google-list-accounts.js
 // INACTIVE_CODES): مش الربط، فمفيش «انقطع ربط متجرك» (المالك هيربط تاني ومفيش فايدة) — الحساب بيطلع في سطر «لم نستطع قراءة» في الملخص
 type GoogleOut = { ok: boolean; auth: boolean; inactive: boolean; data: any };
 async function googleCall(ctx: GoogleCtx, endpoint: string, params: Record<string, unknown>): Promise<GoogleOut> {
   const p: Record<string, unknown> = endpoint === 'google-list-accounts' ? { ...params }
     : { ...params, customerId: ctx.account, ...(ctx.login ? { loginCustomerId: ctx.login } : {}) };
-  const out = await linkCall(ctx.store, 'google', ctx.conn, endpoint, p).catch(() => ({ error: 'upstream', http: 502 }));
+  const out = ctx.store ? await linkCall(ctx.store, 'google', ctx.conn, endpoint, p).catch(() => ({ error: 'upstream', http: 502 }))
+    : await googlePersonal(ctx, endpoint, p);
   if ('error' in out) return { ok: false, auth: out.error === 'reconnect' || out.error === 'connection', inactive: false, data: null };
   if (out.status === 403 && out.data && out.data.code === 'CUSTOMER_NOT_ENABLED') return { ok: false, auth: false, inactive: true, data: null };
   if (out.status === 401 || out.status === 403) return { ok: false, auth: true, inactive: false, data: null };
   return { ok: out.status === 200, auth: false, inactive: false, data: out.data };
+}
+// الصلاحية الشخصية: نفس snapCall — النسخة الجديدة (تاريخ جديد) بتتحفظ مكان القديمة، وتاريخ الانتهاء زي ما هو (الأداة بس اللي بتمدّه).
+// الرد بشكل linkCall عشان googleCall يفرّق بنفس القواعد: النسخة مبقتش تنفع أو Google رفضت مفتاح التجديد = 'connection' (الوصول ضاع)،
+// وأي عطل تاني (الـ Worker أو Google واقعة وقت التجديد) = 'upstream' (نعيد بعدين)
+async function googlePersonal(ctx: GoogleCtx, endpoint: string, params: Record<string, unknown>): Promise<{ status: number; data: any } | { error: string; http: number }> {
+  let r: Response;
+  try {
+    r = await fetch(SITE + '/api/digest-fetch', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-runner-key': runnerKey },
+      body: JSON.stringify({ platform: 'google', user: ctx.user, sealed: ctx.sealed, endpoint, params }),
+      signal: AbortSignal.timeout(callTimeout(runDeadline, Date.now()))
+    });
+  } catch (_) { return { error: 'upstream', http: 502 }; }
+  const j = await r.json().catch(() => null);
+  if (r.status === 401 && j && j.code === 'AUTH') return { error: 'connection', http: 401 };
+  if (!r.ok || !j) return { error: 'upstream', http: r.status || 502 };
+  if (typeof j.sealed === 'string' && j.sealed && j.sealed !== ctx.sealed) {
+    ctx.sealed = j.sealed;
+    const c = await seal(j.sealed, sealedAad(ctx.user, 'google', ctx.account));
+    await rpc('vault_sealed_rotate', { p_user: ctx.user, p_platform: 'google', p_account: ctx.account, p_cipher: c.ct, p_iv: c.iv }).catch(() => {});
+  }
+  return { status: Number(j.status) || 0, data: j.data };
 }
 // الاسم والعملة والتوقيت من قائمة حسابات الربط (زي الأداة accountInfo). حساب المتجر مش في القائمة: مقفول على Google Ads (inactive)، أو جزء
 // من القائمة فشل عند Google (errors — ممكن يكون هو اللي فيه) = نعيد بعدين، وغير كده الربط مبقاش شايفه = الوصول ضاع
@@ -1602,8 +1628,8 @@ async function googleCandidates(ctx: GoogleCtx, tz: string, period: Record<strin
   cands.forEach((c: any) => { c.source = 'google:' + ctx.account; });
   return { cands, auth: false, inactive: false };
 }
-// تنبيهات Google العاجلة: نفس محرك Snapchat (حساب غير Meta) + الروابط المعطّلة
-async function googleUrgent(account: string, name: string, tz: string, cur: string | null, cands: any[], target: Target, sens: Sens): Promise<{ urgent: any[]; alive: Record<string, boolean>; failed: Failed }> {
+// تنبيهات Google العاجلة: نفس محرك Snapchat (حساب غير Meta) + الروابط المعطّلة. problems = مشكلات «ما حققته» (زي snapUrgent)
+async function googleUrgent(account: string, name: string, tz: string, cur: string | null, cands: any[], target: Target, sens: Sens): Promise<{ urgent: any[]; alive: Record<string, boolean>; problems: Hot[]; failed: Failed }> {
   const ua = analyzeUrgent('google:' + account, { label: 'Google Ads — ' + name, currency: cur, timeZone: tz, metaAccountStatus: null, spendCapReached: false,
     spendCap: 0, amountSpent: 0 }, cands, target, sens);
   const failed: Failed = { site: false, edits: false, links: false };
@@ -1612,7 +1638,7 @@ async function googleUrgent(account: string, name: string, tz: string, cur: stri
     failed.links = true;
     console.error('extra alerts links', String((e as Error).message || e).slice(0, 160));
   }
-  return { urgent: ua.urgent.concat(links), alive: ua.alive, failed };
+  return { urgent: ua.urgent.concat(links), alive: ua.alive, problems: ua.problems, failed };
 }
 // التقرير (DX) زي loadGoogleDiagnosis في الأداة (api/google-diagnosis.js بيرجّع شكل المحرك على طول) + سطر المقارنة برقم Google وسطر التكلفة
 // من إعلانات الفترة (snapCostLine — نفس حساب الأداة لأي منصة). إعلانات الفترة فشلت = السطر بيتشال والملخص بيكمّل
@@ -1638,37 +1664,71 @@ async function checkGoogleAccount(s: Settings, a: DAcct, us: Record<string, unkn
   const user = s.user_id, account = a.account_id, en = s.lang === 'en';
   const res = blankResult('google', account, a.name || account);
   const marks = await marksOf(user, 'google', account);
-  // متجر الحساب وربطه — عطل في قاعدة البيانات = نعيد بعدين (مش «الوصول ضاع»)
+  // ١) ربط المتجر (لحد ما يتمسح — قرار ٥ ديسمبر ٢٠٢٦): متجر الحساب وربطه — عطل في قاعدة البيانات = نعيد بعدين (مش «الوصول ضاع»)
   let sf: { store: string; role: string } | null = null, conn: any = null;
   try {
     sf = await digestStoreFor(user, 'google', account, a.store_id);
     conn = sf ? await connOf(sf.store, 'google') : null;
   } catch (_) { res.outcome = 'google-retry'; return res; }
-  // مفيش ربط (أو المستخدم مبقاش عضو والحساب مبقاش حساب متجره): Google في الملخص بالربط بس، فالرسالة عن ربط المتجر — المالك يربطه
-  // (ومن غير متجر خالص: نص العضو، «مالك المتجر يقدر يرجّعه»)
-  if (!sf || !conn) return await lostAccess(s, res, marks, o, sf || { store: '', role: 'viewer' });
-  const ctx: GoogleCtx = { store: sf.store, conn, account, login: conn.login_customer_id || null, info: {} };
-  const inf = await googleInfo(ctx);
-  if (inf.auth) return await lostAccess(s, res, marks, o, sf);
-  // مقفول على Google Ads: من غير رسالة ولا إعادة كل ١٠ دقايق — قسم الملخص بيبقى سطر «لم نستطع قراءة» (runJob unreadable)
-  if (inf.inactive) { res.outcome = 'google-inactive'; return res; }
-  if (!inf.info) { res.outcome = 'google-retry'; return res; }
-  ctx.info = inf.info;
-  res.name = inf.info.name || account;
-  const tz = inf.info.timeZone || s.timezone || 'UTC', cur = inf.info.currency || null;
-  const week = await googleCandidates(ctx, tz, { preset: 'last7' });
-  if (week.auth) return await lostAccess(s, res, marks, o, sf);
+  let ctx: GoogleCtx | null = null, info: GoogleCtx['info'] | null = null, expiresAt: string | null = null;
+  if (sf && conn) {
+    const c: GoogleCtx = { user, sealed: '', store: sf.store, conn, account, login: conn.login_customer_id || null, info: {} };
+    const inf = await googleInfo(c);
+    // مقفول على Google Ads: من غير رسالة ولا إعادة كل ١٠ دقايق — قسم الملخص بيبقى سطر «لم نستطع قراءة» (runJob unreadable)
+    if (inf.inactive) { res.outcome = 'google-inactive'; return res; }
+    if (!inf.auth) {
+      if (!inf.info) { res.outcome = 'google-retry'; return res; }
+      ctx = c; info = inf.info;
+    }
+  }
+  // ٢) الصلاحية الشخصية المحفوظة (زي Snapchat). مفيش نسخة، أو عدّى ٦٠ يوم من آخر مرة المستخدم فتح الحساب في الأداة = «الوصول ضاع»
+  // (افتح Ads Center على الحساب). رقم المدير (MCC) من قائمة حسابات صاحب النسخة نفسها
+  let personal = false;
+  if (!ctx) {
+    const rows = await rpc('vault_sealed_get', { p_user: user, p_platform: 'google', p_account: account });
+    const t = Array.isArray(rows) && rows[0] ? rows[0] : null;
+    personal = !!t;
+    if (t && Date.parse(t.expires_at) > Date.now()) {
+      let sealed = '';
+      try { sealed = await unseal(t.ciphertext, t.iv, sealedAad(user, 'google', account)); } catch (_) {
+        await rpc('vault_sealed_mark_error', { p_user: user, p_platform: 'google', p_account: account, p_error: 'decrypt failed' });
+        res.outcome = 'decrypt-failed';
+        return res;
+      }
+      const c: GoogleCtx = { user, sealed, account, login: null, info: {} };
+      const inf = await googleInfo(c);
+      if (inf.inactive) { res.outcome = 'google-inactive'; return res; }
+      if (inf.auth) {
+        await rpc('vault_sealed_mark_error', { p_user: user, p_platform: 'google', p_account: account, p_error: 'google rejected stored access' });
+      } else if (!inf.info) { res.outcome = 'google-retry'; return res; }
+      else { c.login = inf.info.loginCustomerId || null; ctx = c; info = inf.info; expiresAt = t.expires_at; }
+    }
+  }
+  // المستخدم بيقرا بربط المتجر بس (مفيش صلاحية شخصية خالص) والربط وقف: رسالة «ربط المتجر انقطع»، وغير كده «افتح Ads Center»
+  if (!ctx || !info) return await lostAccess(s, res, marks, o, sf && !personal ? sf : null);
+  const use: GoogleCtx = ctx;   // ثابت للدوال اللي جوّه (الملخص) — الـ let مبيتضيّقش جوّه الدوال
+  const via = use.store ? sf : null;
+  use.info = info;
+  res.name = info.name || account;
+  const tz = info.timeZone || s.timezone || 'UTC', cur = info.currency || null;
+  const week = await googleCandidates(use, tz, { preset: 'last7' });
+  if (week.auth) return await lostAccess(s, res, marks, o, via);
   if (week.inactive) { res.outcome = 'google-inactive'; return res; }
   if (!week.cands) { res.outcome = 'google-retry'; return res; }
-  // الربط بيتجدد لوحده: مفيش تاريخ انتهاء ولا رسالة «قرب ينتهي»
-  const keep = await accessMarks(s, res, marks, null, tz, o);
+  // الربط بيتجدد لوحده (مفيش تاريخ انتهاء)، والصلاحية الشخصية بتاريخها زي Snapchat («قرب ينتهي» — افتح Ads Center)
+  const keep = await accessMarks(s, res, marks, expiresAt, tz, o);
   const eff = effectiveFor(us, 'google', cur, account);
   const sentRows: Mark[] = [];
-  if (o.doUrgent) urgentPass(res, await googleUrgent(account, res.name, tz, cur, week.cands, eff.target, eff.sens), marks, keep, sentRows);
+  const cands = week.cands;
+  if (o.doUrgent) {
+    const gu = await googleUrgent(account, res.name, tz, cur, cands, eff.target, eff.sens);
+    urgentPass(res, gu, marks, keep, sentRows);
+    // «ما حققته» زي Snapchat (من غير «مين صرف» — أيام الإعلان من الكروت بس)، ولو التسجيل شغّال لـ Google بس (valueOn: موافقة السياسة)
+    await valueRecord(user, 'google', account, a.store_id, tz, cur, cands, null, gu.problems, eff);
+  }
   res.keep = keep;
   res.sentRows = sentRows;
-  const cands = week.cands;
-  await summarySections(res, marks, cands, tz, en, eff.target, o, (since, until) => googleSummary(ctx, tz, cur, since, until, eff.target, eff.sens));
+  await summarySections(res, marks, cands, tz, en, eff.target, o, (since, until) => googleSummary(use, tz, cur, since, until, eff.target, eff.sens));
   res.outcome = 'ok';
   return res;
 }
@@ -1689,7 +1749,7 @@ const URGENT_WAIT_MS = 15 * 60000;            // العاجل بيستنى با�
 const SUMMARY_PARTIAL_AFTER_MS = 3 * 3600000; // الملخص بيستنى الأقسام ٣ ساعات، وبعدها بيتبعت بالموجود وأسماء اللي متقريتش
 const SUMMARY_GIVEUP_MS = 24 * 3600000;       // من غير ولا قسم مقروء (عطل مؤقت): بيستنى لحد هنا، وبعدها الفترة بتتقفل من غير ما تتسجّل «اتبعتت»
 const META_APP_STOP_PCT = 75;                 // استهلاك حد Meta للتطبيق كله: من هنا باقي حسابات Meta في تشغيلات جاية
-// Google من المرحلة ٤ب (٢٩ نوفمبر ٢٠٢٦): بربط المتجر بس (checkGoogleAccount)
+// Google من المرحلة ٤ب (٢٩ نوفمبر ٢٠٢٦) بربط المتجر، ومن ١٢ ديسمبر ٢٠٢٦ بالصلاحية الشخصية كمان (checkGoogleAccount)
 const RUN_PLATFORM_LIST = ['meta', 'snapchat', 'google'];
 
 // مفتاح فترة الملخص اللي بتتجمّع أقسامه («2026-11-01..2026-11-04»)، والشهري بالشهر («2026-10»)
