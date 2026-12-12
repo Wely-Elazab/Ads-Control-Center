@@ -10496,13 +10496,14 @@
     // القراءة اليومية لـ Google (١٣ ديسمبر ٢٠٢٦): النسخة المقفولة بتتبعت مع التسجيل بعد موافقة نسختها من سياسة الخصوصية بس (valueAck4 — صفحة الدخول
     // أو طلب الانضمام أو «شغّله من جديد»)، والموافقة بتغيّر حالة التسجيل فبيتبعت تاني. ونص القراءة اليومية قبلها «قريباً» وبعدها زي باقي المنصات
     testAsync('قيمة الأداة: Google — النسخة المقفولة بتتبعت مع التسجيل بعد موافقة قراءته اليومية بس، ونص القراءة اليومية بيتغيّر معاها', function () {
-      var src = 'google:1234567890', calls = [], today = todayKeyInTz('UTC');
+      var src = 'google:1234567890', all = [], writes = [], today = todayKeyInTz('UTC');
       var old = { act: activeSources.google, cands: candidates, analysis: analysis, analysisNow: analysisNow, sync: window.syncCall, tok: window.platformTokenOf,
-        load: loadingPlatforms.google, pend: numbersPending.google, period: period, state: userSetState, set: userSet, sealed: sealedFor('google') };
+        load: loadingPlatforms.google, pend: numbersPending.google, period: period, state: userSetState, set: userSet, sealed: sealedFor('google'), write: window.writeUserSettings };
       var restore = function () {
         activeSources.google = old.act; if (old.act === undefined) delete activeSources.google;
         candidates = old.cands; analysis = old.analysis; analysisNow = old.analysisNow; window.syncCall = old.sync; window.platformTokenOf = old.tok;
         loadingPlatforms.google = old.load; numbersPending.google = old.pend; period = old.period; userSetState = old.state; userSet = old.set;
+        window.writeUserSettings = old.write;
         keepSealed('google', old.sealed);
         delete accountInfo[src]; delete valueRec[src]; delete valueActions[src]; delete valueState[src];
       };
@@ -10510,27 +10511,33 @@
       try {
         period = { preset: 'last7' };
         activeSources.google = '1234567890'; accountInfo[src] = { timeZone: 'UTC', currency: 'SAR' };
-        loadingPlatforms.google = false; numbersPending.google = false; userSetState = 'ready'; userSet = { prefs: { valueAck3: true }, all: {}, plat: {}, acct: {} };
+        // الإعدادات ثابتة: ملاحظة التسجيل ظهرت قبل كده (valueSeen3 — مالهاش دعوة بـ Google)، ومفيش كتابة إعدادات. المتصفح اللي بيرسم فعلاً (CI)
+        // كان ممكن يكتبها لو اللوحة ظاهرة (زي ab7d1b3)
+        loadingPlatforms.google = false; numbersPending.google = false; userSetState = 'ready'; userSet = { prefs: { valueAck3: true, valueSeen3: true }, all: {}, plat: {}, acct: {} };
+        window.writeUserSettings = function (x) { writes.push(x); return Promise.resolve({}); };
         keepSealed('google', 'v2.google-sealed-copy');
         candidates = [{ id: 'g-33', nativeId: '33', source: src, active: true, currency: 'SAR', adsetId: '22', campaignId: '11', offer: 'Ad 33', campaignName: 'Camp',
           dailyDates: [today], daily: [10], dailyResults: [0], dailySales: [0] }];
         analysisNow = analysis = { alerts: [], byAd: {} };
         window.platformTokenOf = function () { return 'tok_abcdefghijklmnopqrstuvwxyz'; };
-        window.syncCall = function (body) { calls.push(JSON.parse(JSON.stringify(body))); return Promise.resolve({ consent: true, track: 'skip', tracked: null, problems: [] }); };
+        window.syncCall = function (body) { all.push(JSON.parse(JSON.stringify(body))); return Promise.resolve({ consent: true, track: 'skip', tracked: null, problems: [] }); };
         valueState[src] = {};
         valueTick();
       } catch (e) { restore(); throw e; }
+      var calls = function () { return all.filter(function (c) { return c.platform === 'google'; }); };
       return sleep(30).then(function () {
-        eq([calls.length, calls[0] && calls[0].action, calls[0] && calls[0].platform, calls[0] && 'sealed' in calls[0]], [1, 'value.sync', 'google', false],
-          'agreed to the record only: no copy sent');
+        var c = calls();
+        eq([c.length, c[0] && c[0].action, c[0] && 'sealed' in c[0]], [1, 'value.sync', false], 'agreed to the record only: no copy sent');
         ok(text().indexOf('قريباً') > -1, 'before the agreement: «coming soon» — ' + text());
         // وافق على سياسة ١٣ ديسمبر (دخل من صفحة الدخول): حالة التسجيل اتغيّرت فبيتبعت تاني ومعاه النسخة
-        userSet = { prefs: { valueAck3: true, valueAck4: true }, all: {}, plat: {}, acct: {} };
+        userSet = { prefs: { valueAck3: true, valueAck4: true, valueSeen3: true }, all: {}, plat: {}, acct: {} };
         valueTick();
         return sleep(30);
       }).then(function () {
-        eq([calls.length, calls[1] && calls[1].sealed], [2, 'v2.google-sealed-copy'], 'agreed to the daily read: the copy goes with it');
+        var c = calls();
+        eq([c.length, c[1] && c[1].sealed], [2, 'v2.google-sealed-copy'], 'agreed to the daily read: the copy goes with it');
         ok(text().indexOf('قريباً') < 0 && text().indexOf('ما نقرأ') > -1, 'after the agreement: like the other platforms — ' + text());
+        eq(writes, [], 'no settings written');
         restore();
       }, function (e) { restore(); throw e; });
     });
