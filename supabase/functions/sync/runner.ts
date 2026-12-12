@@ -27,7 +27,7 @@ import { adOf, alertAdIds, daysOf, dropTrack, goneBefore, liveProblems, logDone,
 // ربط المتجر (المرحلة ٤ — ٢٩ نوفمبر ٢٠٢٦): الحساب بيتقري بربط متجر المستخدم عضو فيه، والصلاحية الشخصية احتياط (checkMetaAccount وcheckSnapAccount)
 import { connOf, digestStoreFor, dropLink, linkCall, metaToken as storeMetaToken, touch } from './connect.ts';
 
-const ENGINE_COMMIT = '89e048c495fb924a8c6ea5d0543ba8357c8f91db';
+const ENGINE_COMMIT = '5720c6562b5eb81af30dcbcf619fecee08e4a841';
 // google.js من المرحلة ٤ب (٢٩ نوفمبر ٢٠٢٦): تحويل أرقام Google لكروت (transformGoogleRows/Pmax) — نفس الأداة، فالبريد يطابقها
 // value.js من ٦ ديسمبر ٢٠٢٦: حساب «ما حققته» المشترك (value.ts — القراءة اليومية وتسجيل البريد) — بعد alerts.js زي ترتيب الأداة
 const ENGINE_FILES = ['i18n.js', 'alerts.js', 'value.js', 'core.js', 'diagnosis.js', 'meta.js', 'snapchat.js', 'google.js'];
