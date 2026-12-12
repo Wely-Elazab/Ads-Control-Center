@@ -23,7 +23,7 @@
 import { GRAPH, SITE, MAIL_REPLY_TO, db, rpc, esc, sendEmail, mailHtml, unsubHeaders } from './lib.ts';
 import { seal, unseal, sealedAad, stopUrl, accountName, daysText, hourText } from './digest.ts';
 import { joinReminders } from './join.ts';
-import { adOf, alertAdIds, daysOf, dropTrack, goneBefore, liveProblems, logDone, neededTo, notifyProblems, ownerOf, recordAccount, valueConsent, type Hot, type Owner, type VAction, type VAd, type VDay, type VRow } from './value.ts';
+import { adOf, alertAdIds, daysOf, dropTrack, goneBefore, liveProblems, logDone, neededTo, notifyProblems, ownerOf, recordAccount, valueOn, type Hot, type Owner, type VAction, type VAd, type VDay, type VRow } from './value.ts';
 // ربط المتجر (المرحلة ٤ — ٢٩ نوفمبر ٢٠٢٦): الحساب بيتقري بربط متجر المستخدم عضو فيه، والصلاحية الشخصية احتياط (checkMetaAccount وcheckSnapAccount)
 import { connOf, digestStoreFor, dropLink, linkCall, metaToken as storeMetaToken, touch } from './connect.ts';
 
@@ -603,13 +603,13 @@ async function allUrgent(accountId: string, acct: Acct, cands: any[], editsSince
 
 // ---------- «ما حققته» على الخادم (value.ts — تصميم ٦ ديسمبر ٢٠٢٦) ----------
 // الفحص العاجل للبريد بيسجّل المشكلات اللي رصدها (قرار صاحب المنتج: «خادم البريد يسجّل المشكلات») — رصد خادم ('server') بيبقى «بريد» لما
-// الرسالة تتبعت (valueNotified تحت). بنفس الإعلانات وبنفس الإعدادات اللي التنبيه اتحكم بيها (eff)، ولصاحب الموافقة الجديدة بس (prefs.valueAck3).
+// الرسالة تتبعت (valueNotified تحت). بنفس الإعلانات وبنفس الإعدادات اللي التنبيه اتحكم بيها (eff)، ولو التسجيل شغّال له بس (value.ts valueOn).
 // spenders = الإعلانات اللي صرفت في نافذة الأرقام من أرقام المنصة الخام (مش من الكروت: إعلان اتمسح ممكن ميتجابش برقمه) — إعلان مشكلة مش فيهم
 // مصرفش في النافذة (أيام صفر)، وnull = منعرفش (منفترضش صفر). problems = الإعلانات اللي عليها مشكلة دلوقتي (analyzeUrgent). فشله ميوقفش البريد
 async function valueRecord(user: string, platform: string, account: string, prefStore: string | null | undefined, tz: string, currency: string | null,
   cands: any[], spenders: string[] | null, problems: Hot[], eff: { target: Target; sens: Sens }): Promise<void> {
   try {
-    if (!g.PauseProofValue || !(await valueConsent(user))) return;
+    if (!g.PauseProofValue || !(await valueOn(user, platform))) return;
     const owner = await ownerOf(user, platform, account, prefStore);
     const hasSales = cands.some((c) => (c.dailySales || []).slice(0, -1).some((v: number) => v > 0));
     const ads: Record<string, VAd> = {};
@@ -629,8 +629,11 @@ async function valueRecord(user: string, platform: string, account: string, pref
 // الرسالة العاجلة اتبعتت: مشكلاتها (الجديد والتذكير — القائم سطر تذكير بس) وصلت بالبريد في وقت الإرسال، لو لسه رصد خادم (value.ts notifyProblems)
 async function valueNotified(user: string, rows: any[], accts: DAcct[], sentIso: string): Promise<void> {
   try {
-    if (!(await valueConsent(user))) return;
+    const on: Record<string, boolean> = {};
     for (const x of rows) {
+      if (!x || typeof x.platform !== 'string') continue;
+      if (on[x.platform] === undefined) on[x.platform] = await valueOn(user, x.platform);
+      if (!on[x.platform]) continue;
       const sec = (x && x.payload) || {};
       const ids = alertAdIds((sec.fresh || []).concat((sec.remind || []).map((r: any) => r && r.a)));
       if (!ids.length) continue;
@@ -2205,8 +2208,8 @@ async function valueReadSnap(a: VAcct, owner: Owner): Promise<string> {
   return 'ok';
 }
 async function valueRead(a: VAcct): Promise<string> {
-  // صاحب المتابعة مش موافق (وقّف التسجيل كله، أو سجله اتمسح): مفيش قراءة، ولا متابعة ولا صلاحية بتفضل
-  if (!(await valueConsent(a.user_id))) { await dropTrack(a.user_id, a.platform, a.account_id); return 'consent'; }
+  // التسجيل مش شغّال لصاحب المتابعة (وقّف التسجيل كله، أو سجله اتمسح): مفيش قراءة، ولا متابعة ولا صلاحية بتفضل
+  if (!(await valueOn(a.user_id, a.platform))) { await dropTrack(a.user_id, a.platform, a.account_id); return 'consent'; }
   const owner = await ownerOf(a.user_id, a.platform, a.account_id, a.store_id);
   // حساب المتجر اتقرا النهارده من عضو تاني بيتابعه: نفس السجل — قراءة واحدة
   const today0 = g.todayKeyInTz(a.tz || 'UTC');

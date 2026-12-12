@@ -93,7 +93,8 @@
     });
   }
   function sendCode() { return sync('login.code'); }
-  function verifyCode(code) { return sync('login.verify', { code: code }); }
+  // terms = نسخة الشروط اللي صفحة الدخول عرضتها في سطر «بدخولك توافق على…» (login.js) — الخادم بيحفظ الموافقة على السياسة المحدّثة (auth.ts login.verify)
+  function verifyCode(code, terms) { return sync('login.verify', terms ? { code: code, terms: terms } : { code: code }); }
   function forgot(email) { return sync('login.forgot', { email: email }); }
   function status() { return sync('login.status'); }
 
@@ -159,7 +160,9 @@
   // مالوش سجل لسه بتتنقل لسجله أول ما يفتح الأداة (ui.js legacyMerge) — فلو فضلت بعد «خروج» أو بعد تغيّر صاحب الدخول، اللي يدخل بعده
   // كان هيورث مستهدف وحدود اللي قبله من غير ما يعرف
   // acc.unlink.v1 (٧ ديسمبر ٢٠٢٦): «فصل» منصة لسه موصلش الخادم (ui.js resendUnlinks) — لو فضل، كان هيفصل منصة اللي يدخل بعده
+  // pauseproof.value.notice.v3 (٨ ديسمبر ٢٠٢٦): أول ظهور لملاحظة «ما حققته» الجديدة على الجهاز (ui.js valueNoticeDue) — اللي يدخل بعده بيشوفها أسبوعه هو
   var DEVICE_KEYS = ['acc.renew.v1', 'acc.lastAccount.v1', 'acc.dx.fb.v1', 'pauseproof.value.money.v1', 'pauseproof.value.money.v2', 'pauseproof.value.ack.v1', 'pauseproof.value.ack.v2', 'pauseproof.value.ack.v3',
+    'pauseproof.value.notice.v3',
     'acc.digestHint', 'acc.welcome.accounts.v1', 'pauseproof.alertSettings.v1', 'acc.store.v1', 'acc.unlink.v1'];
   // ---------- بيانات الجهاز لصاحب الدخول بس ----------
   // التدقيق الشامل ١١ نوفمبر ٢٠٢٦ (OWASP ASVS 3.3.1 و4.1.x — عزل المستخدمين): ربط المنصات المحفوظ (acc.renew.v1) وجلسة التاب

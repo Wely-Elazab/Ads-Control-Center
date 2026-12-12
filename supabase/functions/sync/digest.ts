@@ -11,8 +11,8 @@
 import { GRAPH, META_APP_ID, META_ID, MAIL_REPLY_TO, SITE, TOKEN, UUID_SHAPE, USER_ID, db, rpc, metaAccount, reply, sendEmail, mailHtml, esc, stripHidden, unsubHeaders } from './lib.ts';
 
 // سياسة الخصوصية: ملخص لكل مستخدم بإعداداته وحساباته، وحسابات Snapchat فيه، ومن ٢٩ نوفمبر ٢٠٢٦ حساب المتجر بربط المتجر (المرحلة ٤)،
-// ومن ٨ ديسمبر ٢٠٢٦ الصلاحية بتتمسح مع الإيقاف إلا اللي سجل «ما حققته» محتاجه (نص dx.auto.consent اتغيّر، فنسخته بتتسجل مع الموافقة)
-const CONSENT_VERSION = '2026-12-08-value';
+// ومن ١٢ ديسمبر ٢٠٢٦ الصلاحية بتتمسح مع الإيقاف إلا اللي سجل «ما حققته» محتاجه (نص dx.auto.consent اتغيّر، فنسخته بتتسجل مع الموافقة)
+const CONSENT_VERSION = '2026-12-12-value';
 // شكل المعرّف (UUID_SHAPE وUSER_ID) في lib.ts — تعريف واحد لكل الملفات
 const PLATFORMS = ['meta', 'snapchat', 'google', 'tiktok'];
 const ACCOUNT_ID = /^[A-Za-z0-9_-]{1,64}$/;

@@ -2,9 +2,10 @@
 -- Live/audit/2026-12-06-value-panel-build-spec.md): المشكلة بيومها الحقيقي ووقت تنبيهها ووقت التصرّف، وأرقام أيامها، والحسابات اللي
 -- الخادم بيقراها كل يوم. جداول جديدة، ونسخة من السجل القديم فيها (٥ تحت — alert_episodes نفسه مبيتلمسش لحد ما النقل يتأكد).
 -- الوصول من دالة sync بس (الدور service_role)، والحسابات بتتمسح مع أصحابها والمتجر بمشكلاته. تجربة جافة ٨ ديسمبر على قاعدة البيانات
--- الحقيقية (انتهت بـ raise exception فمتحفظش منها حاجة): «ضاع» المنقول مطابق للي اللوحة القديمة بتعرضه، ومفيش يوم مشترك بين مشكلتين على نفس الإعلان
+-- الحقيقية (انتهت بـ raise exception فمتحفظش منها حاجة): «ضاع» المنقول مطابق للي اللوحة القديمة بتعرضه، ومفيش يوم مشترك بين مشكلتين على نفس الإعلان.
+-- وتانية ١٢ ديسمبر بعد يوم تسجيل الحساب (٤ب تحت)
 
--- ١) الحسابات المتابَعة: كل حساب اتفتح في Ads Center بعد الموافقة الجديدة. صلاحية القراءة نفسها في جداول البريد بنفس المفتاح (المستخدم والحساب).
+-- ١) الحسابات المتابَعة: كل حساب اتفتح في Ads Center والتسجيل شغّال له (value.ts valueOn). صلاحية القراءة نفسها في جداول البريد بنفس المفتاح (المستخدم والحساب).
 -- status: ok = بيتقري كل يوم، lost = الوصول ضاع، error = عطل عندنا، off = المستخدم وقّف القراءة اليومية (مبترجعش إلا بطلبه)
 create table public.value_accounts (
   user_id uuid not null references auth.users (id) on delete cascade,
@@ -141,6 +142,21 @@ revoke execute on function public.value_problems_drop_orphan() from public, anon
 create trigger value_problems_drop_orphan after update of user_id on public.value_problems
   for each row when (new.user_id is null and new.store_id is null) execute function public.value_problems_drop_orphan();
 
+-- ٤ب) أول يوم في السجل (قرار صاحب المنتج ٨ ديسمبر ٢٠٢٦: «يبدأ التسجيل تلقائياً منذ وقت تسجيل حسابهم في Ads Center»): وقت إنشاء حساب الدخول —
+-- لمالك المتجر لو السجل للمتجر، وإلا لصاحب السجل نفسه. مفيش يوم قبله بيتحسب في أي مشكلة (value.ts joinedAt — after_on)
+create function public.value_since(p_store uuid, p_user uuid)
+returns timestamptz
+language sql
+stable
+security definer
+set search_path to ''
+as $$
+  select u.created_at from auth.users u
+   where u.id = coalesce((select s.owner_id from public.stores s where s.id = p_store), p_user)
+$$;
+revoke execute on function public.value_since(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.value_since(uuid, uuid) to service_role;
+
 -- ٥) السجل القديم (alert_episodes — المشكلات لحد ٦ ديسمبر ٢٠٢٦) بيتنقل للسجل الجديد. التصميم المعتمد: «يُعاد حسابه بالتعريفات الجديدة من أرقام
 -- المنصة… إن تعذّر، يبقى بنسخته القديمة موسوماً»: كل مشكلة بحالتها وتصرّفها ومبالغها القديمة (ضاع ووفّرت — من غير تقسيم قبل التنبيه وبعده)،
 -- موسومة legacy. اللي من آخر ١٢٠ يوم بتفضل «لسه بتتحسب» (final_at فاضي): القراءة اليومية بتجيب أيامها من المنصة وبتحسبها بالتعريفات الجديدة،
@@ -148,7 +164,8 @@ create trigger value_problems_drop_orphan after update of user_id on public.valu
 -- الحساب (ad_accounts — Meta) ولو مش معروف لقاعدة البيانات = الرياض (أول قراءة من الخادم بتصحّحه).
 -- المشكلة بالتعريف الجديد: لو رجعت على نفس الإعلان قبل يومين من ما اختفت (أو نوعين قدام في نفس الوقت، أو تصرّف واحد اتسجّل على الاتنين) = مشكلة
 -- واحدة — وقتها من أولها وتصرّفها أول تصرّف وآخرها من آخرها. ضاع = مجموعها (اللي بنفس التصرّف أيامهم مشتركة: الأكبر)، ووفّرت = الأكبر. وكل
--- مشكلة بعدها على نفس الإعلان بتبدأ بعد آخر يوم محسوب قبلها (after_on — value.ts coveredOf).
+-- مشكلة بعدها على نفس الإعلان بتبدأ بعد آخر يوم محسوب قبلها (after_on — value.ts coveredOf)، وأول مشكلة على الإعلان مبتبدأش قبل يوم تسجيل الحساب
+-- (value_since فوق — after_on = اليوم اللي قبله، أو قبل بدايتها المسجّلة لو أقدم منه).
 -- alert_episodes نفسه بيفضل زي ما هو للقراءة لحد ما النقل يتأكد (ترحيل لاحق بيمسحه)
 insert into public.value_problems (store_id, user_id, platform, account_id, ad_id, ad_type, kind, status, tz, currency, settings, started_on, after_on,
   detected_at, alerted_at, alert_source, handled_at, action_kind, seen_on, cleared_at, log_until, ended_on, lost, lost_before, saving, final_at, legacy, created_at, updated_at)
@@ -187,7 +204,8 @@ select n.store_id, n.user_id, n.platform, n.account_id, n.ad_id,
        case when n.sells then 'sales' else 'results' end, case when n.sells then 'below_target' else 'no_result' end,
        case when n.handled_at is not null then 'handled' when n.ended_at is not null then 'ended' else 'open' end,
        n.tz, n.currency, '{}'::jsonb, n.start_on,
-       least(max(greatest(n.end_on, n.act_on)) over w, case when count(*) over w > 0 then n.start_on - 1 end),
+       coalesce(least(max(greatest(n.end_on, n.act_on)) over w, case when count(*) over w > 0 then n.start_on - 1 end),
+                least(n.start_on, (public.value_since(n.store_id, n.user_id) at time zone n.tz)::date) - 1),
        n.first_at, n.first_at, 'app', n.handled_at, n.action, n.seen_day, n.ended_at, case when n.handled_at is null then n.seen_at end, n.end_on,
        n.lost, 0, n.saved, case when n.first_at < now() - interval '120 days' then now() end, true, n.first_at, now()
   from n

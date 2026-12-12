@@ -24,12 +24,12 @@ import { linkSig, sameString, cleanEmail } from './digest.ts';
 // ٢٦ نوفمبر: «من ضمن شروط التسجيل بحيث يقبلها قبل التفعيل»): اللي وافق على VALUE_CONSENT_FROM أو أحدث، اللوحة بتبدأ له لوحدها من غير
 // ملاحظتها (settings.ts usettings.get). أي نسخة جاية لازم تفضل >= VALUE_CONSENT_FROM طالما السجل ده جوه الشروط.
 // ٢٩ نوفمبر ٢٠٢٦: سياسة الخصوصية اتغيّرت (المتجر وفريقه وربطه، وطلب الانضمام من غير بريد Google وSnapchat)
-// ٨ ديسمبر ٢٠٢٦: «ما حققته» على خادمنا (تصميم ٦ ديسمبر — value.ts): أرقام أيام إعلانات المشكلات وأسماؤها وسجل التعديلات وصلاحية القراءة
+// ١٢ ديسمبر ٢٠٢٦: «ما حققته» على خادمنا (تصميم ٦ ديسمبر — value.ts): أرقام أيام إعلانات المشكلات وأسماؤها وسجل التعديلات وصلاحية القراءة
 // اليومية لكل حساب بيتفتح — اللي وافق على VALUE3_CONSENT_FROM أو أحدث، التسجيل الجديد بيبدأ له لوحده (prefs.valueAck3). نص الموافقة في
 // نموذج الانضمام لازم يتغيّر مع النسخة دي (من غيره الموافقة متقولش اللي بيتحفظ)
-const CONSENT_VERSION = '2026-12-08';
+const CONSENT_VERSION = '2026-12-12';
 export const VALUE_CONSENT_FROM = '2026-11-26';
-export const VALUE3_CONSENT_FROM = '2026-12-08';
+export const VALUE3_CONSENT_FROM = '2026-12-12';
 const SIG_LABEL = 'ads-center/join-invited/v1:';
 const PLATFORMS = ['meta', 'google', 'snapchat', 'tiktok'];
 // الصفة — لازم تطابق قيد الجدول (pilot_requests.role). الأسماء دي اللي بتظهر في إشعارنا وصفحة /invited (القديمة للطلبات اللي قبل كده)

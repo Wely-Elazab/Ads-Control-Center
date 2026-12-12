@@ -10,6 +10,10 @@
   var next = A.safeNext(params.get('next'));
   var EMAIL = /^[^@\s<>"',;]{1,64}@[^@\s<>"',;]{1,190}\.[A-Za-z]{2,24}$/;
   var MIN_PASSWORD = 8;
+  // نسخة الشروط اللي الصفحة بتعرضها في سطر «بدخولك توافق على شروط الاستخدام وسياسة الخصوصية» (data-terms): بتتبعت مع تأكيد الرمز، والخادم بيحفظ
+  // الموافقة على السياسة المحدّثة (auth.ts login.verify — سجل «ما حققته» لـ Google بيبدأ بيها). صفحة من غير السطر مبتبعتش حاجة
+  var termsNote = document.querySelector('[data-terms]');
+  var TERMS = termsNote ? termsNote.getAttribute('data-terms') : null;
 
   var MESSAGES = {
     email: { ar: 'اكتب بريدك الإلكتروني بشكل صحيح.', en: 'Please enter a valid email address.' },
@@ -115,7 +119,7 @@
     var code = $('lCode').value.replace(/[٠-٩]/g, function (d) { return String(d.charCodeAt(0) - 0x0660); }).replace(/\s+/g, '');
     if (!/^\d{6}$/.test(code)) { error('codeError', 'code', 0, 'lCode'); return; }
     busy('codeSubmit', true);
-    A.verifyCode(code).then(function (res) {
+    A.verifyCode(code, TERMS).then(function (res) {
       busy('codeSubmit', false);
       if (res.ok && res.data.verified) { goApp(); return; }
       var k = res.data && res.data.error;

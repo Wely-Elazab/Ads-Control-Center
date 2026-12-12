@@ -12,6 +12,7 @@
 
 import { SITE, db, rpc, reply, sendEmail, mailHtml, esc, authAdmin } from './lib.ts';
 import { linkSig, sameString, cleanEmail } from './digest.ts';
+import { VALUE3_CONSENT_FROM } from './join.ts';
 
 export const PROJECT = 'https://rhrrnxsgodiideqeollo.supabase.co';
 const ISSUER = PROJECT + '/auth/v1';
@@ -284,6 +285,14 @@ export async function handleLogin(action: string, body: any, req: Request, origi
       return reply(400, { error: 'code', left: Math.max(0, MAX_TRIES - used) }, origin);
     }
     await saveSession({ session_id: p.session_id, user_id: p.sub, code_hash: null, code_expires_at: null, verified_at: new Date().toISOString() });
+    // صفحة الدخول بتقول «بدخولك توافق على شروط الاستخدام وسياسة الخصوصية» وبتبعت نسخة الشروط اللي عرضتها (login.js): موافقة على السياسة المحدّثة،
+    // وسجل «ما حققته» لـ Google بيبدأ بيها (value.ts valueOn — سياسة بيانات مستخدمي Google API). مبتشغّلش تسجيل اللي وقّفه (valueOff بيغلب)،
+    // وفشل حفظها مبيوقفش الدخول (الدخول الجاي بيحفظها)
+    const terms = body && body.terms;
+    if (typeof terms === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(terms) && terms >= VALUE3_CONSENT_FROM) {
+      await rpc('user_settings_apply', { p_user: p.sub, p_base: null, p_changes: { prefs: { valueAck3: true } }, p_goals: null, p_asked: false })
+        .catch((e) => console.error('sign-in terms not saved', String((e as Error).message || e).slice(0, 120)));
+    }
     return reply(200, { ok: true, verified: true }, origin);
   }
 

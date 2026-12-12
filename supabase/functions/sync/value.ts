@@ -3,11 +3,13 @@
 //  - التخطيط (دوال نقية — من غير شبكة ولا قاعدة بيانات): من الإعلانات بأرقام أيامها والتنبيهات العاجلة والتعديلات → مشكلات جديدة، وتحديث
 //    المشكلات القايمة (البداية الحقيقية، والتصرّف، والنهاية، وأرقام كل يوم بخسارته وتوفيره التقديري). الحساب نفسه من الوحدة المشتركة
 //    Live/js/value.js (PauseProofValue) — الواجهة بتحسب بيها هي كمان، فبيتمرر هنا (V) بدل ما يتنسخ
-//  - التنفيذ على قاعدة البيانات (value_problems / value_problem_days / value_accounts — ترحيل 20261206220000_value_ledger)
+//  - التنفيذ على قاعدة البيانات (value_problems / value_problem_days / value_accounts — ترحيل 20261212122333_value_ledger)
 //  - العمليات من الواجهة (handleValue تحت): value.sync و value.list و value.untrack (إيقاف القراءة اليومية لحساب)
 // المشكلة = تنبيه «عاجل» على إعلان بيصرف من غير ولا نتيجة أو بعائد أقل من الهدف (حتى لو بيكسب — قرار ٦ ديسمبر)، والخسارة زي ما هي:
 // الإنفاق ناقص المبيعات (من غير نقطة التعادل — قرار صاحب المنتج). وبتفضل قايمة طول ما الإعلان عليه التنبيه — نفس اللي ظاهر في الصفحة
 // والبريد (updateOf تحت)
+// التسجيل شغّال لوحده (قرار صاحب المنتج ٨ ديسمبر ٢٠٢٦: «يبدأ التسجيل تلقائياً منذ وقت تسجيل حسابهم في Ads Center الغاء فكرة ان يضغطوا حسناً»):
+// valueOn تحت، ومفيش يوم قبل يوم تسجيل حساب صاحب السجل بيتحسب في أي مشكلة (joinedAt — after_on)
 import { USER_ID, db, reply, rpc, stripHidden } from './lib.ts';
 import { verifyAccount } from './settings.ts';
 import { accountsOfStores, storesOf } from './stores.ts';
@@ -133,20 +135,24 @@ export function coveredOf(V: ValueLib, p: VProblem, today: string): string | nul
 // مشكلات جديدة: إعلان عليه تنبيه دلوقتي (hot) ومالوش مشكلة لسه شغّالة (prior = مشكلاته السابقة، والنهائية كمان). البداية من الأيام السيئة المتصلة لحد
 // أمس، وبعد آخر يوم محسوب قبلها. ليه مشكلة قبلها ومفيش يوم سيئ جديد بعدها = التنبيه من أيامها هي (الأسبوع لسه شايلها): مفيش مشكلة جديدة.
 // العائد تحت الهدف لإعلان فيه مبيعات = below_target، وغيره (من غير ولا نتيجة أو مبيعات) = no_result.
-// ctx: { owner, platform, account, tz, currency, target, settings (إعدادات الحساب كلها)، now (ISO)، source }
+// joined = وقت تسجيل حساب صاحب السجل في Ads Center (joinedAt تحت): البداية مبتعدّيش يومه لورا — مشكلة كانت قايمة قبله بتتحسب من يومه (after_on = اليوم
+// اللي قبله، زي آخر يوم محسوب في مشكلة سابقة)
+// ctx: { owner, platform, account, tz, currency, target, settings (إعدادات الحساب كلها)، now (ISO)، source، joined (ISO — null = من غير حد) }
 export function newProblems(V: ValueLib, prior: VProblem[], hot: Hot[], ads: Record<string, VAd>,
-  ctx: { owner: Owner; platform: string; account: string; tz: string; currency: string | null; target: number | null; settings: Record<string, unknown>; now: string; source: Source }) {
+  ctx: { owner: Owner; platform: string; account: string; tz: string; currency: string | null; target: number | null; settings: Record<string, unknown>; now: string; source: Source;
+    joined?: string | null }) {
   const today = V._.keyInTz(ctx.now, ctx.tz) || ctx.now.slice(0, 10), seen: Record<string, true> = {}, out: Record<string, unknown>[] = [];
+  const joinDay = ctx.joined ? V._.keyInTz(ctx.joined, ctx.tz) : null, floor = joinDay ? V._.shiftKey(joinDay < today ? joinDay : today, -1) : null;
   hot.forEach((x) => {
     const ad = ads[x.ad];
     if (!ad || seen[x.ad]) return;
     seen[x.ad] = true;
     const before = prior.filter((p) => p.ad_id === x.ad).map((p) => coveredOf(V, p, today));
     if (before.some((d) => !d)) return;
-    const after = (before as string[]).sort().pop() || null;
+    const prev = (before as string[]).sort().pop() || null, after = prev && (!floor || prev > floor) ? prev : floor;
     const kind: Kind = x.code === 'loss' && ad.days.some((d) => d.sales > 0) ? 'below_target' : 'no_result', adType: AdType = kind === 'below_target' ? 'sales' : ad.adType;
     const st = V.streakStart(ad.days, V._.shiftKey(today, -1), adType, ctx.target, after);
-    if (after && !st.bad) return;
+    if (prev && !st.bad) return;
     out.push({
       store_id: ctx.owner.store, user_id: ctx.owner.user, platform: ctx.platform, account_id: ctx.account,
       ad_id: ad.adId, ad_name: ad.name, adset_id: ad.adsetId, campaign_id: ad.campaignId, campaign_name: ad.campaignName,
@@ -358,6 +364,13 @@ async function getAll(path: string, cap: number): Promise<any[]> {
   return out.slice(0, cap);
 }
 
+// وقت تسجيل حساب صاحب السجل في Ads Center (value_since — ترحيل value_ledger): صاحب المتجر لو السجل للمتجر، وإلا صاحب السجل نفسه. null = القراءة
+// فشلت أو الحساب مش موجود (recordAccount مبيسجّلش مشكلات جديدة من غيره — كانت ممكن تبدأ قبله)
+export async function joinedAt(o: Owner): Promise<string | null> {
+  const v = await rpc('value_since', { p_store: o.store, p_user: o.user }).catch(() => null);
+  const t = typeof v === 'string' ? Date.parse(v) : NaN;
+  return isNaN(t) ? null : new Date(t).toISOString();
+}
 // صاحب السجل: متجر من متاجر المستخدم حسابه في المنصة دي هو الحساب ده — المفضّل (المتجر المفتوح) لو كده، وإلا اللي بيملكه الأقدم وبعدين اللي
 // عضو فيه — وإلا سجله الشخصي. نفس ترتيب الأداة («كل حساب بمتجره» — ui.js ownerStoreOf) والبريد (runner.ts userSettingsOf)، والمفضّل
 // بيتقارن بمتاجر المستخدم نفسه بس (متجر مش عضو فيه مبيتقبلش)
@@ -434,8 +447,9 @@ function zeroDays(V: ValueLib, w: { from: string; to: string }, today: string): 
 }
 
 // تسجيل حساب واحد من مصدر واحد (Ads Center المفتوح 'app'، أو خادمنا 'server' — الفحص العاجل للبريد أو القراءة اليومية):
-//  - المشكلات الجديدة من الإعلانات اللي عليها مشكلة دلوقتي (urgent — js/value.js problemsOf)، والبداية الحقيقية من أيام الإعلان. وقت الرصد detected_at
-//    ووقت التنبيه alerted_at = دلوقتي. إعلان مش في urgent = تنبيهه مش موجود (المصدر حمّل الحساب كله دلوقتي — تحميل ناقص أو قديم مبيوصلش هنا)
+//  - المشكلات الجديدة من الإعلانات اللي عليها مشكلة دلوقتي (urgent — js/value.js problemsOf)، والبداية الحقيقية من أيام الإعلان (ومش قبل يوم تسجيل
+//    الحساب — joinedAt: لو مش معروف مفيش مشكلات جديدة المرة دي). وقت الرصد detected_at ووقت التنبيه alerted_at = دلوقتي. إعلان مش في urgent =
+//    تنبيهه مش موجود (المصدر حمّل الحساب كله دلوقتي — تحميل ناقص أو قديم مبيوصلش هنا)
 //  - التنبيه وصل: مشكلة رصدها الخادم ولسه موصلتش (alert_source = 'server') والأداة عرضتها دلوقتي (لسه عاجلة) = وقت تنبيهها بيبقى دلوقتي،
 //    مرة واحدة وهي لسه مفتوحة ومن غير تصرّف (والبريد في notifyProblems تحت). «التصرّف أول تعديل بعد التنبيه» (التصميم المعتمد): تعديل
 //    عمله المستخدم قبل ما التنبيه يوصله مش ردّ على تنبيهنا، ومفيش توفير بيتنسب له
@@ -458,10 +472,11 @@ export async function recordAccount(V: ValueLib, x: RecordInput): Promise<{ crea
   x.urgent.forEach((h) => { hot[h.ad] = true; });
   // عليه تنبيه ومالوش مشكلة لسه شغّالة
   const open = x.urgent.filter((h) => !!x.ads[h.ad] && !live.some((p) => p.ad_id === h.ad && !coveredOf(V, p, day0)));
-  if (open.length) {
+  const joined = open.length ? await joinedAt(x.owner) : null;
+  if (open.length && joined) {
     const prior = live.concat(await finalProblems(x.owner, x.platform, x.account, [...new Set(open.map((h) => h.ad))]));
     const fresh = newProblems(V, prior, open, x.ads, {
-      owner: x.owner, platform: x.platform, account: x.account, tz: x.tz, currency: x.currency, target: x.target, settings: x.settings, now: nowIso, source: x.source
+      owner: x.owner, platform: x.platform, account: x.account, tz: x.tz, currency: x.currency, target: x.target, settings: x.settings, now: nowIso, source: x.source, joined
     });
     if (fresh.length) {
       out.created = await insertProblems(fresh);
@@ -531,11 +546,12 @@ export async function notifyProblems(owner: Owner, platform: string, account: st
 // كل العمليات لصاحب الدخول، وvalue.sync و value.list بإثبات الوصول للحساب من المنصة نفسها (settings.ts verifyAccount — مفتاح المنصة).
 // السجل لصاحبه (ownerOf فوق): متجر الحساب من متاجر المستخدم، أو سجله الشخصي.
 //   value.list    ← { platform, accountId, platformToken, loginCustomerId?, store?, since?, until?, problem? }
-//                   → { consent, tracked, problems }: مشكلات الحساب بمجاميعها (period لما since/until يوصلوا — مبلغ كل يوم في فترته)، وأيام
-//                   مشكلة واحدة كاملة لما problem يوصل (القائمة التفصيلية)
+//                   → { consent, joined, tracked, problems }: مشكلات الحساب بمجاميعها (period لما since/until يوصلوا — مبلغ كل يوم في فترته)، وأيام
+//                   مشكلة واحدة كاملة لما problem يوصل (القائمة التفصيلية). consent = التسجيل شغّال للحساب ده (valueOn)، وjoined = وقت تسجيل حساب
+//                   صاحب السجل (joinedAt — المشكلات مبتبدأش قبل يومه)
 //   value.sync    ← نفس الإثبات + { tz, day, currency?, sales, ads, urgent, actions, window?, spent?, shares?, sealed?, resume? } → نفس رد value.list
 //                   بعد التسجيل. resume: المستخدم ضغط «استأنفها» (القراءة اليومية اللي كان وقّفها)
-//                   (بعد موافقة المستخدم الجديدة prefs.valueAck3 بس — قبلها قراءة بس، والأداة بتعرض الملاحظة)
+//                   (لو التسجيل شغّال للحساب ده بس — valueOn: وقّفه = قراءة بس، والأداة بتعرض «شغّله من جديد»)
 //                   day: آخر يوم في أرقام الأداة — تبويب مفتوح من امبارح (مش النهارده بتوقيت الحساب) مبيتسجّلش منه حاجة؛
 //                   ads: [{ id, name?, adset?, campaign?, campaignName?, days: [[يوم، إنفاق، نتائج، مبيعات]] }] — إعلانات المشكلات وإعلانات
 //                   المشكلات الشغّالة؛ urgent: [{ ad, code }] الإعلانات اللي عليها مشكلة دلوقتي (js/value.js problemsOf)؛ actions: { since, list } | null؛
@@ -640,23 +656,29 @@ export function cleanSync(b: any, V: ValueLib, nowMs: number): SyncInput | null 
   return { tz, today, stale: b.day !== today, currency, sales, ads, urgent, actions, window, spent, shares };
 }
 
-// وافق على النسخة الجديدة من ملاحظة «ما حققته» (prefs.valueAck3 — تصميم ٦ ديسمبر: أرقام أيام إعلانات المشكلات وأسماؤها وسجل التعديلات
-// وصلاحية القراءة المحفوظة لكل حساب). من سجل المستخدم نفسه — مش من الطلب. المُشغّل بيسأل نفس السؤال (runner.ts): مفيش كتابة في «ما حققته»
-// بسبب مستخدم موافقش. valueOff = وقّف التسجيل كله بعدها (stopAll تحت) — بتغلب أي موافقة، ومنها اللي بتتضاف لوحدها من طلب الانضمام
-// (settings.ts usettings.get). رد مش مفهوم = خطأ مش «موافقش»: المُشغّل بيشيل متابعة اللي مش موافق
-export async function valueConsent(user: string): Promise<boolean> {
+// التسجيل شغّال للمنصة دي؟ لوحده من غير ما المستخدم يضغط حاجة (قرار صاحب المنتج ٨ ديسمبر ٢٠٢٦: «يبدأ التسجيل تلقائياً… الغاء فكرة ان يضغطوا حسناً»):
+//  - Meta وSnapchat: بعد ما ملاحظته تظهر له في Ads Center (prefs.valueSeen3 — الأداة بتسجّلها أول ما تظهر، من غير زرار). سياسة الخصوصية اللي
+//    وافق عليها قبل كده بتوعد «نوضّح التغيير قبل تفعيله». واللي انضم بالشروط الجديدة بتتسجّل له لوحدها (settings.ts usettings.get)
+//  - Google: بعد موافقته على سياسة الخصوصية المحدّثة (prefs.valueAck3: طلب الانضمام بشروطها، أو أول دخول بعدها — auth.ts login.verify، أو
+//    «شغّله من جديد») — سياسة بيانات مستخدمي Google API: «prompt them to consent to an updated privacy policy before you make use of Google user
+//    data in a new way». valueAck3 بتغطّي المنصات كلها (السياسة نفسها)
+//  - valueOff = وقّف التسجيل كله (stopAll تحت) — بتغلب أي حاجة. والسجل بيتحسب من يوم تسجيل حسابه (joinedAt فوق)، مش من يوم ما التسجيل بدأ
+// من سجل المستخدم نفسه — مش من الطلب. المُشغّل بيسأل نفس السؤال (runner.ts): مفيش كتابة في «ما حققته» والتسجيل مش شغّال. رد مش مفهوم = خطأ
+// مش «لأ»: المُشغّل بيشيل متابعة اللي «لأ»
+export async function valueOn(user: string, platform: string): Promise<boolean> {
   const rows = await (await db('user_settings?user_id=eq.' + user + '&select=settings', GET)).json();
   if (!Array.isArray(rows)) throw new Error('settings reply');
-  const p = rows[0] && rows[0].settings && rows[0].settings.prefs;
-  return !!p && p.valueAck3 === true && p.valueOff !== true;
+  const s = rows[0] && rows[0].settings, p = s && typeof s === 'object' && s.prefs && typeof s.prefs === 'object' ? s.prefs : {};
+  if (p.valueOff === true) return false;
+  return p.valueAck3 === true || (platform !== 'google' && p.valueSeen3 === true);
 }
 
-// صلاحية القراءة اليومية للحساب (بعد الموافقة): Meta = المفتاح الطويل بنفس طريقة الملخص (digest.ts storeToken — صف واحد للحساب بيشاركه
+// صلاحية القراءة اليومية للحساب (والتسجيل شغّال — valueOn): Meta = المفتاح الطويل بنفس طريقة الملخص (digest.ts storeToken — صف واحد للحساب بيشاركه
 // الملخص)، وSnapchat = النسخة المقفولة (storeSealed). بتتجدد مرة في اليوم بالكتير: Meta لو اتحفظت من أقل من يوم (مفيش طلب تبديل لـ Meta مع كل
 // تحديث)، وSnapchat لو انتهاؤها عندنا لسه أكتر من ٥٩ يوم (المُشغّل بيدوّر النسخة مع كل استخدام من غير ما يمد الانتهاء — فوقت التحديث مش
 // بيقول حاجة). والحساب في value_accounts بمتجره وتوقيته. Google مع «Google في البريد» (الخطوة ٥ من البناء).
 // المستخدم وقّفها (status 'off' — untrack تحت): فتح الحساب مبيرجّعهاش ومفيش صلاحية بتتحفظ، لحد ما هو يستأنفها (resume). والكتابة بشرط «لسه مش
-// واقفة»: ضغط «أوقف» (أو فصل المنصة) والطلب ده شغّال = مفيش كتابة، والصلاحية اللي لسه اتحفظت بتتمسح. وبعد الكتابة الموافقة بتتسأل تاني:
+// واقفة»: ضغط «أوقف» (أو فصل المنصة) والطلب ده شغّال = مفيش كتابة، والصلاحية اللي لسه اتحفظت بتتمسح. وبعد الكتابة valueOn بتتسأل تاني:
 // «أوقف التسجيل كله» والطلب شغّال = المتابعة اللي لسه اتكتبت بتتشال هي وصلاحيتها
 const RENEW_MS = 86400000, SEALED_KEEP_MS = 60 * 86400000;
 // الصلاحية المحفوظة للحساب بتتمسح لو مش محتاجها الملخص بالبريد (نفس الصف للاتنين)
@@ -667,7 +689,7 @@ async function dropAccess(user: string, platform: string, account: string): Prom
   if (platform === 'meta') await rpc('vault_user_delete', { p_user: user, p_account: account });
   else await rpc('vault_sealed_delete', { p_user: user, p_platform: platform, p_account: account });
 }
-// متابعة حساب صاحبها مش موافق (وقّف التسجيل كله، أو سجله اتمسح بعد ١٢ شهر): بتتشال هي وصلاحيتها. اللي المستخدم وقّف قراءته بنفسه ('off') صفّه
+// متابعة حساب التسجيل مش شغّال لصاحبها (وقّف التسجيل كله، أو سجله اتمسح بعد ١٢ شهر): بتتشال هي وصلاحيتها. اللي المستخدم وقّف قراءته بنفسه ('off') صفّه
 // بيفضل — لو رجع شغّل التسجيل، الحساب ده لسه واقف زي ما سابه. والمُشغّل بينادي نفس الدالة (runner.ts valueRead): خطوة وقعت في نص الإيقاف بتكمّل
 export async function dropTrack(user: string, platform: string, account: string): Promise<void> {
   await db('value_accounts?user_id=eq.' + user + accountFilter(platform, account) + '&status=neq.off', { method: 'DELETE' });
@@ -706,7 +728,7 @@ export async function trackAccount(user: string, owner: Owner, platform: string,
   const wrote = await w.json().catch(() => null);
   // مكتبناش: جهاز تاني سجّله في نفس اللحظة (شغّال = تمام)، أو المستخدم وقّفها أو فصل المنصة والطلب ده شغّال
   const later = Array.isArray(wrote) && wrote.length ? wrote[0] : await rowNow();
-  if (later && later.status !== 'off' && (await valueConsent(user))) return 'ok';
+  if (later && later.status !== 'off' && (await valueOn(user, platform))) return 'ok';
   await dropTrack(user, platform, account);
   return 'off';
 }
@@ -772,7 +794,7 @@ async function listOf(V: ValueLib, owner: Owner, platform: string, account: stri
     const days = (await daysOf([one.id]))[one.id] || [];
     problems.filter((x) => x.id === one.id)[0].days = days.map((d) => ({ day: d.day, spend: d.spend, results: d.results, sales: d.sales, loss: d.loss, saving: d.saving_est, settled: d.settled }));
   }
-  return { tracked: await trackedOf(owner, platform, account), problems };
+  return { joined: await joinedAt(owner), tracked: await trackedOf(owner, platform, account), problems };
 }
 
 // «أوقف القراءة اليومية»: بتفضل واقفة (status 'off' — مش صف ممسوح: فتح الحساب كان هيرجّعها لوحدها)، وقراءة شغّالة دلوقتي مبتشغّلهاش تاني
@@ -787,7 +809,7 @@ async function untrack(body: any, user: string, origin: string | null): Promise<
 }
 
 // «أوقف التسجيل كله» — سحب الموافقة لازم يبقى بسهولة إعطائها (GDPR المادة ٧(٣)، واللائحة التنفيذية لنظام حماية البيانات الشخصية السعودي المادة
-// ١٢). العلامة في سجل المستخدم الأول (valueConsent بيشوفها في الأداة والبريد والقراءة اليومية)، وبعدها المتابعات كلها وصلاحياتها (إلا اللي
+// ١٢). العلامة في سجل المستخدم الأول (valueOn بيشوفها في الأداة والبريد والقراءة اليومية)، وبعدها المتابعات كلها وصلاحياتها (إلا اللي
 // الملخص بالبريد محتاجها). اللي اتسجّل بيفضل — حذفه بطلب (سياسة الخصوصية)، وسجل المتجر بتاع المتجر وفريقه
 async function stopAll(user: string, origin: string | null): Promise<Response> {
   await rpc('user_settings_apply', { p_user: user, p_base: null, p_changes: { prefs: { valueOff: true } }, p_goals: null, p_asked: false });
@@ -807,7 +829,7 @@ export async function handleValue(action: string, body: any, userId: string, ori
   try { eng = await engine(); } catch (_) { return reply(503, { error: 'engine' }, origin); }
   const nowMs = Date.now();
   const owner = await ownerOf(userId, acc.platform, acc.id, body.store);
-  const consent = await valueConsent(userId);
+  const consent = await valueOn(userId, acc.platform);
   let track: string | null = null;
   if (action === 'value.sync') {
     const x = cleanSync(body, eng.V, nowMs);

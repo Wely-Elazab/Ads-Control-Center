@@ -111,8 +111,11 @@ export function cleanPrefs(v: unknown): Record<string, unknown> | null {
   // الموافقة على النسخة التانية من ملاحظة لوحة «ما حققته» (٢٦ نوفمبر ٢٠٢٦ — التسجيل اتوسّع: خسارة الإعلان اليومية والمبالغ على الخادم والسجل
   // طول عمر الحساب، فلازم موافقة جديدة قبل ما يبدأ — سياسة الخصوصية: «نوضّح التغيير قبل تفعيله»)
   if (src.valueAck2 === true) out.valueAck2 = true;
-  // النسخة التالتة (٨ ديسمبر ٢٠٢٦ — «ما حققته» على خادمنا: أرقام أيام إعلانات المشكلات وأسماؤها وسجل التعديلات وصلاحية القراءة اليومية)
+  // النسخة التالتة (١٢ ديسمبر ٢٠٢٦ — «ما حققته» على خادمنا: أرقام أيام إعلانات المشكلات وأسماؤها وسجل التعديلات وصلاحية القراءة اليومية): الموافقة على
+  // سياسة الخصوصية المحدّثة (value.ts valueOn — Google محتاجاها)، وvalueSeen3 = ملاحظتها ظهرت له في Ads Center (التسجيل بيبدأ بعدها لـ Meta وSnapchat
+  // من غير ضغط — قرار صاحب المنتج ٨ ديسمبر: «الغاء فكرة ان يضغطوا حسناً»)
   if (src.valueAck3 === true) out.valueAck3 = true;
+  if (src.valueSeen3 === true) out.valueSeen3 = true;
   // التسجيل كله واقف (valueOff: true — value.ts stopAll هو اللي بيحطها، لأنها بتمسح الصلاحيات معاها). من هنا الرجوع بس: الموافقة من اللوحة بتبعت
   // valueAck3 ومعاها valueOff: false
   if (src.valueOff === false) out.valueOff = false;
@@ -272,13 +275,15 @@ export async function handleUserSettings(action: string, body: any, userId: stri
     let userRec: any = row ? row.settings : null;
     // وافق على سجل لوحة «ما حققته» في نموذج الانضمام (٢٦ نوفمبر ٢٠٢٦): بتتحفظ في سجله مرة واحدة (طلب الانضمام نفسه بيتمسح بعد ١٢ شهر من آخر
     // تحديث له) فاللوحة بتبدأ له لوحدها من غير ملاحظتها. فشل الحفظ = الملاحظة بتظهر المرة دي بس، وضغطتها بتحفظ نفس الموافقة
-    // ومن ٨ ديسمبر ٢٠٢٦ النسخة التالتة (valueAck3 — VALUE3_CONSENT_FROM) بنفس الطريقة: اللي انضم بشروطها مبيشوفش ملاحظتها
+    // ومن ١٢ ديسمبر ٢٠٢٦ النسخة التالتة (valueAck3 — VALUE3_CONSENT_FROM) بنفس الطريقة، ومعاها valueSeen3: اللي انضم بشروطها مبيشوفش ملاحظتها
+    // (نص الموافقة نفسه بيشرح السجل)
     const prefs = userRec && typeof userRec === 'object' ? userRec.prefs : null;
-    const has2 = !!(prefs && prefs.valueAck2 === true), has3 = !!(prefs && prefs.valueAck3 === true);
-    const ver = typeof email === 'string' && email && !(has2 && has3) ? await joinConsentVersion(email) : null;
+    const has2 = !!(prefs && prefs.valueAck2 === true), has3 = !!(prefs && prefs.valueAck3 === true), seen3 = !!(prefs && prefs.valueSeen3 === true);
+    const ver = typeof email === 'string' && email && !(has2 && has3 && seen3) ? await joinConsentVersion(email) : null;
     const add: Record<string, true> = {};
     if (ver && ver >= VALUE_CONSENT_FROM && !has2) add.valueAck2 = true;
     if (ver && ver >= VALUE3_CONSENT_FROM && !has3) add.valueAck3 = true;
+    if (ver && ver >= VALUE3_CONSENT_FROM && !seen3) add.valueSeen3 = true;
     if (Object.keys(add).length) {
       const merged = await rpc('user_settings_apply', { p_user: userId, p_base: null, p_changes: { prefs: add }, p_goals: null, p_asked: false })
         .catch(() => null);

@@ -5725,7 +5725,9 @@
           d.getElementById('codeForm').requestSubmit();
           return loginWait(function () { return loginMsg(f, 'codeError'); });
         }).then(function (msg) {
-          eq([msg, log[3] && log[3].body, loginFocus(f)], ['الرمز غير صحيح. بقيت لك ٢ من المحاولات.', { action: 'login.verify', lang: 'ar', code: '123457' }, 'lCode'], 'a wrong code: the attempts left');
+          var terms = d.querySelector('[data-terms]').getAttribute('data-terms');
+          eq([msg, log[3] && log[3].body, loginFocus(f)], ['الرمز غير صحيح. بقيت لك ٢ من المحاولات.', { action: 'login.verify', lang: 'ar', code: '123457', terms: terms }, 'lCode'],
+            'a wrong code: the attempts left (the terms version the page shows goes with the code)');
           d.getElementById('lCode').value = '123456';
           d.getElementById('codeForm').requestSubmit();
           return loginWait(function () { return loginWhere(f) === '/app?meta=act_1'; });
@@ -5733,6 +5735,24 @@
           ok(went, 'back to the tool page that sent you to sign in: ' + loginWhere(f));
         });
       }).then(function () { f.remove(); restore(); }, function (e) { if (f) f.remove(); restore(); throw e; });
+    });
+
+    // «بدخولك توافق على شروط الاستخدام وسياسة الخصوصية» (٨ ديسمبر ٢٠٢٦): في خطوة كلمة المرور وخطوة الرمز، بروابط الصفحتين وباللغتين، ونسخة الشروط اللي
+    // بتتبعت مع الرمز (data-terms — login.js) هي نفس نسخة شروط الخادم (join.ts): أقدم منها = الخادم ما يحفظش الموافقة وسجل «ما حققته» لـ Google ما يبدأش
+    testAsync('صفحة الدخول: سطر الموافقة على الشروط والسياسة في الخطوتين، ونسخته هي نسخة شروط الخادم', function () {
+      var f;
+      return Promise.all([loginPage(''), fetch('/__repo/supabase/functions/sync/join.ts?t=' + Date.now()).then(function (r) { return r.text(); })]).then(function (got) {
+        f = got[0];
+        var d = f.contentDocument, src = got[1];
+        var notes = Array.prototype.map.call(d.querySelectorAll('.consent-note'), function (p) {
+          return [p.closest('[data-login-state]').getAttribute('data-login-state'), !!p.querySelector('.only-ar a[href="/terms"]') && !!p.querySelector('.only-ar a[href="/privacy"]'),
+            !!p.querySelector('.only-en a[href="/terms"]') && !!p.querySelector('.only-en a[href="/privacy"]'), p.querySelector('.only-ar').textContent];
+        });
+        eq(notes, [['signin', true, true, 'بدخولك توافق على شروط الاستخدام وسياسة الخصوصية.'], ['code', true, true, 'بدخولك توافق على شروط الاستخدام وسياسة الخصوصية.']]);
+        var terms = d.querySelectorAll('[data-terms]');
+        eq([terms.length, terms[0].getAttribute('data-terms'), terms[0].getAttribute('data-terms')], [1, (/CONSENT_VERSION = '([\d-]+)'/.exec(src) || [])[1],
+          (/VALUE3_CONSENT_FROM = '([\d-]+)'/.exec(src) || [])[1]], 'one version, the same as the server terms');
+      }).then(function () { f.remove(); }, function (e) { if (f) f.remove(); throw e; });
     });
 
     testAsync('صفحة الدخول: next لموقع تاني مبيتّبعش — بعد الدخول الرجوع على /app بس', function () {
@@ -9654,72 +9674,83 @@
       withLang('ar', function () { var x = t('dx.view.blockedPeriod', { platforms: 'Meta وSnapchat' }); ok(x.indexOf('آخر يوم مكتمل') < 0 && x.indexOf('أيام مختلفة') > -1, x); });
       withLang('en', function () { var x = t('dx.view.blockedPeriod', { platforms: 'Meta and Snapchat' }); ok(x.indexOf('last complete day') < 0 && x.indexOf('different days') > -1, x); });
     });
-    // التدقيق الشامل ١٣ نوفمبر ٢٠٢٦ (٦٧): ضغطة «حسناً» نفسها (ackValue). ومن ٧ ديسمبر ٢٠٢٦ النسخة التالتة (valueAck3 — «ما حققته» على خادمنا):
-    // الموافقات القديمة مبتكفيش، وبعد ما تتحفظ في سجل المستخدم الحسابات بتتسجّل تاني على طول (الطلب اللي راح مع الضغطة كان قبلها)
-    // ومن ٧ ديسمبر: ضغطة قبل ما سجل المستخدم يوصل بتتحفظ أول ما يوصل (كانت بتفضل على الجهاز بس، فالتسجيل مكانش بيبدأ قبل الجلسة الجاية)، وفشل
-    // الحفظ بيرجّع الملاحظة وبيقول، وبعد الحفظ سجل المستخدم هو اللي بيحكم (وقّف التسجيل من جهاز تاني = الصفحة دي مترجّعوش)
-    testAsync('«حسناً» في ملاحظة لوحة «ما حققته» (ackValue): النسخة التالتة على الجهاز وفي سجل المستخدم مرة واحدة، وبعد حفظها الحسابات بتتسجّل تاني على طول', function () {
-      var old = { ack: valueAckNow, stored: localStorage.getItem(VALUE_ACK_KEY), write: window.writeUserSettings, tick: window.valueTick, rva: window.renderValueAgain,
-        state: userSetState, set: userSet, st: valueState['meta:act_x'], ackState: valueView.ack };
-      var writes = [], calls = [], fail = false;
+    // التسجيل لوحده (قرار صاحب المنتج ٨ ديسمبر ٢٠٢٦: «يبدأ التسجيل تلقائياً… الغاء فكرة ان يضغطوا حسناً»): الملاحظة من غير زرار، وأول ما تبان على الشاشة
+    // بتتسجّل في سجل المستخدم (valueSeen3 — الخادم بيبدأ يسجّل Meta وSnapchat بعدها) والحسابات بتتسجّل تاني على طول، وبتفضل ظاهرة على الجهاز ده أسبوع من
+    // أول ظهور. فشل الحفظ = محاولة تانية مع الظهور الجاي بعد دقيقة. وقبل ما سجل المستخدم يوصل مفيش ملاحظة ولا كتابة
+    testAsync('ملاحظة «ما حققته» الجديدة: من غير زرار، وظهورها بيتسجّل في سجل المستخدم مرة واحدة والحسابات بتتسجّل تاني، وبتفضل أسبوع على الجهاز', function () {
+      var old = { write: window.writeUserSettings, tick: window.valueTick, state: userSetState, set: userSet, st: valueState['meta:act_x'], seen: valueView.seen,
+        stored: localStorage.getItem(VALUE_NOTICE_KEY), io: window.IntersectionObserver };
+      var writes = [], ticks = 0, fail = false, watchers = [], box = document.createElement('div');
       window.writeUserSettings = function (w) {
         writes.push(w);
         if (fail) return Promise.reject(new Error('down'));
         userSet.prefs = Object.assign({}, userSet.prefs, w.changes.prefs);   // الرد بالسجل كله (adoptUserSet)
         return Promise.resolve({});
       };
-      window.valueTick = function () { calls.push('tick'); };
-      window.renderValueAgain = function () { calls.push('render:' + (valueAckNow ? 'accepted' : 'not yet')); };
-      var btn = document.createElement('button');
-      btn.type = 'button'; btn.setAttribute('data-value-ack', '');
-      document.getElementById('dxWaste').appendChild(btn);
+      window.valueTick = function () { ticks++; };
+      // IntersectionObserver وهمي: الاختبار هو اللي بيقول إمتى الملاحظة «بانت»
+      window.IntersectionObserver = function (cb) {
+        var me = { cb: cb, on: [], off: false };
+        watchers.push(me);
+        this.observe = function (el) { me.on.push(el); };
+        this.disconnect = function () { me.off = true; };
+      };
       var restore = function () {
-        btn.remove();
-        window.writeUserSettings = old.write; window.valueTick = old.tick; window.renderValueAgain = old.rva;
-        userSetState = old.state; userSet = old.set; valueAckNow = old.ack; valueView.ack = old.ackState;
+        window.writeUserSettings = old.write; window.valueTick = old.tick; window.IntersectionObserver = old.io;
+        if (valueNoticeWatch) { valueNoticeWatch.disconnect(); valueNoticeWatch = null; }
+        userSetState = old.state; userSet = old.set; valueView.seen = old.seen;
         if (old.st === undefined) delete valueState['meta:act_x']; else valueState['meta:act_x'] = old.st;
-        if (old.stored == null) localStorage.removeItem(VALUE_ACK_KEY); else localStorage.setItem(VALUE_ACK_KEY, old.stored);
+        if (old.stored == null) localStorage.removeItem(VALUE_NOTICE_KEY); else localStorage.setItem(VALUE_NOTICE_KEY, old.stored);
       };
       try {
-        eq(VALUE_ACK_KEY, 'pauseproof.value.ack.v3');
-        localStorage.removeItem(VALUE_ACK_KEY); valueAckNow = false;
-        // الموافقات القديمة (الأولى والتانية) مبتكفيش: التسجيل اتوسّع (أرقام الأيام وأسماء الإعلانات وسجل التعديلات والقراءة اليومية)
+        eq([VALUE_NOTICE_KEY, VALUE_NOTICE_DAYS, typeof window.ackValue, typeof window.saveAck], ['pauseproof.value.notice.v3', 7, 'undefined', 'undefined'], 'no «OK» left to press');
+        localStorage.removeItem(VALUE_NOTICE_KEY); valueView.seen = 0;
+        userSetState = 'loading'; userSet = null;
+        eq([valueNoticeDue(), valueStopped()], [false, false], 'the user record has not arrived: no notice');
+        // الموافقات القديمة بس (قبل ١٢ ديسمبر): الملاحظة بتظهر
         userSetState = 'ready'; userSet = { prefs: { valueAck: true, valueAck2: true, currency: 'SAR' } };
-        localStorage.setItem('pauseproof.value.ack.v2', '1');
-        eq(valueAcked(), false, 'the older consents only = the new notice shows');
-        localStorage.removeItem('pauseproof.value.ack.v2');
+        eq(valueNoticeDue(), true, 'the older consents only: the notice shows');
+        box.innerHTML = '<p class="value-notice" data-new>x</p>';
+        watchValueNotice(box);
+        eq([watchers.length, watchers[0].on[0] === box.firstChild, writes.length], [1, true, 0], 'drawn is not shown yet');
         valueState['meta:act_x'] = { key: 'old', at: Date.now() };
-        btn.click();
-        eq([valueAckNow, localStorage.getItem(VALUE_ACK_KEY), writes, calls], [true, '1', [{ changes: { prefs: { valueAck3: true, valueOff: false } } }], ['tick', 'render:accepted']],
-          'first click: this device, the user record (merged by key in the DB — the others stay), logging starts, the panel redraws without the notice');
+        watchers[0].cb([{ isIntersecting: false }]);
+        eq(writes.length, 0, 'off the screen: nothing');
+        watchers[0].cb([{ isIntersecting: true }]);
+        eq([watchers[0].off, writes, Number(localStorage.getItem(VALUE_NOTICE_KEY)) > 0], [true, [{ changes: { prefs: { valueSeen3: true } } }], true],
+          'on the screen: written once to the user record (merged by key in the DB — the others stay), and this device remembers when');
       } catch (e) { restore(); throw e; }
       return sleep(0).then(function () {
-        eq([calls, valueState['meta:act_x'].key, valueAckNow, valueAcked()], [['tick', 'render:accepted', 'tick', 'render:not yet'], null, false, true],
-          'once saved: every account is sent again right away, and the user record says it');
+        eq([ticks, valueState['meta:act_x'].key, userSet.prefs.valueSeen3], [1, null, true], 'saved: every account is sent again right away');
+        eq(valueNoticeDue(), true, 'still shown on this device for a week');
+        valueNoticeShown();
+        eq(writes.length, 1, 'already in the user record: not written again');
+        localStorage.setItem(VALUE_NOTICE_KEY, String(Date.now() - 8 * 86400000));
+        eq(valueNoticeDue(), false, 'after a week: gone');
+        localStorage.removeItem(VALUE_NOTICE_KEY);
+        eq(valueNoticeDue(), false, 'shown on another device: not here');
         userSet.prefs.valueOff = true;
-        eq(valueAcked(), false, 'stopped from another device: this page does not turn it back on');
-        userSet = { prefs: { valueAck3: true } };
-        btn.click();
-        eq([writes.length, valueAckNow], [1, false], 'already in the user record: not written again');
-        // إعدادات المستخدم لسه متحمّلتش: الجهاز بس، من غير كتابة على سجل مش معروف — وأول ما توصل بتتحفظ
-        localStorage.removeItem(VALUE_ACK_KEY); userSetState = 'loading'; userSet = null;
-        btn.click();
-        eq([valueAckNow, valueAcked(), localStorage.getItem(VALUE_ACK_KEY), writes.length], [true, true, '1', 1], 'settings not loaded yet: this device only');
-        userSetState = 'ready'; userSet = { prefs: {} };
-        fail = true;
-        old.tick();
-        eq(writes.length, 2, 'the settings arrived: saved now');
+        eq([valueNoticeDue(), valueStopped()], [false, true], 'stopped: only the stopped notice');
+        userSet = { prefs: {} }; fail = true;
+        valueNoticeShown();
         return sleep(0);
       }).then(function () {
-        eq([valueAckNow, valueView.ack, valueAcked()], [false, 'err', false], 'the save failed: the notice is back and says so');
-        fail = false;
-        btn.click();
-        eq([writes.length, valueView.ack], [3, 'busy'], 'pressed again');
+        eq([writes.length, typeof valueView.seen === 'number' && valueView.seen > 0], [2, true], 'the save failed: remembered when');
+        valueNoticeShown();
+        eq(writes.length, 2, 'within a minute: not again');
+        valueView.seen = Date.now() - 61000; fail = false;
+        valueNoticeShown();
+        eq(writes.length, 3, 'a minute later: again');
         return sleep(0);
       }).then(function () {
-        eq([valueView.ack, valueAcked()], [null, true]);
-        restore();
-      }).catch(function (e) { restore(); throw e; });
+        eq([valueView.seen, userSet.prefs.valueSeen3], [0, true]);
+        // متصفح من غير IntersectionObserver: الرسم كفاية
+        userSet = { prefs: {} }; window.IntersectionObserver = undefined;
+        box.innerHTML = '<p class="value-notice" data-new>x</p>';
+        watchValueNotice(box);
+        eq(writes.length, 4, 'no IntersectionObserver: drawn counts');
+        return sleep(0);
+      }).then(restore, function (e) { restore(); throw e; });
     });
     // التدقيق الشامل ١٣ نوفمبر ٢٠٢٦ (٦٧): سجل عناصر Snapchat اللي وقفت (snapchat.js snapValueChanges) وإنفاق إعلانات بعينها يوم بيوم
     // (snapDailySpend — snapDailyMoney من ٢٦ نوفمبر ٢٠٢٦) مكانوش اتنفّذوا في أي اختبار. الطلب للخادم بس هو البديل — جلب السجل ونشره للوحة بالكود الحقيقي
@@ -9779,8 +9810,8 @@
     // «ما حققته» من سجل الخادم (تصميم ٦ ديسمبر ٢٠٢٦): المشكلات اللي رصدناها في الفترة بحالاتها الثلاث، و«توفير تقديري» و«ضاع قبل التصرّف»
     // من مبالغ أيام الفترة نفسها (حتى لمشكلة اترصدت قبلها)، و«منذ بدأت»، وسطر القراءة اليومية، والقائمة التفصيلية بالفلتر — من غير أي نسبة
     test('قيمة الأداة: اللوحة من سجل الخادم — المشكلات بحالاتها الثلاث، والمبالغ من أيام الفترة، و«منذ بدأت»، والقراءة اليومية، والقائمة التفصيلية', function () {
-      var src = 'meta:act_7', old = { act: activeSources.meta, snap: activeSources.snapchat, goo: activeSources.google, info: accountInfo[src], rec: valueRec[src], ack: valueAckNow,
-        stored: localStorage.getItem(VALUE_ACK_KEY), period: period, cands: candidates, status: valueView.status, acct: valueView.acct, opts: platformOptions.meta };
+      var src = 'meta:act_7', old = { act: activeSources.meta, snap: activeSources.snapchat, goo: activeSources.google, info: accountInfo[src], rec: valueRec[src], state: userSetState,
+        set: userSet, stored: localStorage.getItem(VALUE_NOTICE_KEY), period: period, cands: candidates, status: valueView.status, acct: valueView.acct, opts: platformOptions.meta };
       try {
         period = { preset: 'last7' };
         activeSources.meta = 'act_7'; delete activeSources.snapchat; delete activeSources.google;
@@ -9808,12 +9839,14 @@
         eq([d.life.n, d.life.lost, d.life.saving, d.life.since], [4, { SAR: 470 }, { SAR: 120 }, before]);
         // المبلغ وعملته بمسافة مبتتكسرش (١٦٠) في السطور — بترجع عادية هنا عشان المقارنة
         var html = function (lang) { return withLang(lang, function () { return valuePanelHtml(valueData(null, [])); }).split(String.fromCharCode(160)).join(' '); };
-        valueAckNow = false; localStorage.removeItem(VALUE_ACK_KEY);
+        // ملاحظة التسجيل الجديد من غير زرار (٨ ديسمبر ٢٠٢٦ — «الغاء فكرة ان يضغطوا حسناً»)، ومعاها سياسة الخصوصية
+        userSetState = 'ready'; userSet = { prefs: {} }; localStorage.removeItem(VALUE_NOTICE_KEY);
         var h = html('ar');
-        ok(/data-value-ack/.test(h), 'the notice until accepted');
-        valueAckNow = true;
+        ok(/<p class="value-notice" data-new>طوّرنا/.test(h) && !/data-value-ack/.test(h) && h.indexOf('href="/privacy"') > -1, 'the notice, with no button: ' + h.slice(0, 400));
+        ok(h.indexOf('حسناً') < 0 && html('en').indexOf('>OK<') < 0, 'no «OK» to press');
+        userSet = { prefs: { valueSeen3: true } };
         h = html('ar');
-        ok(!/data-value-ack/.test(h), 'no notice once accepted');
+        ok(h.indexOf('value-notice') < 0, 'shown before on another device: no notice here');
         // القراءة اليومية و«أوقف التسجيل كله» في قسم مطوي، والحساب اللي صلاحيته انتهت ظاهر برّه (محتاج تصرّف)
         var rec = function (x) { return (/<details class="value-rec">[\s\S]*?<\/details>/.exec(x) || [''])[0]; };
         ok(rec(h).indexOf('نقرأ Meta — متجر النخبة كل يوم') > -1 && rec(h).indexOf('data-value-stop') > -1, 'daily reads and stopping it all are folded away: ' + rec(h));
@@ -9834,6 +9867,13 @@
         eq((h.match(/value-row-money/g) || []).length, 3, 'below target with no loss: no line of zeros, the note says why');
         ok(h.indexOf('بالبريد') > -1 && h.indexOf('إيقاف (الإعلان)') > -1, 'alerted by email, the action and its level');
         ok(h.indexOf('ما قدرنا نقرأ أرقام ٢ من أيامها') > -1, 'missing days said plainly');
+        // بدأت يوم تسجيل الحساب (الخادم مبيحسبش أيام قبله — ٨ ديسمبر ٢٠٢٦): «محسوبة من يوم انضمامك» بدل «بدأت»
+        ok(h.indexOf('محسوبة من يوم انضمامك') < 0, 'no joining day from the server: as before');
+        valueRec[src].joined = shiftKey(before, -9) + 'T05:00:00.000Z';
+        var j = html('ar'), jd = withLang('ar', function () { return fmtKey(shiftKey(before, -9)); });
+        eq([(j.match(/محسوبة من يوم انضمامك \(/g) || []).length, j.indexOf('محسوبة من يوم انضمامك (' + jd + ')') > -1], [1, true], 'only the one that starts on the joining day');
+        ok(html('en').indexOf('Counted from the day you joined (') > -1, 'and in English');
+        delete valueRec[src].joined;
         ok(h.indexOf('الإعلان باع أكثر مما صرف لكن عائده تحت هدفك') > -1, 'below target with zero loss: said');
         ok(h.indexOf('اكتشفناها ' + withLang('ar', function () { return whenText(before + 'T08:00:00.000Z', 'UTC'); })) > -1, 'found by our server and never reached the user: said as found');
         ok(!/%|٪/.test(h.replace(/<details class="value-how"[\s\S]*<\/details>/, '')), 'no ratio on the user');
@@ -9853,8 +9893,40 @@
         if (old.goo !== undefined) activeSources.google = old.goo;
         if (old.info === undefined) delete accountInfo[src]; else accountInfo[src] = old.info;
         if (old.rec === undefined) delete valueRec[src]; else valueRec[src] = old.rec;
-        valueAckNow = old.ack; period = old.period; candidates = old.cands; platformOptions.meta = old.opts; valueView.status = old.status; valueView.acct = old.acct;
-        if (old.stored == null) localStorage.removeItem(VALUE_ACK_KEY); else localStorage.setItem(VALUE_ACK_KEY, old.stored);
+        userSetState = old.state; userSet = old.set; period = old.period; candidates = old.cands; platformOptions.meta = old.opts; valueView.status = old.status; valueView.acct = old.acct;
+        if (old.stored == null) localStorage.removeItem(VALUE_NOTICE_KEY); else localStorage.setItem(VALUE_NOTICE_KEY, old.stored);
+      }
+    });
+    // حساب Google والتسجيل لسه مش شغّال له (٨ ديسمبر ٢٠٢٦ — Google بتشترط الموافقة على السياسة المحدّثة، وبتيجي مع الدخول الجاي: value.ts valueOn): سطر
+    // برّه الجزء المطوي بالسبب ومتى يبدأ، من غير زرار. والتسجيل واقف = ملاحظة الإيقاف بس
+    test('قيمة الأداة: حساب Google قبل موافقته على السياسة المحدّثة — سطر بالسبب ومتى يبدأ، ومفيش سطر لو التسجيل واقف', function () {
+      var src = 'google:123-456-7890', old = { act: activeSources.google, meta: activeSources.meta, snap: activeSources.snapchat, info: accountInfo[src], rec: valueRec[src],
+        state: userSetState, set: userSet, period: period, opts: platformOptions.google };
+      var html = function (lang) { return withLang(lang, function () { return valuePanelHtml(valueData(null, [])); }); };
+      try {
+        period = { preset: 'last7' };
+        activeSources.google = '123-456-7890'; delete activeSources.meta; delete activeSources.snapchat;
+        accountInfo[src] = { timeZone: 'UTC', currency: 'SAR' };
+        platformOptions.google = [{ value: '123-456-7890', label: 'Google Ads — متجر النخبة' }];
+        userSetState = 'ready'; userSet = { prefs: { valueSeen3: true } };
+        var r = resolvePeriodFor('UTC');
+        valueRec[src] = { consent: false, track: null, tracked: null, since: r.since, until: r.until, problems: [] };
+        var h = html('ar');
+        ok(h.indexOf('نبدأ سجل Google Ads — ') > -1 && h.indexOf('من دخولك القادم إلى Ads Center') > -1, 'the reason and when it starts: ' + h.slice(0, 600));
+        ok(!/<details class="value-rec">[\s\S]*نبدأ سجل/.test(h) && !/نبدأ سجل[^<]*<button/.test(h), 'outside the folded part, with no button');
+        ok(html('en').indexOf('from your next sign-in to Ads Center') > -1, 'and in English');
+        valueRec[src].consent = true;
+        ok(html('ar').indexOf('نبدأ سجل') < 0, 'recording: no waiting line');
+        valueRec[src].consent = false; userSet = { prefs: { valueOff: true } };
+        h = html('ar');
+        ok(h.indexOf('نبدأ سجل') < 0 && h.indexOf('أوقفت التسجيل') > -1, 'stopped: the stopped notice only');
+      } finally {
+        if (old.act === undefined) delete activeSources.google; else activeSources.google = old.act;
+        if (old.meta !== undefined) activeSources.meta = old.meta;
+        if (old.snap !== undefined) activeSources.snapchat = old.snap;
+        if (old.info === undefined) delete accountInfo[src]; else accountInfo[src] = old.info;
+        if (old.rec === undefined) delete valueRec[src]; else valueRec[src] = old.rec;
+        userSetState = old.state; userSet = old.set; period = old.period; platformOptions.google = old.opts;
       }
     });
     // المنقولة من السجل القديم (legacy — ترحيل ٧ ديسمبر ٢٠٢٦): مبالغها القديمة زي ما اتحسبت وقتها وموسومة، من غير تقسيم قبل التنبيه وبعده
@@ -10055,7 +10127,7 @@
     testAsync('قيمة الأداة: «أوقف التسجيل كله» بضغطتين — الملاحظة بتقول إنه واقف والسجل لسه ظاهر، و«شغّله من جديد» بيرجّعه، والفشل بيتقال', function () {
       var src = 'meta:act_7', calls = [], writes = [], fail = true, box = document.getElementById('dxWaste'), home = box.parentNode, next = box.nextSibling;
       var old = { act: activeSources.meta, snap: activeSources.snapchat, goo: activeSources.google, info: accountInfo[src], recs: valueRec, st: valueState, sync: window.syncCall, tok: window.platformTokenOf,
-        last: valueLast, period: period, lang: I18N.lang, state: userSetState, set: userSet, sets: ownerSets, ack: valueAckNow, stored: localStorage.getItem(VALUE_ACK_KEY), write: window.writeUserSettings };
+        last: valueLast, period: period, lang: I18N.lang, state: userSetState, set: userSet, sets: ownerSets, stored: localStorage.getItem(VALUE_NOTICE_KEY), write: window.writeUserSettings };
       var restore = function () {
         I18N.setLang(old.lang);
         activeSources.meta = old.act; if (old.act === undefined) delete activeSources.meta;
@@ -10063,9 +10135,9 @@
         if (old.goo !== undefined) activeSources.google = old.goo;
         if (old.info === undefined) delete accountInfo[src]; else accountInfo[src] = old.info;
         valueRec = old.recs; valueState = old.st; window.syncCall = old.sync; window.platformTokenOf = old.tok; window.writeUserSettings = old.write;
-        valueLast = old.last; period = old.period; userSetState = old.state; userSet = old.set; ownerSets = old.sets; valueAckNow = old.ack;
+        valueLast = old.last; period = old.period; userSetState = old.state; userSet = old.set; ownerSets = old.sets;
         valueView.read = {}; valueView.all = null; valueView.ack = null;
-        if (old.stored == null) localStorage.removeItem(VALUE_ACK_KEY); else localStorage.setItem(VALUE_ACK_KEY, old.stored);
+        if (old.stored == null) localStorage.removeItem(VALUE_NOTICE_KEY); else localStorage.setItem(VALUE_NOTICE_KEY, old.stored);
         box.innerHTML = '';
         home.insertBefore(box, next);
       };
@@ -10077,9 +10149,9 @@
         activeSources.meta = 'act_7'; delete activeSources.snapchat; delete activeSources.google;
         accountInfo[src] = { timeZone: 'UTC', currency: 'SAR' };
         var r = resolvePeriodFor('UTC');
-        userSetState = 'ready'; userSet = { all: {}, plat: {}, acct: {}, asked: true, prefs: { currency: 'SAR', valueAck3: true } }; ownerSets = { me: { all: {}, plat: {}, acct: {}, asked: true, prefs: userSet.prefs } };
-        valueAckNow = false; valueState = {};
-        localStorage.setItem(VALUE_ACK_KEY, '1');
+        userSetState = 'ready'; userSet = { all: {}, plat: {}, acct: {}, asked: true, prefs: { currency: 'SAR', valueAck3: true, valueSeen3: true } }; ownerSets = { me: { all: {}, plat: {}, acct: {}, asked: true, prefs: userSet.prefs } };
+        valueState = {};
+        localStorage.removeItem(VALUE_NOTICE_KEY);   // ملاحظة التسجيل الجديد ظهرت قبل كده على جهاز تاني: مش هنا
         valueRec = {};
         valueRec[src] = { consent: true, track: 'ok', tracked: { status: 'ok', readOn: r.until, own: 'ok', others: false }, since: r.since, until: r.until, problems: [{ id: 5, ad: '15', adName: 'Ad five',
           tz: 'UTC', currency: 'SAR', status: 'open', kind: 'no_result', startedOn: r.since, detectedAt: r.since + 'T10:00:00.000Z', alertedAt: r.since + 'T10:00:00.000Z', source: 'app',
@@ -10101,20 +10173,21 @@
         eq([calls.length, stop().textContent], [1, 'لحظة…'], 'busy: not sent twice, and it does not ask to confirm again');
       } catch (e) { restore(); throw e; }
       return sleep(30).then(function () {
-        eq([!!box.querySelector('.value-rec .value-read-err'), valueAcked(), stop().textContent], [true, true, 'أوقف التسجيل كله'], 'the failure is said and recording is still on');
+        eq([!!box.querySelector('.value-rec .value-read-err'), valueStopped(), stop().textContent], [true, false, 'أوقف التسجيل كله'], 'the failure is said and recording is still on');
         fail = false;
         stop().click(); stop().click();
         return sleep(30);
       }).then(function () {
-        eq([calls.length, valueAcked(), localStorage.getItem(VALUE_ACK_KEY), userSet.prefs, ownerSets.me.prefs.valueOff], [2, false, null, { currency: 'SAR', valueAck3: true, valueOff: true }, true]);
+        eq([calls.length, valueStopped(), userSet.prefs, ownerSets.me.prefs.valueOff], [2, true, { currency: 'SAR', valueAck3: true, valueSeen3: true, valueOff: true }, true]);
         ok(box.textContent.indexOf('أوقفت التسجيل: ما نسجّل لك مشكلات جديدة') > -1 && box.textContent.indexOf('طوّرنا') < 0, 'the notice says it is stopped: ' + box.textContent.slice(0, 300));
         ok(box.textContent.indexOf('Ad five') > -1 && !box.querySelector('.value-rec'), 'what was recorded is still shown, and nothing is read daily');
         eq([ack().textContent, document.activeElement === ack()], ['شغّله من جديد', true], 'focus moves to the button that undoes it');
         ack().click();
-        eq(writes, [{ changes: { prefs: { valueAck3: true, valueOff: false } } }]);
+        eq([writes, ack().textContent, ack().getAttribute('aria-disabled'), document.activeElement === ack()],
+          [[{ changes: { prefs: { valueAck3: true, valueSeen3: true, valueOff: false } } }], 'لحظة…', 'true', true], 'turned back on by the user — and agreed to the updated policy (Google too)');
         return sleep(30);
       }).then(function () {
-        eq([valueAcked(), ack(), !!stop(), document.activeElement === box.querySelector('.value-rec > summary')], [true, null, true, true], 'recording again');
+        eq([valueStopped(), ack(), !!stop(), document.activeElement === box.querySelector('.value-rec > summary')], [false, null, true, true], 'recording again');
         restore();
       }).catch(function (e) { restore(); throw e; });
     });
@@ -10207,7 +10280,7 @@
       try {
         period = { preset: 'last7' };
         activeSources.meta = 'act_9'; accountInfo[src] = { timeZone: 'UTC', currency: 'SAR' };
-        loadingPlatforms.meta = false; numbersPending.meta = false; userSetState = 'ready'; userSet = { prefs: { valueAck3: true }, all: {}, plat: {}, acct: {} };
+        loadingPlatforms.meta = false; numbersPending.meta = false; userSetState = 'ready'; userSet = { prefs: { valueAck3: true, valueSeen3: true }, all: {}, plat: {}, acct: {} };
         var cand = function (id, spend) {
           return { id: 'a' + id, nativeId: id, source: src, active: true, currency: 'SAR', adsetId: 's' + id, campaignId: 'c' + id, offer: 'Ad ' + id, campaignName: 'Camp',
             dailyDates: dates, daily: dates.map(function () { return spend; }), dailyResults: dates.map(function () { return 0; }), dailySales: dates.map(function () { return 0; }) };
@@ -13155,7 +13228,8 @@
       return fetch('/js/auth.js?t=' + Date.now()).then(function (r) { return r.text(); }).then(function (src) {
         var keys = JSON.parse((/var DEVICE_KEYS = (\[[^\]]*\])/.exec(src) || [])[1].replace(/'/g, '"'));
         eq(keys, ['acc.renew.v1', 'acc.lastAccount.v1', 'acc.dx.fb.v1', 'pauseproof.value.money.v1', 'pauseproof.value.money.v2', 'pauseproof.value.ack.v1',
-          'pauseproof.value.ack.v2', 'pauseproof.value.ack.v3', 'acc.digestHint', 'acc.welcome.accounts.v1', 'pauseproof.alertSettings.v1', 'acc.store.v1', 'acc.unlink.v1']);
+          'pauseproof.value.ack.v2', 'pauseproof.value.ack.v3', 'pauseproof.value.notice.v3', 'acc.digestHint', 'acc.welcome.accounts.v1', 'pauseproof.alertSettings.v1', 'acc.store.v1',
+          'acc.unlink.v1']);
         // التدقيق الشامل ١٢ نوفمبر ٢٠٢٦: نسخة الجهاز القديمة من إعدادات التنبيهات بتتنقل لسجل أول مستخدم مالوش سجل (legacyMerge) — لازم تتمسح
         // مع الخروج وتغيّر صاحب الدخول
         eq(SETTINGS_KEY, 'pauseproof.alertSettings.v1', 'same key as ui.js');
@@ -13164,8 +13238,8 @@
         eq([DIGEST_HINT_KEY, WELCOME_KEY], ['acc.digestHint', 'acc.welcome.accounts.v1'], 'same keys as ui.js');
         // من ٣١ أكتوبر (كل حاجة لكل مستخدم): إجابات التشخيص وموافقة لوحة القيمة على الجهاز بتتمسح كمان — نفس أسماء ui.js. مبالغ اللوحة
         // القديمة على الجهاز (v1 وv2) بتتمسح هنا ومع فتح الأداة: المبالغ بقت على الخادم بعد اكتمالها (٢٦ نوفمبر ٢٠٢٦). والموافقة بقت النسخة
-        // التانية (v2) — الأولى بتتمسح برضه
-        eq([DX_FB_KEY, VALUE_ACK_KEY], ['acc.dx.fb.v1', 'pauseproof.value.ack.v3'], 'same keys as ui.js');
+        // التانية (v2) — الأولى بتتمسح برضه. ومن ٨ ديسمبر ٢٠٢٦ مفيش موافقة على الجهاز خالص (التسجيل لوحده): أول ظهور للملاحظة بس
+        eq([DX_FB_KEY, VALUE_NOTICE_KEY], ['acc.dx.fb.v1', 'pauseproof.value.notice.v3'], 'same keys as ui.js');
         eq([RENEW_KEY, LAST_ACCOUNT_KEY], ['acc.renew.v1', 'acc.lastAccount.v1'], 'same keys as core.js');
       });
     });

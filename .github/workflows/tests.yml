@@ -36,7 +36,12 @@ jobs:
       - name: Engine pin matches the engine files
         run: |
           pin=$(grep -oE "ENGINE_COMMIT = '[0-9a-f]{40}'" supabase/functions/sync/runner.ts | grep -oE '[0-9a-f]{40}')
-          files="Live/js/i18n.js Live/js/alerts.js Live/js/core.js Live/js/diagnosis.js Live/js/meta.js Live/js/snapchat.js Live/js/google.js"
+          # القائمة من ENGINE_FILES نفسها (كانت مكتوبة باليد هنا وvalue.js اتضاف للمحرك من غيرها — ١٢ ديسمبر ٢٠٢٦)
+          files=$(grep -oE "const ENGINE_FILES = \[[^]]*\]" supabase/functions/sync/runner.ts | grep -oE "'[A-Za-z0-9_.-]+\.js'" | tr -d "'" | sed 's#^#Live/js/#' | tr '\n' ' ')
+          if [ -z "$pin" ] || [ "$(echo $files | wc -w)" -lt 8 ]; then
+            echo "::error file=supabase/functions/sync/runner.ts::ENGINE_COMMIT or ENGINE_FILES not found (pin '$pin', files '$files')"
+            exit 1
+          fi
           if ! git diff --quiet "$pin" HEAD -- $files; then
             echo "::error file=supabase/functions/sync/runner.ts::ENGINE_COMMIT ($pin) is older than the engine files. Pin the latest engine commit and redeploy sync."
             git diff --stat "$pin" HEAD -- $files

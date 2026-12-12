@@ -3546,53 +3546,64 @@
   // ووقته، وأرقام أيامها. الحساب نفسه على الخادم بالوحدة المشتركة js/value.js، والخادم بيقرا كل حساب متابَع يومياً. الأداة بتبعت اللي
   // شايفاه مع كل تحديث (الإعلانات اللي عليها مشكلة، وأيامها، وسجل التعديلات) وبتعرض اللي الخادم بيرجّعه: المشكلات بحالاتها الثلاث،
   // و«توفير تقديري»، و«ضاع قبل التصرّف» — كل مبلغ في يومه، فالفترة المختارة بتجمع أيامها هي — والقائمة التفصيلية.
-  // قبل الموافقة الجديدة (prefs.valueAck3): قراءة بس، والملاحظة مرة واحدة (سياسة الخصوصية: «نوضّح التغيير قبل تفعيله»)
+  // التسجيل شغّال لوحده من غير أي ضغطة (قرار صاحب المنتج ٨ ديسمبر ٢٠٢٦: «يبدأ التسجيل تلقائياً منذ وقت تسجيل حسابهم في Ads Center الغاء فكرة ان
+  // يضغطوا حسناً»)، والخادم هو اللي بيقرر (value.ts valueOn): الملاحظة (من غير زرار) للي سجّل قبل الشروط الجديدة، وأول ما تظهر على الشاشة بتتسجّل
+  // في سجله (prefs.valueSeen3 — Meta وSnapchat بيبدأوا بعدها: سياسة الخصوصية بتوعد «نوضّح التغيير قبل تفعيله»)، وبتفضل ظاهرة على الجهاز ده أسبوع
+  // من أول ظهور. Google بعد موافقته على السياسة المحدّثة (valueAck3: طلب الانضمام، أو دخوله الجاي — صفحة الدخول، أو «شغّله من جديد»)
   var VALUE_PLATFORMS = ['meta', 'snapchat', 'google'];
-  var VALUE_ACK_KEY = 'pauseproof.value.ack.v3';
+  var VALUE_NOTICE_KEY = 'pauseproof.value.notice.v3', VALUE_NOTICE_DAYS = 7;
   // مبالغ الجهاز القديمة وموافقات الجهاز على النسخ القديمة من الملاحظة — مبقتش بتتحسب
   try {
-    ['pauseproof.value.money.v1', 'pauseproof.value.money.v2', 'pauseproof.value.ack.v1', 'pauseproof.value.ack.v2'].forEach(function (k) { localStorage.removeItem(k); });
+    ['pauseproof.value.money.v1', 'pauseproof.value.money.v2', 'pauseproof.value.ack.v1', 'pauseproof.value.ack.v2', 'pauseproof.value.ack.v3'].forEach(function (k) { localStorage.removeItem(k); });
   } catch (e) { /* التخزين مقفول */ }
   var VALUE_RESYNC = 10 * 60000;
-  var valueRec = {};        // المصدر ← آخر رد من الخادم { consent, track, tracked, problems, since, until }
+  var valueRec = {};        // المصدر ← آخر رد من الخادم { consent, joined, track, tracked, problems, since, until }
   var valueActions = {};    // المصدر ← { since, complete, objects?, list } من سجل التعديلات (meta.js loadAdEdits، snapchat.js publishSnapValueActions، google.js)
   var valueState = {};      // المصدر ← { key, at, busy, again, second, snapAsked (رقم التحميل), resume, req }
   var valueTzOf = {};       // توقيت حساب Snapchat (snapchat.js) — Meta وGoogle من accountInfo
   // القائمة التفصيلية: الفلتر بالحالة والحساب، وأيام كل مشكلة اتفتحت (مفتاح = المصدر|رقم المشكلة). read = زرار «القراءة اليومية» لكل حساب،
-  // وall = «أوقف التسجيل كله»: 'armed' (أول ضغطة — التانية بتأكّد)، 'busy'، 'err'. وack = حفظ الموافقة: 'busy'، 'err'
+  // وall = «أوقف التسجيل كله»: 'armed' (أول ضغطة — التانية بتأكّد)، 'busy'، 'err'. وack = «شغّله من جديد»: 'busy'، 'err'. وseen = تسجيل ظهور الملاحظة:
+  // 'busy'، أو وقت آخر محاولة فشلت
   // وscope = مشكلات الفترة ('period' — الأصل) أو كل السجل ('all')، وmax = الصفوف المعروضة (سجل قديم فيه أكتر من ١٠٠ مشكلة كان بيتعرض مرة واحدة)
   // وbusy لكل مشكلة: true = أيامها بتتحمّل، و'err' = مقدرناش نحمّلها
   var VALUE_ROWS = 20;
-  var valueView = { status: 'all', acct: 'all', scope: 'period', max: VALUE_ROWS, days: {}, busy: {}, read: {}, all: null, ack: null };
-  // ضغط «حسناً» ولسه متحفظتش (بعد الحفظ سجل المستخدم هو اللي بيقول — لو وقّف التسجيل من جهاز تاني، الصفحة دي مترجّعوش)
-  var valueAckNow = false;
-  // الموافقة في سجل المستخدم: valueAck3، وvalueOff = وقّف التسجيل كله بعدها (نفس value.ts valueConsent). علامة الجهاز مبتتحسبش لما سجل المستخدم يكون
-  // معروف: كانت بتفضل بعد الخروج، فمستخدم تاني على نفس الجهاز كان سجله هيبدأ من غير ما يوافق هو — العلامة دي للملاحظة بس
-  function valueAgreed() { var p = (userSet && userSet.prefs) || {}; return p.valueAck3 === true && p.valueOff !== true; }
-  function valueAcked() {
-    if (valueAckNow) return true;
-    if (settingsKnown()) return valueAgreed();
-    try { return localStorage.getItem(VALUE_ACK_KEY) === '1'; } catch (e) { return false; }
+  var valueView = { status: 'all', acct: 'all', scope: 'period', max: VALUE_ROWS, days: {}, busy: {}, read: {}, all: null, ack: null, seen: 0 };
+  // تفضيلات المستخدم من سجله (الأداة مبتسجّلش حاجة قبل ما السجل يوصل — valueReady)
+  function valuePrefs() { return (settingsKnown() && userSet && userSet.prefs) || {}; }
+  // وقّف التسجيل كله (value.ts stopAll): الملاحظة بتقول إنه واقف ومعاها «شغّله من جديد»
+  function valueStopped() { return settingsKnown() && valuePrefs().valueOff === true; }
+  // ملاحظة التسجيل الجديد: لسه مظهرتش له (valueSeen3)، أو ظهرت أول مرة على الجهاز ده من أقل من أسبوع
+  function valueNoticeDue() {
+    if (!settingsKnown() || valueStopped()) return false;
+    if (valuePrefs().valueSeen3 !== true) return true;
+    var first = 0;
+    try { first = Number(localStorage.getItem(VALUE_NOTICE_KEY)) || 0; } catch (e) { /* التخزين مقفول */ }
+    return first > 0 && Date.now() - first < VALUE_NOTICE_DAYS * 86400000;
   }
-  function ackValue() {
-    valueAckNow = true;
-    valueView.ack = null;
-    try { localStorage.setItem(VALUE_ACK_KEY, '1'); } catch (e) { /* الجلسة دي بس */ }
-    saveAck();
+  // الملاحظة ظهرت على الشاشة (watchValueNotice): معاد أول ظهور على الجهاز ده، وبتتسجّل في سجل المستخدم (valueSeen3) والحسابات بتتسجّل تاني على طول —
+  // الخادم بيبدأ يسجّل Meta وSnapchat بعدها. فشل الحفظ = بتتجرّب تاني مع الظهور الجاي بعد دقيقة
+  function valueNoticeShown() {
+    try { if (!localStorage.getItem(VALUE_NOTICE_KEY)) localStorage.setItem(VALUE_NOTICE_KEY, String(Date.now())); } catch (e) { /* الجلسة دي بس */ }
+    if (!settingsKnown() || valuePrefs().valueSeen3 === true || valueView.seen === 'busy' || Date.now() - (valueView.seen || 0) < 60000) return;
+    valueView.seen = 'busy';
+    writeUserSettings({ changes: { prefs: { valueSeen3: true } } }).then(function () {
+      valueView.seen = 0;
+      Object.keys(valueState).forEach(function (k) { valueState[k].key = null; });
+      valueTick();
+    }, function () { valueView.seen = Date.now(); });
   }
-  // الخادم بيقرا الموافقة من سجل المستخدم: بعد ما تتحفظ، الحسابات بتتسجّل تاني على طول (مش بعد ١٠ دقايق — الطلب اللي راح مع الضغطة كان قبلها).
-  // ضغط والسجل لسه موصلش = بتتحفظ أول ما يوصل (valueTick). فشل = الملاحظة بترجع وبتقول (كانت بتختفي والتسجيل واقف في صمت لحد الجلسة الجاية)
-  function saveAck() {
-    if (!valueAckNow || valueView.ack === 'busy' || !settingsKnown()) return;
-    if (valueAgreed()) { valueAckNow = false; return; }
+  // «شغّله من جديد» (بعد «أوقف التسجيل كله»): ضغطة المستخدم نفسه والملاحظة بتقول إنه واقف ومعاها سياسة الخصوصية — فهي موافقة على السياسة المحدّثة كمان
+  // (Google). بعد الحفظ الحسابات بتتسجّل تاني على طول. فشل = الملاحظة بتقول (كانت بتختفي والتسجيل واقف في صمت)
+  function valueTurnOn() {
+    if (valueView.ack === 'busy' || !settingsKnown()) return;
     valueView.ack = 'busy';
-    writeUserSettings({ changes: { prefs: { valueAck3: true, valueOff: false } } }).then(function () {
-      valueAckNow = false;
+    renderValueAgain();
+    writeUserSettings({ changes: { prefs: { valueAck3: true, valueSeen3: true, valueOff: false } } }).then(function () {
       valueView.ack = null;
       Object.keys(valueState).forEach(function (k) { valueState[k].key = null; });
       valueTick();
       renderValueAgain();
-    }, function () { valueAckNow = false; valueView.ack = 'err'; renderValueAgain(); });
+    }, function () { valueView.ack = 'err'; renderValueAgain(); });
   }
   function valueTz(source) {
     var p = platformOfSource(source);
@@ -3648,7 +3659,6 @@
       !!platformTokenOf(p) && candidates.some(function (c) { return c.source === source; });
   }
   function valueTick() {
-    saveAck();
     VALUE_PLATFORMS.forEach(function (p) {
       var source = sourceOf(p);
       if (source && valueReady(source)) valueSync(source);
@@ -3686,11 +3696,11 @@
       }
       acts = null;
     }
-    // نفس الحالة = نفس التحميل ونفس الإعلانات المبعوتة ونفس الفترة والسجل والموافقة (المشكلة اللي الرد نفسه سجّلها مبتعملش طلب تاني: إعلانها اتبعت أصلاً)
-    // والسجل بنفسه (بدايته وعدده) مش اللي اتبعت منه: مشكلة جديدة بتضيف عناصرها، وتعديلاتها كلها قبل تنبيهها فمبتفرقش
-    var log = valueActions[source];
+    // نفس الحالة = نفس التحميل ونفس الإعلانات المبعوتة ونفس الفترة والسجل وحالة التسجيل (المشكلة اللي الرد نفسه سجّلها مبتعملش طلب تاني: إعلانها اتبعت
+    // أصلاً). والسجل بنفسه (بدايته وعدده) مش اللي اتبعت منه: مشكلة جديدة بتضيف عناصرها، وتعديلاتها كلها قبل تنبيهها فمبتفرقش
+    var log = valueActions[source], pr = valuePrefs();
     var key = JSON.stringify([loadSeq[p], bad, urgent.map(function (u) { return u.ad; }).sort(), Object.keys(want).sort(), r.since, r.until,
-      acts && log ? [log.since, (log.list || []).length] : null, valueAcked()]);
+      acts && log ? [log.since, (log.list || []).length] : null, [pr.valueOff === true, pr.valueSeen3 === true, pr.valueAck3 === true]]);
     if (!force && !resume && st.key === key && Date.now() - st.at < VALUE_RESYNC) return;
     st.busy = true; st.key = key; st.at = Date.now(); st.resume = false;
     // آخر يوم في أرقام الكروت = النهارده بتوقيت الحساب وقت التحميل
@@ -3709,7 +3719,8 @@
       st.busy = false;
       if (resume) valueView.read[source] = res && res.track === 'ok' ? null : 'err';
       if (!res || !Array.isArray(res.problems) || sourceOf(p) !== source || recordOf() !== owner) return;
-      valueRec[source] = { consent: res.consent === true, track: res.track || null, tracked: res.tracked || null, problems: res.problems, since: r.since, until: r.until };
+      valueRec[source] = { consent: res.consent === true, joined: typeof res.joined === 'string' ? res.joined : null, track: res.track || null, tracked: res.tracked || null,
+        problems: res.problems, since: r.since, until: r.until };
       // أول طلب في الجلسة: مشكلات لسه بتتحسب ومبعتناش أيامها (مكناش نعرفها) — طلب تاني على طول بأيامها (وst.again تحت ممكن يكون بعته: نفس المفتاح)
       if (!st.second && !bad && res.problems.some(function (x) { return !x.final && !want[x.ad] && valueAdOf(source, x.ad); })) {
         st.second = true;
@@ -3753,8 +3764,6 @@
       userSetInFlight--;
       userSetGen++;
       valueView.all = null;
-      valueAckNow = false;
-      try { localStorage.removeItem(VALUE_ACK_KEY); } catch (e) { /* التخزين مقفول */ }
       shareUserLevel({ prefs: Object.assign({}, userSet && userSet.prefs, { valueOff: true }), asked: !!(userSet && userSet.asked) });
       Object.keys(valueRec).forEach(function (s) { valueRec[s].consent = false; });
       valueTick();
@@ -3783,8 +3792,7 @@
       x.d = Math.max(x.d, (a.money && a.money.daily) || 0);
     });
     Object.keys(byAd).forEach(function (id) { var x = byAd[id]; pending.n++; pending.daily[x.cur] = (pending.daily[x.cur] || 0) + x.d; });
-    var acked = valueAcked();
-    var d = { pending: pending, acked: acked, off: !acked && settingsKnown() && !!userSet.prefs && userSet.prefs.valueOff === true, sources: 0,
+    var d = { pending: pending, off: valueStopped(), notice: valueNoticeDue(), sources: 0,
       period: { n: 0, handled: 0, open: 0, ended: 0, saving: {}, lost: {}, sum: false },
       life: { n: 0, saving: {}, lost: {}, since: null }, any: 0, range: null, items: [], track: [] };
     var add = function (map, cur, v) { if (v > 0) map[cur] = (map[cur] || 0) + v; };
@@ -3812,8 +3820,9 @@
         if (day && (!d.life.since || day < d.life.since)) d.life.since = day;
         if (here) { d.period.n++; d.period[valueStatusOf(x)]++; }
         if (per) { d.period.sum = true; add(d.period.lost, cur, per.lost); add(d.period.saving, cur, per.saving); }
-        // here = من عدد المربع (اترصدت في الفترة)، وper = مبالغها في أيام الفترة (مشكلة اترصدت قبلها ممكن يبقى ليها مبالغ فيها)
-        d.items.push({ source: source, x: x, cur: cur, here: here, per: per });
+        // here = من عدد المربع (اترصدت في الفترة)، وper = مبالغها في أيام الفترة (مشكلة اترصدت قبلها ممكن يبقى ليها مبالغ فيها). joined = وقت تسجيل
+        // حساب صاحب السجل (المشكلة مبتبدأش قبل يومه — «محسوبة من يوم انضمامك»)
+        d.items.push({ source: source, x: x, cur: cur, here: here, per: per, joined: rec.joined || null });
       });
     });
     d.items.sort(function (a, b) { var ka = a.x.detectedAt || a.x.alertedAt || '', kb = b.x.detectedAt || b.x.alertedAt || ''; return ka < kb ? 1 : (ka > kb ? -1 : 0); });
@@ -3836,7 +3845,9 @@
   function valueRowHtml(item, inPeriod) {
     var x = item.x, tz = x.tz || valueTz(item.source), key = item.source + '|' + x.id, st = valueStatusOf(x), own = x.source === 'server' && !!x.handledAt;
     var m = function (v) { return keepTogether(money(v || 0, item.cur || null)); };
-    var times = [t('val.row.started', { d: fmtKey(x.startedOn) })];
+    // بدأت يوم تسجيل الحساب (أو قبله — مبتتحسبش أيام قبله): «محسوبة من يوم انضمامك»
+    var joinDay = item.joined ? DX._.keyInTz(item.joined, tz) : null;
+    var times = [t(joinDay && x.startedOn === joinDay ? 'val.row.fromJoin' : 'val.row.started', { d: fmtKey(x.startedOn) })];
     if (x.source === 'server') times.push(t('val.row.detected', { d: whenText(x.detectedAt || x.alertedAt, tz) }));
     else times.push(t('val.row.alerted', { d: whenText(x.alertedAt, tz), via: t(VALUE_SOURCE_KEYS[x.source] || 'val.src.app') }));
     if (x.handledAt) {
@@ -3930,10 +3941,14 @@
   // «التسجيل والقراءة اليومية» (مطوية — اللوحة لعرض القيمة مش لتفاصيل كتير: قرار صاحب المنتج ٢٥ أكتوبر). سطر لكل حساب: بنقراه كل يوم (آخر قراءة)،
   // أو وقّفها المستخدم (وعضو تاني في متجره ممكن يكون بيقراه)، أو منقراهوش (Google لسه — والسبب). والزرار: «أوقف القراءة اليومية» بضغطتين، أو
   // «استأنفها» — لمتابعة المستخدم نفسه بس. وفي الآخر «أوقف التسجيل كله». والحساب اللي صلاحيته انتهت (lost) بيفضل ظاهر برّه ومن غير زرار (مفيش صلاحية
-  // محفوظة تتوقف): اللوحة للحسابات المفتوحة، وفتح الحساب بيجدّدها لوحده، فاللي بيفضل lost محتاج ربط المنصة من جديد
+  // محفوظة تتوقف): اللوحة للحسابات المفتوحة، وفتح الحساب بيجدّدها لوحده، فاللي بيفضل lost محتاج ربط المنصة من جديد. وحساب Google اللي لسه مبيتسجّلش
+  // (موافقته على السياسة المحدّثة بتيجي مع دخوله الجاي — value.ts valueOn) برّه كمان: السبب ومتى يبدأ
   function valueTrackHtml(d) {
     var lost = [], rows = [];
     var err = function (on) { return on ? ' <span class="value-read-err" role="alert">' + esc(t('val.track.err')) + '</span>' : ''; };
+    d.track.forEach(function (x) {
+      if (!x.consent && !d.off && platformOfSource(x.source) === 'google') lost.push('<li>' + esc(t('val.track.googleWait', { name: PLATFORM_NAMES.google + ' — ' + accountLabelOf(x.source) })) + '</li>');
+    });
     d.track.filter(function (x) { return x.consent; }).forEach(function (x) {
       var plat = PLATFORM_NAMES[platformOfSource(x.source)], name = plat + ' — ' + accountLabelOf(x.source), tr = x.tracked, own = tr && tr.own, now = valueView.read[x.source], text;
       var gone = own !== 'off' && !!tr && tr.status === 'lost';
@@ -3946,7 +3961,7 @@
         (now === 'busy' ? ' aria-disabled="true"' : '') + '>' + esc(t(now === 'busy' ? 'val.track.busy' : label)) + '</button>' : '';
       (gone ? lost : rows).push('<li>' + esc(text) + btn + err(now === 'err') + '</li>');
     });
-    if (!d.sources || !(d.acked || lost.length || rows.length)) return { lost: '', rec: '' };
+    if (!d.sources || !(!d.off || lost.length || rows.length)) return { lost: '', rec: '' };
     var list = function (li) { return li.length ? '<ul class="value-empty value-track">' + li.join('') + '</ul>' : ''; }, all = valueView.all;
     return { lost: list(lost), rec: '<details class="value-rec"><summary>' + esc(t('val.rec')) + '</summary>' + list(rows) +
       '<p class="value-empty">' + esc(t('val.rec.what')) + ' <button type="button" class="value-read' + (all === 'armed' ? ' armed' : '') + '" data-value-stop' +
@@ -3960,15 +3975,18 @@
     };
     var html = '<div class="value-panel"><p class="value-title">' + esc(t('val.title')) +
       (d.range ? ' <span class="value-period">' + esc(fmtRange(d.range.since, d.range.until)) + '</span>' : '') + '</p>';
-    // الملاحظة: النسخة الجديدة لحد ما يوافق — أو إنه وقّف التسجيل كله، ومعاها «شغّله من جديد»
-    if (d.sources && !d.acked) {
-      html += '<p class="value-notice">' + esc(t(d.off ? 'val.notice.off' : 'val.notice')) + ' <a href="/privacy" target="_blank" rel="noopener">' + esc(t('val.notice.link')) + '</a> ' +
-        '<button type="button" class="value-ack" data-value-ack>' + esc(t(d.off ? 'val.notice.on' : 'val.notice.ok')) + '</button>' +
+    // وقّف التسجيل كله: الملاحظة بتقول، ومعاها «شغّله من جديد». وإلا ملاحظة التسجيل الجديد من غير زرار (valueNoticeDue — data-new: watchValueNotice)
+    if (d.sources && d.off) {
+      html += '<p class="value-notice">' + esc(t('val.notice.off')) + ' <a href="/privacy" target="_blank" rel="noopener">' + esc(t('val.notice.link')) + '</a> ' +
+        '<button type="button" class="value-ack" data-value-ack' + (valueView.ack === 'busy' ? ' aria-disabled="true"' : '') + '>' +
+        esc(t(valueView.ack === 'busy' ? 'val.track.busy' : 'val.notice.on')) + '</button>' +
         (valueView.ack === 'err' ? ' <span class="value-read-err" role="alert">' + esc(t('val.track.err')) + '</span>' : '') + '</p>';
+    } else if (d.sources && d.notice) {
+      html += '<p class="value-notice" data-new>' + esc(t('val.notice')) + ' <a href="/privacy" target="_blank" rel="noopener">' + esc(t('val.notice.link')) + '</a></p>';
     }
     var hasMoney = d.period.sum && (Object.keys(d.period.lost).length || Object.keys(d.period.saving).length);
-    // مفيش ولا مشكلة ولا مبلغ في الفترة: لو السجل فيه مشكلات في أيام تانية «لا تنبيهات في هذه الفترة»، وإلا لسه بنبدأ
-    if (d.sources && !d.period.n && !hasMoney && (d.any || !d.off)) html += '<p class="value-empty">' + esc(t(d.any ? 'val.noneInPeriod' : (d.acked ? 'val.start' : 'val.startAfter'))) + '</p>';
+    // مفيش ولا مشكلة ولا مبلغ في الفترة: لو السجل فيه مشكلات في أيام تانية «لا تنبيهات في هذه الفترة»، وإلا إزاي بنسجّل
+    if (d.sources && !d.period.n && !hasMoney && (d.any || !d.off)) html += '<p class="value-empty">' + esc(t(d.any ? 'val.noneInPeriod' : 'val.start')) + '</p>';
     if (d.period.n || hasMoney) {
       html += '<div class="value-tiles">' +
         tile(t('val.found.k'), ar(d.period.n), t('val.found.states', { h: ar(d.period.handled), o: ar(d.period.open), e: ar(d.period.ended) }), '',
@@ -4002,7 +4020,7 @@
   var valueLast = null;
   // «كيف نحسبها؟» و«التسجيل والقراءة اليومية» بيفضلوا مفتوحين لو كانوا مفتوحين (الأرقام بتوصل في الخلفية وبترسم اللوحة تاني)، والقائمة التفصيلية
   // كمان. والتركيز بيرجع لنفس الزرار بعد الرسم (لوحة المفاتيح وقارئ الشاشة — WCAG 2.4.3: كان بيضيع مع كل ضغطة على فلتر أو «عرض الأيام») — وزرار
-  // اختفى مع ضغطته (وقّف التسجيل أو وافق عليه): على اللي بيعكسه
+  // اختفى مع ضغطته (وقّف التسجيل أو شغّله من جديد): على اللي بيعكسه
   function paintValue() {
     var el = document.getElementById('dxWaste');
     if (!el || !valueLast) return;
@@ -4012,12 +4030,28 @@
     var attr = f && ['data-value-read', 'data-value-stop', 'data-value-ack', 'data-value-status', 'data-value-days', 'data-value-scope', 'data-value-acct', 'data-value-open', 'data-value-more', 'data-kpi'].filter(function (a) { return f.hasAttribute(a); })[0];
     var want = attr ? f.getAttribute(attr) : (f && f.tagName === 'SUMMARY' ? f.parentNode.className : null);
     el.innerHTML = valuePanelHtml(valueData(valueLast.pick, valueLast.alerts));
+    watchValueNotice(el);
     open.forEach(function (c) { var x = el.querySelector('.' + c); if (x) x.open = true; });
     if (want == null) return;
     var back = Array.prototype.filter.call(el.querySelectorAll(attr ? '[' + attr + ']' : 'summary'), function (x) { return (attr ? x.getAttribute(attr) : x.parentNode.className) === want; })[0];
     if (!back && attr === 'data-value-stop') back = el.querySelector('[data-value-ack]');
     if (!back && attr === 'data-value-ack') back = el.querySelector('.value-rec > summary');
     if (back) back.focus({ preventScroll: true });
+  }
+  // ملاحظة التسجيل الجديد «ظهرت» لما نصّها يبان على الشاشة فعلاً (نصها على الأقل — مش مجرد إنها اترسمت في صفحة «الملخص» وهي مخفية)
+  var valueNoticeWatch = null;
+  function watchValueNotice(el) {
+    if (valueNoticeWatch) { valueNoticeWatch.disconnect(); valueNoticeWatch = null; }
+    var note = el.querySelector('.value-notice[data-new]');
+    if (!note) return;
+    if (typeof IntersectionObserver !== 'function') { valueNoticeShown(); return; }
+    var watch = valueNoticeWatch = new IntersectionObserver(function (seen) {
+      if (!seen.some(function (x) { return x.isIntersecting; })) return;
+      watch.disconnect();
+      if (valueNoticeWatch === watch) valueNoticeWatch = null;
+      valueNoticeShown();
+    }, { threshold: 0.5 });
+    watch.observe(note);
   }
   function renderWastePanel(pick, alerts) {
     valueLast = { pick: pick, alerts: alerts };
@@ -4077,8 +4111,8 @@
   document.getElementById('dxWaste').addEventListener('click', function (e) {
     var el = e.target.closest('[data-kpi]');
     if (el) { kpiAction(el.dataset.kpi); return; }
-    // ملاحظة التسجيل («موافق»): التسجيل بيبدأ من دلوقتي
-    if (e.target.closest('[data-value-ack]')) { ackValue(); valueTick(); renderValueAgain(); return; }
+    // «شغّله من جديد» (التسجيل كان واقف)
+    if (e.target.closest('[data-value-ack]')) { valueTurnOn(); return; }
     // القائمة التفصيلية: أيام المشكلة، والفلتر بالحالة
     if ((el = e.target.closest('[data-value-days]'))) { valueToggleDays(el.getAttribute('data-value-days')); return; }
     if ((el = e.target.closest('[data-value-read]'))) { valueReadToggle(el.getAttribute('data-value-read'), el.getAttribute('data-do')); return; }

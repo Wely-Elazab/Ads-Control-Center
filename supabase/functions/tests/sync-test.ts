@@ -16,9 +16,9 @@ import {
 } from '../sync/runner.ts';
 import { ACCT_MAX, MAX_KEYS, acctOfStore, acctOfStoreOk, cleanAccountSettings, cleanPrefs, cleanUserSettings, cleanUserWrite, googleAccount, handleSettings, handleStoreAccount, handleUserSettings, verifyAccount, type UserWrite } from '../sync/settings.ts';
 import { amountsFinal, cleanAmounts, cleanDecisions, cleanOpen, decisionOk, handleEpisodes, moneyOf } from '../sync/episodes.ts';
-import { adOf, alertAdIds, cleanSync, counts, coveredOf, firstAction, goneBefore, handleValue, logDone, neededTo, newProblems, notifyProblems, ownerOf, recordAccount, settingsSnap, updateOf, valueConsent, type RecordInput, type StoredDay, type ValueEngine, type ValueLib, type VAction, type VAd, type VDay, type VProblem } from '../sync/value.ts';
+import { adOf, alertAdIds, cleanSync, counts, coveredOf, firstAction, goneBefore, handleValue, logDone, neededTo, newProblems, notifyProblems, ownerOf, recordAccount, settingsSnap, updateOf, valueOn, type RecordInput, type StoredDay, type ValueEngine, type ValueLib, type VAction, type VAd, type VDay, type VProblem } from '../sync/value.ts';
 import { handle } from '../sync/handler.ts';
-import { activationMail, adminMail, handleJoin, joinReminders } from '../sync/join.ts';
+import { activationMail, adminMail, handleJoin, joinReminders, VALUE3_CONSENT_FROM } from '../sync/join.ts';
 import { TEAM, handleInvite, handleStores, inviteMail, newInviteToken, storeName, tokenHash } from '../sync/stores.ts';
 import { digestStoreFor, handleConnect, hasLink, linkAad, onlyStoreAccount, resetConnectForTests, setLinkLogin, setSleepForTests } from '../sync/connect.ts';
 import { META_REFRESH_MS, metaBatch, metaDead, metaPath, metaQuery, onlyStoreMetaAccount, scrub } from '../sync/metastore.ts';
@@ -525,6 +525,46 @@ Deno.test('رمز الدخول: المحاولة بتتخصم في قاعدة ا
     assertEquals([counterMissing(new Error('db 404 {}')), counterMissing(new Error('db 500 boom'))], [true, false]);
   } finally { restoreFetch(); }
 });
+// صفحة الدخول (٨ ديسمبر ٢٠٢٦): «بدخولك توافق على شروط الاستخدام وسياسة الخصوصية» — تأكيد الرمز بنسخة الشروط الجديدة بيحفظ الموافقة على السياسة
+// المحدّثة (سجل «ما حققته» لـ Google بيبدأ بيها — value.ts valueOn). صفحة قديمة أو نسخة أقدم أو شكل غريب أو رمز غلط = مفيش حفظ، وفشل الحفظ مبيوقفش الدخول
+Deno.test('رمز الدخول: نسخة الشروط اللي صفحة الدخول عرضتها بتتحفظ موافقة على السياسة المحدّثة، ومن غيرها أو بنسخة أقدم مفيش حاجة، وفشل الحفظ مبيوقفش الدخول', async () => {
+  const hash = await linkSig('ads-center/login-code/v1:', 'session-1:123456');
+  const applies: any[] = [], errs: string[] = [], logErr = console.error;
+  let applyFails = false;
+  stubFetch((url, init) => {
+    if (url === ISSUER + '/.well-known/jwks.json') return json({ keys: [{ ...publicJwk, kid: 'k1' }] });
+    if (url.indexOf('/rest/v1/app_access') > -1) return json([{ role: 'pilot' }]);
+    if (url.indexOf('/rest/v1/login_sessions') > -1) {
+      if (init && init.method === 'POST') return new Response(null, { status: 201 });
+      return json([{ session_id: 'session-1', user_id: 'user-1', code_hash: hash, code_expires_at: new Date(Date.now() + 60000).toISOString(), attempts: 0, sends: 1, verified_at: null }]);
+    }
+    if (url.indexOf('/rest/v1/rpc/login_try') > -1) return json(1);
+    if (url.indexOf('/rest/v1/rpc/user_settings_apply') > -1) {
+      applies.push(JSON.parse(String(init && init.body)));
+      return applyFails ? json({ message: 'down' }, 500) : json({ all: {} });
+    }
+    throw new Error('unexpected fetch ' + url);
+  });
+  const call = async (body: Record<string, unknown>) => {
+    const req = new Request('https://x.test/', { method: 'POST', headers: { authorization: 'Bearer ' + (await jwt(good())) } });
+    const r = await handleLogin('login.verify', body, req, null);
+    return [r.status, (await r.json()).verified];
+  };
+  console.error = (...a: unknown[]) => { errs.push(a.map(String).join(' ')); };
+  try {
+    assertEquals(await call({ code: '123456', terms: VALUE3_CONSENT_FROM }), [200, true]);
+    assertEquals(applies, [{ p_user: 'user-1', p_base: null, p_changes: { prefs: { valueAck3: true } }, p_goals: null, p_asked: false }]);
+    applies.length = 0;
+    for (const body of [{ code: '123456' }, { code: '123456', terms: '2026-11-26' }, { code: '123456', terms: 'x' + VALUE3_CONSENT_FROM }, { code: '123456', terms: 20261231 }]) {
+      assertEquals(await call(body), [200, true], JSON.stringify(body));
+    }
+    assertEquals((await call({ code: '000000', terms: VALUE3_CONSENT_FROM }))[0], 400);
+    assertEquals(applies.length, 0, 'no new terms (or a wrong code): no consent saved');
+    applyFails = true;
+    assertEquals(await call({ code: '123456', terms: VALUE3_CONSENT_FROM }), [200, true], 'saving failed: still signed in');
+    assertEquals([applies.length, errs.some((e) => e.indexOf('sign-in terms not saved') > -1)], [1, true]);
+  } finally { console.error = logErr; restoreFetch(); }
+});
 
 // ---------- metalink.ts ----------
 Deno.test('ربط Meta المحفوظ على الجهاز: بيرجع لنفس حساب الدخول بس، وطول ما Meta قابلاه', async () => {
@@ -810,7 +850,7 @@ Deno.test('طلب الانضمام: الخادم هو الحاجز — التن�
     assertEquals(await send(good), [200, { ok: true }]);
     const r = s.reqs[0];
     assertEquals([r.email, r.name, r.store_url, r.fb_profile, r.platforms, r.google_email, r.snap_email, r.whatsapp, r.lang, r.consent_version, r.role],
-      ['sara@x.example', 'سارة ك', 'https://shop.example/a', 'https://www.facebook.com/sara.k', ['meta', 'google', 'snapchat'], null, null, '+966 50 123 4567', 'en', '2026-12-08', 'owner_self']);
+      ['sara@x.example', 'سارة ك', 'https://shop.example/a', 'https://www.facebook.com/sara.k', ['meta', 'google', 'snapchat'], null, null, '+966 50 123 4567', 'en', '2026-12-12', 'owner_self']);
     assertEquals(s.mails.map((m) => m.to), [['support@adscenter.online']], 'one notice to the owner');
     // نفس البريد تاني على طول: الطلب بيتحدّث (٢) من غير إشعار جديد (١٠ دقايق) — وبريد Google المحفوظ قبل ٢٩ نوفمبر بيتمسح
     s.reqs[0].google_email = 'old@x.example';
@@ -1030,17 +1070,24 @@ Deno.test('إعدادات المستخدم: موافقة نموذج الانضم
     stored = null; applies.length = 0;
     assertEquals(await get('new@x.example'), view({ valueAck2: true }));
     assertEquals(applies.length, 1);
-    // محفوظة قبل كده (النسختين): مفيش سؤال عن طلب الانضمام ولا كتابة
-    stored = { all: {}, prefs: { valueAck2: true, valueAck3: true } }; asks.length = 0; applies.length = 0;
-    assertEquals(await get('a@x.example'), view({ valueAck2: true, valueAck3: true }));
+    // محفوظة قبل كده (النسختين وظهور ملاحظة التالتة): مفيش سؤال عن طلب الانضمام ولا كتابة
+    stored = { all: {}, prefs: { valueAck2: true, valueAck3: true, valueSeen3: true } }; asks.length = 0; applies.length = 0;
+    assertEquals(await get('a@x.example'), view({ valueAck2: true, valueAck3: true, valueSeen3: true }));
     assertEquals([asks.length, applies.length], [0, 0], 'already stored: nothing asked or written');
+    // وافق على السياسة المحدّثة وهو بيدخل (الملاحظة لسه مظهرتش له) وشروط انضمامه أقدم: بنسأل ومفيش كتابة — الملاحظة بتظهر
+    stored = { all: {}, prefs: { valueAck2: true, valueAck3: true } }; asks.length = 0; applies.length = 0;
+    assertEquals([await get('a@x.example'), asks.length, applies.length], [view({ valueAck2: true, valueAck3: true }), 1, 0], 'agreed at sign-in: the notice still shows');
     // النسخة التانية بس وشروط ٢٦ نوفمبر: بنسأل (ممكن يكون انضم بالأحدث) ومفيش كتابة — الملاحظة الجديدة بتظهر
     stored = { all: {}, prefs: { valueAck2: true } }; asks.length = 0; applies.length = 0;
     assertEquals([await get('a@x.example'), asks.length, applies.length], [view({ valueAck2: true }), 1, 0], 'older terms: the new notice still shows');
-    // انضم بشروط ٨ ديسمبر (التسجيل الجديد في «ما حققته»): النسختين بيتحفظوا مرة واحدة
-    version = '2026-12-08'; stored = null; applies.length = 0;
-    assertEquals(await get('a@x.example'), view({ valueAck2: true, valueAck3: true }));
-    assertEquals(applies.map((a) => a.p_changes), [{ prefs: { valueAck2: true, valueAck3: true } }]);
+    // انضم بشروط ١٢ ديسمبر (التسجيل الجديد في «ما حققته»): النسختين بيتحفظوا مرة واحدة، ومعاهم إن الملاحظة «ظهرت» (نص الموافقة نفسه بيشرح السجل)
+    version = '2026-12-12'; stored = null; applies.length = 0;
+    assertEquals(await get('a@x.example'), view({ valueAck2: true, valueAck3: true, valueSeen3: true }));
+    assertEquals(applies.map((a) => a.p_changes), [{ prefs: { valueAck2: true, valueAck3: true, valueSeen3: true } }]);
+    // ووافق قبلها وهو بيدخل: «ظهرت» بس اللي بتتضاف
+    version = VALUE3_CONSENT_FROM; stored = { all: {}, prefs: { valueAck2: true, valueAck3: true } }; applies.length = 0;
+    assertEquals(await get('a@x.example'), view({ valueAck2: true, valueAck3: true, valueSeen3: true }));
+    assertEquals(applies.map((a) => a.p_changes), [{ prefs: { valueSeen3: true } }]);
     version = '2026-11-26';
     // شروط أقدم (٢٦ أكتوبر)، أو مفيش طلب انضمام (حساب اتعمل يدوياً)، أو قراءة الطلب فشلت، أو مفيش بريد: الملاحظة زي ما هي
     stored = { all: {}, prefs: { valueAck: true } };
@@ -2303,6 +2350,17 @@ Deno.test('«ما حققته» على الخادم: المشكلة الجديد�
   const handled = (ad_id: string, day: string, x: Partial<VProblem> = {}) => vp({ ad_id, status: 'handled', handled_at: day + 'T10:00:00Z', action_kind: 'budget', action_level: 'ad', started_on: '2026-11-18', ...x });
   assertEquals([make([handled('z', '2026-11-24')], ['z']).length, make([handled('z', '2026-11-23')], ['z']).map((r) => [r.started_on, r.after_on])], [0, [['2026-11-24', '2026-11-23']]]);
   assertEquals(coveredOf(V, handled('z', '2026-11-24', { ended_on: '2026-11-22', cleared_at: '2026-11-24T11:00:00Z' }), '2026-12-01'), '2026-11-24', 'ended: up to the action day');
+  // يوم تسجيل الحساب (٨ ديسمبر ٢٠٢٦ — «منذ وقت تسجيل حسابهم»): مشكلة قايمة قبله بتتحسب من يومه، واللي سجّل النهارده من النهارده، والأقدم من المشكلة
+  // مبيغيّرش بدايتها (بس بيتحفظ حدّ ليها — التحديث مبيرجّعهاش قبله)، ومشكلة قبلها على نفس الإعلان أحدث منه = الحد بتاعها
+  const fromJoin = (joined: string, prior: VProblem[] = [], tz = 'UTC') =>
+    newProblems(V, prior, [{ ad: 'a', code: 'waste' }], ads, { ...ctx, tz, joined }).map((r) => [r.started_on, r.after_on]);
+  assertEquals(fromJoin('2026-11-30T15:00:00Z'), [['2026-11-30', '2026-11-29']], 'joined on the 30th: the 29th is not counted');
+  assertEquals(fromJoin('2026-12-01T08:00:00Z'), [['2026-12-01', '2026-11-30']], 'joined today: from today');
+  assertEquals(fromJoin('2026-12-03T08:00:00Z'), [['2026-12-01', '2026-11-30']], 'a clock ahead: today');
+  assertEquals(fromJoin('2026-10-06T09:00:00Z'), [['2026-11-29', '2026-10-05']], 'joined long before: the real start, and the floor kept');
+  assertEquals(fromJoin('2026-11-29T22:00:00Z', [], 'Asia/Riyadh'), [['2026-11-30', '2026-11-29']], 'the joining day in the account time zone');
+  assertEquals([fromJoin('2026-11-30T15:00:00Z', [ended('a', '2026-11-29')]), fromJoin('2026-11-20T15:00:00Z', [ended('a', '2026-11-29')])],
+    [[['2026-11-30', '2026-11-29']], [['2026-11-30', '2026-11-29']]], 'an earlier problem after the joining day: its last day');
 });
 Deno.test('«ما حققته» على الخادم: التصرّف — أول إيقاف أو خفض ميزانية أو تغيير على الإعلان أو مجموعته أو حملته بعد التنبيه، لحد يوم اختفاء التنبيه', () => {
   const p = vp({ adset_id: 's', campaign_id: 'c', alerted_at: '2026-12-01T10:00:00Z' });
@@ -2475,7 +2533,7 @@ Deno.test('«ما حققته» على الخادم: مراجعة سجل التع
   u = updateOf(V, vp(), [], chat, [], vo('2026-12-03', { hot: true }));
   assertEquals([u.patch.ad_type, u.patch.lost], [undefined, 100]);
 });
-// السجل القديم (alert_episodes) اتنقل بمبالغه القديمة موسوم legacy (ترحيل 20261206220000 — التصميم: «إن تعذّر، يبقى بنسخته القديمة موسوماً»)
+// السجل القديم (alert_episodes) اتنقل بمبالغه القديمة موسوم legacy (ترحيل 20261212122333 — التصميم: «إن تعذّر، يبقى بنسخته القديمة موسوماً»)
 Deno.test('«ما حققته» على الخادم: المنقولة من السجل القديم — مبالغها القديمة بتفضل لحد ما أيامها تكمل، وبعدها بتتحسب بالتعريفات الجديدة والوسم بيتشال', async () => {
   const V = await valueLib();
   const p = vp({ id: 3, status: 'ended', started_on: '2026-11-20', alerted_at: '2026-11-20T09:00:00Z', seen_on: '2026-11-22', cleared_at: '2026-11-23T09:00:00Z', ended_on: '2026-11-22',
@@ -2534,7 +2592,7 @@ Deno.test('«ما حققته» على الخادم: طلب التسجيل من �
 // على الصف قبل ما تعديلنا يوصل
 const VU = '0c0c0c0c-0000-4000-8000-000000000001', VU2 = '0c0c0c0c-0000-4000-8000-000000000002', VSTORE = '0c0c0c0c-0000-4000-8000-0000000000aa';
 const VTOK = 'EAAvalueTokenAAAAAAAAAAAAAAAAAAAAAA', VSEALED = 'v2.' + 'a'.repeat(16) + '.' + 'b'.repeat(40);
-// القيم الافتراضية لصف جديد وقيود الجدول زي الترحيل (20261206220000): القاعدة الوهمية بترفض اللي الحقيقية كانت هترفضه. valueBroken = اللي اترفض
+// القيم الافتراضية لصف جديد وقيود الجدول زي الترحيل (20261212122333): القاعدة الوهمية بترفض اللي الحقيقية كانت هترفضه. valueBroken = اللي اترفض
 // (الكود بيكمّل لو تعديل مشكلة اترفض، فالاختبار هو اللي لازم يقف — valueCall وvalueRecordOk تحت)
 const VALUE_ROW = { action_share: null, lost: 0, lost_before: 0, saving: null, missing_days: 0, final_at: null, handled_at: null, action_kind: null, action_level: null,
   after_on: null, seen_on: null, cleared_at: null, log_until: null, ended_on: null };
@@ -2565,7 +2623,9 @@ function valueWorld() {
     // مرة واحدة: حاجة بتحصل من جهاز تاني وصلاحية Meta لسه بتتبدّل (إيقاف أو فصل أو تسجيل في نفس اللحظة)
     onExchange: null as (() => void) | null,
     // نسخة الموافقة في طلب الانضمام (settings.ts joinConsentVersion)
-    joined: null as string | null
+    joined: null as string | null,
+    // وقت تسجيل حساب الدخول (value_since): بالمستخدم، و'*' لأي حد تاني. sinceFails = القراءة فشلت
+    since: { '*': '2026-01-01T00:00:00Z' } as Record<string, string | null>, sinceFails: false
   };
   const q = (url: string) => new URLSearchParams(url.split('?')[1] || '');
   const match = (row: any, p: URLSearchParams) => {
@@ -2641,6 +2701,12 @@ function valueWorld() {
       if (fn === 'vault_sealed_delete') {
         w.sealed = w.sealed.filter((t) => !(t.user === body.p_user && (body.p_platform == null || t.platform === body.p_platform) && (body.p_account == null || t.account === body.p_account)));
         return new Response('', { status: 200 });
+      }
+      // وقت تسجيل حساب صاحب السجل: مالك المتجر لو المتجر موجود، وإلا المستخدم نفسه (زي value_since في الترحيل)
+      if (fn === 'value_since') {
+        if (w.sinceFails) return json({ message: 'down' }, 500);
+        const st = body.p_store ? w.stores.filter((x) => x.id === body.p_store)[0] : null, who = st ? st.owner_id : body.p_user;
+        return json(who in w.since ? w.since[who] : w.since['*']);
       }
       // التفضيلات بتتدمج بالمفتاح زي user_settings_merge
       if (fn === 'user_settings_apply') {
@@ -2771,7 +2837,7 @@ Deno.test('«ما حققته» على الخادم: من الأداة — الم
       [8, { day: D(-7), spend: 100, results: 0, sales: 0, loss: 100, saving: null, settled: true }, { status: 'ok', readOn: null, own: 'ok', others: false }]);
   } finally { restoreFetch(); }
 });
-Deno.test('«ما حققته» على الخادم: قبل الموافقة الجديدة قراءة بس، والطلب الغلط بيترفض، والحساب لازم صاحب الدخول يكون شايفه في المنصة', async () => {
+Deno.test('«ما حققته» على الخادم: قبل ما التسجيل يشتغل (ملاحظته لسه مظهرتش) قراءة بس، والطلب الغلط بيترفض، والحساب لازم صاحب الدخول يكون شايفه في المنصة', async () => {
   const w = valueWorld();
   try {
     w.prefs[VU] = { valueAck2: true };
@@ -2791,6 +2857,43 @@ Deno.test('«ما حققته» على الخادم: قبل الموافقة ال
     assertEquals(s, 401);
     [s] = await valueCall(VU, 'value.other', {});
     assertEquals(s, 400);
+    // التسجيل لوحده من غير ضغطة (٨ ديسمبر ٢٠٢٦): ظهور الملاحظة كفاية لـ Meta وSnapchat، وGoogle مستنية موافقته على السياسة المحدّثة، و«وقّف» بيغلب
+    w.prefs[VU] = { valueSeen3: true };
+    assertEquals(await Promise.all(['meta', 'snapchat', 'google'].map((p) => valueOn(VU, p))), [true, true, false], 'the notice was shown: Meta and Snapchat');
+    w.prefs[VU] = { valueAck3: true };
+    assertEquals(await Promise.all(['meta', 'google'].map((p) => valueOn(VU, p))), [true, true], 'agreed to the updated policy: every platform');
+    w.prefs[VU] = { valueAck3: true, valueSeen3: true, valueOff: true };
+    assertEquals(await Promise.all(['meta', 'google'].map((p) => valueOn(VU, p))), [false, false], 'stopped wins');
+    delete w.prefs[VU];
+    assertEquals(await valueOn(VU, 'meta'), false, 'no settings row');
+    w.prefs[VU] = { valueAck2: true, valueSeen3: true };
+    [s, res] = await valueCall(VU, 'value.sync', base);
+    assertEquals([s, res.consent, res.track, res.problems.length, w.accounts.length], [200, true, 'ok', 1, 1], 'recorded and followed with no click');
+  } finally { restoreFetch(); }
+});
+// يوم تسجيل الحساب من قاعدة البيانات (value_since — ٨ ديسمبر ٢٠٢٦: «منذ وقت تسجيل حسابهم»): المشكلة مبتبدأش قبله، وسجل المتجر بيوم مالكه (مش العضو
+// اللي فتح)، والقراءة فشلت = مفيش مشكلة جديدة المرة دي (المرة الجاية بتتسجّل). والرد فيه joined (الأداة بتكتب «محسوبة من يوم انضمامك»)
+Deno.test('«ما حققته» على الخادم: يوم تسجيل الحساب — المشكلة مبتبدأش قبله، وسجل المتجر بيوم مالكه، ومن غير ما نعرفه مفيش مشكلة جديدة', async () => {
+  const w = valueWorld();
+  try {
+    const D = await valueDays(), base = valueBase(D);
+    w.sinceFails = true;
+    let [s, res] = await valueCall(VU, 'value.sync', base);
+    assertEquals([s, res.consent, res.joined, w.problems.length], [200, true, null, 0], 'the joining day unknown: no new problem this time');
+    w.sinceFails = false; w.since[VU] = D(-2) + 'T05:00:00Z';
+    [s, res] = await valueCall(VU, 'value.sync', base);
+    assertEquals([s, res.joined, w.problems.map((p) => [p.started_on, p.after_on])], [200, new Date(D(-2) + 'T05:00:00Z').toISOString(), [[D(-2), D(-3)]]],
+      'bad for a week, joined two days ago: counted from the joining day');
+    assertEquals([w.days.filter((d) => d.day < D(-2) && d.loss > 0), w.problems[0].lost], [[], 300], 'no loss before the joining day (today so far)');
+    // سجل المتجر: يوم مالكه — حتى لو العضو اللي فتح سجّل بعده
+    w.problems.length = 0; w.days.length = 0;
+    w.stores.push({ id: VSTORE, name: 'S', owner_id: VU, created_at: '2026-11-27' });
+    w.members.push({ store_id: VSTORE, user_id: VU2, role: 'viewer', created_at: '2026-11-28' });
+    w.storeAccounts.push({ store_id: VSTORE, platform: 'meta', account_id: 'act_1' });
+    w.since[VU] = D(-4) + 'T05:00:00Z'; w.since[VU2] = D(0) + 'T01:00:00Z';
+    [s, res] = await valueCall(VU2, 'value.sync', base);
+    assertEquals([s, res.joined, w.problems.map((p) => [p.store_id, p.started_on, p.after_on])], [200, new Date(D(-4) + 'T05:00:00Z').toISOString(), [[VSTORE, D(-4), D(-5)]]],
+      'the store record: from its owner joining day');
   } finally { restoreFetch(); }
 });
 Deno.test('«ما حققته» على الخادم: كل حساب بمتجره — حساب المتجر في سجل المتجر (المالك والعضو بيشوفوا نفس المشكلة)، وحساب برّه متاجره في سجله الشخصي', async () => {
@@ -3005,12 +3108,13 @@ Deno.test('«ما حققته» على الخادم: «أوقف التسجيل ك
     assertEquals([s, res.consent, res.track, res.problems.length, w.problems.length, w.accounts.length, w.tokens.length], [200, false, null, 1, 3, 2, 2]);
     // اللي انضم بالنسخة الجديدة من الشروط: موافقته بتتضاف لسجله لوحدها، والتسجيل بيفضل واقف
     w.prefs[VU] = { valueOff: true };
-    w.joined = '2026-12-08';
+    w.joined = '2026-12-12';
     const got = await (await handleUserSettings('usettings.get', {}, VU, null, 'a@b.co')).json();
-    assertEquals([got.settings.prefs, await valueConsent(VU)], [{ valueOff: true, valueAck2: true, valueAck3: true }, false], 'the join consent does not turn it back on');
-    // ضغطته هو في اللوحة بترجّعه
-    const back = await handleUserSettings('usettings.set', { changes: { prefs: { valueAck3: true, valueOff: false } } }, VU, null);
-    assertEquals([back.status, await valueConsent(VU)], [200, true]);
+    assertEquals([got.settings.prefs, await valueOn(VU, 'meta'), await valueOn(VU, 'google')], [{ valueOff: true, valueAck2: true, valueAck3: true, valueSeen3: true }, false, false],
+      'the join consent does not turn it back on');
+    // ضغطته هو في اللوحة («شغّله من جديد») بترجّعه
+    const back = await handleUserSettings('usettings.set', { changes: { prefs: { valueAck3: true, valueSeen3: true, valueOff: false } } }, VU, null);
+    assertEquals([back.status, await valueOn(VU, 'meta'), await valueOn(VU, 'google')], [200, true, true]);
     [s, res] = await valueCall(VU, 'value.sync', more);
     assertEquals([res.consent, res.track, res.problems.length, w.accounts.length], [true, 'ok', 2, 3], 'recorded and followed again');
   } finally { restoreFetch(); }
@@ -3062,7 +3166,8 @@ Deno.test('«ما حققته» على الخادم: تصرّف منفعش — ا
     for (let n = 7; n <= 13; n++) await read(n, [cut]);
     assertEquals(w.problems.map((p) => [p.status, p.started_on, p.lost]), [['handled', key(0), 700]], 'the week after the action still holds days before it: the same problem');
     await read(14, [cut]);
-    assertEquals(w.problems.map((p) => [p.status, p.started_on, p.after_on, p.alerted_at, p.lost]), [['handled', key(0), null, key(5) + 'T12:00:00.000Z', 700],
+    // after_on للأولى = اليوم اللي قبل يوم تسجيل الحساب (العالم الوهمي: ١ يناير ٢٠٢٦)
+    assertEquals(w.problems.map((p) => [p.status, p.started_on, p.after_on, p.alerted_at, p.lost]), [['handled', key(0), '2025-12-31', key(5) + 'T12:00:00.000Z', 700],
       ['open', key(7), key(6), key(14) + 'T12:00:00.000Z', 800]], 'still urgent on days that are all after the action: a new problem from the next day');
     const perDay: Record<string, number> = {};
     w.days.forEach((d) => { perDay[d.day] = (perDay[d.day] || 0) + d.loss; });
@@ -3192,7 +3297,7 @@ async function valueSim(seed: number): Promise<{ problems: number; acts: number;
       res.problems.forEach((p: any) => { if (p.period) { parts.lost += p.period.lost; parts.saving += p.period.saving; } });
     }
     assertEquals([Math.round(parts.lost), Math.round(parts.saving)], [Math.round(total.lost), Math.round(total.saving)]);
-    return { problems: w.problems.length, acts: acts.length, again: w.problems.filter((p) => p.after_on).length };
+    return { problems: w.problems.length, acts: acts.length, again: w.problems.filter((p) => p.after_on && p.after_on > '2025-12-31').length };
   } finally { restoreFetch(); }
 }
 Deno.test('«ما حققته» على الخادم: محاكاة ٧٠ يوم — مفيش خسارة يوم بتتحسب مرتين، والإعلان العاجل له مشكلة واحدة، ومفيش مشكلة مفتوحة بعد يومين من غير تنبيه، وكل تصرّف بيتسجّل، وكلها بتبقى نهائية', async () => {
@@ -4336,8 +4441,8 @@ function fakeRest(tables: Record<string, Row[]>, rpcs: Record<string, (args: any
     const prefer = String((((init && init.headers) || {}) as Record<string, string>).prefer || '');
     seen.push(method + ' ' + path);
     if (path.indexOf('rpc/') === 0) {
-      // حجز القراءة اليومية لـ«ما حققته» (value_claim): من غير حسابات متابَعة إلا لو الاختبار حدّدها
-      const fn = rpcs[path.slice(4)] || (path === 'rpc/value_claim' ? () => [] : null);
+      // حجز القراءة اليومية لـ«ما حققته» (value_claim): من غير حسابات متابَعة إلا لو الاختبار حدّدها. ووقت تسجيل الحساب (value_since): ١ يناير ٢٠٢٦
+      const fn = rpcs[path.slice(4)] || (path === 'rpc/value_claim' ? () => [] : path === 'rpc/value_since' ? () => '2026-01-01T00:00:00Z' : null);
       if (!fn) throw new Error('fake db: rpc ' + path);
       return json(fn(body) ?? null);
     }
@@ -4476,7 +4581,7 @@ async function runWorld() {
   const st = runState(), seen: string[] = [], mails: any[] = [], probes: string[] = [], vaultErrors: string[] = [], errs: string[] = [], claims: Row[] = [];
   const ctl: { account?: () => Response; vault: 'ok' | 'none' | 'garbage'; autoClaim?: boolean; activities?: Row[]; objDaily?: Row[]; siteFail?: boolean;
     broken?: string[]; byId?: Row[]; extraDaily?: Row[]; expiresAt?: string; appUsage?: number; fail?: { table: string; method: string }; mailFails?: boolean; down?: Record<string, number[]>; adsFail?: boolean;
-    deadToken?: string; valueClaims?: Row[]; hourly?: Row[] } = { vault: 'ok' };
+    deadToken?: string; valueClaims?: Row[]; hourly?: Row[]; since?: string | null } = { vault: 'ok' };
   // claimArgs = المنصات اللي اتطلب حجز منها في كل مرة (حد Meta للتطبيق كله بيشيل Meta من الباقي)
   let autoClaims = 0;
   const claimArgs: string[][] = [];
@@ -4503,6 +4608,8 @@ async function runWorld() {
     vault_user_mark_error: (x) => { vaultErrors.push(x.p_error); return null; },
     // «ما حققته»: حجز القراءة اليومية — ctl.valueClaims بالترتيب (صفوف value_accounts زي ما value_claim بترجّعها)
     value_claim: () => { const a = (ctl.valueClaims || []).shift(); return a ? [a] : []; },
+    // وقت تسجيل حساب الدخول (value_since): ctl.since، وإلا ١ يناير ٢٠٢٦
+    value_since: () => (ctl.since === undefined ? '2026-01-01T00:00:00Z' : ctl.since),
     vault_user_delete: () => null,
     beat: () => null
   }, seen);
@@ -4593,8 +4700,8 @@ Deno.test('المُشغّل كله (runAll) لحساب Meta: إعلان صرف �
   });
 });
 // «ما حققته» على الخادم (٧ ديسمبر ٢٠٢٦ — قرار صاحب المنتج: «خادم البريد يسجّل المشكلات»): الفحص العاجل بيسجّل اللي رصده (رصد خادم ببدايته
-// الحقيقية وأيامه والإعدادات اللي اتحكم بيها)، والرسالة العاجلة لما تتبعت بتخلّي وقت تنبيهه وقت الإرسال. من غير الموافقة الجديدة مفيش أي كتابة
-// (الاختبارات اللي فوق من غير موافقة: لو المُشغّل لمس جداول «ما حققته» القاعدة الوهمية كانت هترمي، والسجل مكانش هيبقى فاضي)
+// الحقيقية وأيامه والإعدادات اللي اتحكم بيها)، والرسالة العاجلة لما تتبعت بتخلّي وقت تنبيهه وقت الإرسال. والتسجيل مش شغّال (value.ts valueOn) = مفيش أي كتابة
+// (الاختبارات اللي فوق والتسجيل مش شغّال: لو المُشغّل لمس جداول «ما حققته» القاعدة الوهمية كانت هترمي، والسجل مكانش هيبقى فاضي)
 Deno.test('المُشغّل كله لحساب Meta — «ما حققته»: الفحص العاجل بيسجّل المشكلة ببدايتها الحقيقية وأيامها، ووصول الرسالة بيخلّي وقت تنبيهها وقت الإرسال', async () => {
   await withRunWorld(async (w) => {
     Object.assign(w.st, { value_problems: [] as Row[], value_problem_days: [] as Row[] });
@@ -4618,6 +4725,22 @@ Deno.test('المُشغّل كله لحساب Meta — «ما حققته»: ال
     assertEquals([p[0].alert_source, p[0].alerted_at, p[0].detected_at], ['email', '2026-11-18T07:15:00.000Z', RUN_NOW]);
     assertEquals(w.errs, []);
   });
+});
+// التسجيل لوحده (٨ ديسمبر ٢٠٢٦): ملاحظته ظهرت له بس (من غير ضغطة) = الفحص العاجل بيسجّل. ويوم تسجيل الحساب: مشكلة قايمة قبله بتتحسب من يومه (بتوقيت
+// الحساب)، ومن غير ما نعرفه مفيش مشكلة جديدة ولا خطأ
+Deno.test('المُشغّل — «ما حققته» من غير ضغطة: ظهور الملاحظة كفاية لـ Meta، والبداية مبتعدّيش يوم تسجيل الحساب، ومن غير يوم التسجيل مفيش مشكلة جديدة', async () => {
+  for (const [since, want] of [[undefined, ['2026-11-15', '2025-12-31']], ['2026-11-16T22:00:00Z', ['2026-11-17', '2026-11-16']], [null, null]] as
+    [string | null | undefined, string[] | null][]) {
+    await withRunWorld(async (w) => {
+      Object.assign(w.st, { value_problems: [] as Row[], value_problem_days: [] as Row[] });
+      w.st.user_settings[0].settings.prefs = { valueSeen3: true };
+      w.ctl.since = since;
+      w.claim();
+      const r1 = await runAll('runner-key');
+      assertEquals([r1.outcomes, w.errs], [{ 'meta:ok': 1 }, []], String(since));
+      assertEquals(w.st.value_problems.map((x) => [x.started_on, x.after_on]), want ? [want] : [], String(since));
+    });
+  }
 });
 // «ما حققته»: القراءة اليومية للحسابات المتابَعة (٧ ديسمبر ٢٠٢٦ — «الخادم يقرأ كل حساب يومياً»): حساب Meta اتفتح في Ads Center بعد الموافقة
 const valueRow = (extra: Row = {}): Row => ({ user_id: RUN_U, platform: 'meta', account_id: 'act_1', store_id: null, tz: 'Asia/Riyadh', read_on: null, ...extra });
@@ -6324,6 +6447,8 @@ Deno.test('تفضيلات المستخدم: العملة كود أو null، وا
   // والتالتة (٧ ديسمبر ٢٠٢٦ — «ما حققته» على خادمنا): true بس
   assertEquals(cleanPrefs({ valueAck2: true, valueAck3: true }), { valueAck2: true, valueAck3: true });
   assertEquals(cleanPrefs({ valueAck3: 'yes' }), null);
+  assertEquals([cleanPrefs({ valueSeen3: true, valueAck3: true }), cleanPrefs({ valueSeen3: 1 }), cleanPrefs({ valueSeen3: false })], [{ valueAck3: true, valueSeen3: true }, null, null],
+    'the notice was shown: true only');
   // التسجيل الواقف بيرجع من هنا بس — إيقافه من value.stop (بيمسح الصلاحيات معاه)
   assertEquals([cleanPrefs({ valueOff: true }), cleanPrefs({ valueAck3: true, valueOff: false })], [null, { valueAck3: true, valueOff: false }]);
   assertEquals(cleanUserWrite({ changes: { prefs: { valueAck2: true } } }), { base: null, changes: { prefs: { valueAck2: true } }, goals: null, asked: false });
