@@ -335,7 +335,9 @@
       timeZone: info.timeZone, clientTz: BROWSER_TZ, action: 'changes' }).then(function (res) {
       var d = res && res.ok && res.data;
       if (!isCurrentLoad('google', token) || !d || !Array.isArray(d.changes) || typeof d.since !== 'string') return;
-      valueActions[source] = { since: Date.parse(d.since + 'T00:00:00Z'), complete: d.complete !== false, list: d.changes };
+      // بداية السجل = اللحظة اللي بيبدأ منها فعلاً بتوقيت الحساب (sinceAt — ١٢ ديسمبر ٢٠٢٦). كانت منتصف ليل UTC: في الحسابات اللي غرب جرينتش بتدّعي
+      // ساعات قبل بداية السجل (تنبيه فيها كان هيتقال عليه «لم يتصرّف» وتعديله برّه السجل). من غيرها = مش معروف (valueActionsFor)
+      valueActions[source] = { since: typeof d.sinceAt === 'string' ? Date.parse(d.sinceAt) : NaN, complete: d.complete !== false, list: d.changes };
       valueActionsArrived(source);
     }, function () { /* التحميل الجاي */ });
   }

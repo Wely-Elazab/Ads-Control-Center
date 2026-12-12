@@ -1565,7 +1565,7 @@ async function checkSnapAccount(s: Settings, a: DAcct, us: Record<string, unknow
 // المقفولة (user + sealed) اللي بتروح للـ Worker يفتحها لصاحبها (api/digest-fetch.js — زي snapCall)، ورقم المدير من قائمة حسابات صاحبها
 // (google-list-accounts بيرجّع loginCustomerId لكل حساب — زي الأداة). نفس طلبات الأداة (js/google.js loadGoogleAdsForAccount
 // وloadGoogleDiagnosis)، والكروت من نفس دوال الأداة (google.js في المحرك)، فالبريد يطابقها. وسم «عُدّل…» مفيش لـ Google في الأداة نفسها،
-// فمفيش سجل تعديلات هنا
+// فمفيش سجل تعديلات في الفحص (سجل «ما حققته» في القراءة اليومية بس — valueActionsGoogle)
 type GoogleCtx = { user: string; sealed: string; store?: string; conn?: any; account: string; login: string | null;
   info: { name?: string; currency?: string | null; timeZone?: string | null; loginCustomerId?: string | null } };
 // inactive = حساب المتجر مقفول أو إعداده ما خلصش على Google Ads نفسها (CUSTOMER_NOT_ENABLED — نفس api/google-list-accounts.js
@@ -1614,8 +1614,11 @@ async function googleInfo(ctx: GoogleCtx): Promise<{ info: any; auth: boolean; i
   if (Array.isArray(r.data.errors) && r.data.errors.length) return { info: null, auth: false, inactive: false };
   return { info: null, auth: true, inactive: false };
 }
-// نفس loadGoogleAdsForAccount في الأداة: الإعلانات وحملات PMax بأرقامها، والفترة اللي رجعت لازم تبقى اللي اتطلبت (needPeriod — الملخص)
-async function googleCandidates(ctx: GoogleCtx, tz: string, period: Record<string, unknown>, needPeriod = false): Promise<{ cands: any[] | null; auth: boolean; inactive: boolean }> {
+// نفس loadGoogleAdsForAccount في الأداة: الإعلانات وحملات PMax بأرقامها، والفترة اللي رجعت لازم تبقى اللي اتطلبت (needPeriod — الملخص).
+// orders = نوع الطلب في كروت الحساب (الملاحظة ١٣٣)، وstore = الكروت على «الأقرب للمتجر» (الإعلانات وحملات PMax كل واحدة لوحدها — استعلامها
+// فشل = رقم المنصة، زي transformGoogleRows/Pmax) — القراءة اليومية بتجيب الأيام الأقدم بنفس التعريف (valueOlderGoogle)
+type GoogleWeek = { cands: any[] | null; auth: boolean; inactive: boolean; orders?: string; store?: { ads: boolean; pmax: boolean } };
+async function googleCandidates(ctx: GoogleCtx, tz: string, period: Record<string, unknown>, needPeriod = false): Promise<GoogleWeek> {
   const r = await googleCall(ctx, 'google-ads-fetch', { timeZone: ctx.info.timeZone || null, clientTz: tz, period });
   if (!r.ok || !r.data || r.data.error) return { cands: null, auth: r.auth, inactive: r.inactive };
   const p = r.data;
@@ -1626,7 +1629,7 @@ async function googleCandidates(ctx: GoogleCtx, tz: string, period: Record<strin
   const cands = g.googleWholeOrders(g.transformGoogleRows(p.ads || [], p.metrics || [], days, cur, p.periodMetrics, p.storeMetrics, p.storePeriodMetrics,
     p.periodDaily, p.storePeriodDaily, p.period, extra).concat(pmax));
   cands.forEach((c: any) => { c.source = 'google:' + ctx.account; });
-  return { cands, auth: false, inactive: false };
+  return { cands, auth: false, inactive: false, orders: extra.orders, store: { ads: Array.isArray(p.storeMetrics), pmax: Array.isArray(p.storePmax) } };
 }
 // تنبيهات Google العاجلة: نفس محرك Snapchat (حساب غير Meta) + الروابط المعطّلة. problems = مشكلات «ما حققته» (زي snapUrgent)
 async function googleUrgent(account: string, name: string, tz: string, cur: string | null, cands: any[], target: Target, sens: Sens): Promise<{ urgent: any[]; alive: Record<string, boolean>; problems: Hot[]; failed: Failed }> {
@@ -2267,9 +2270,122 @@ async function valueReadSnap(a: VAcct, owner: Owner): Promise<string> {
   await valueDone(a, { status: 'ok', error: null, read_on: today, next_at: valueNext(tz), tz, store_id: owner.store });
   return 'ok';
 }
+// أيام Google الأقدم (valueWanted): أرقام الإعلانات وحملات PMax يوم بيوم (api/google-ads-fetch.js action=daily — ٩٠ يوم في الطلب، و٥٠٠ من كل نوع)
+// بتعريف كروت الحساب: نوع الطلب (orders)، و«الأقرب للمتجر» ومش أكبر من رقم المنصة في أي يوم لو الكروت عليه (googleDays نفسها — والمفتاح اللي
+// Google مصنّفش تحويلاته في الأيام دي برقم المنصة)، والطلبات أعداد صحيحة متوزّعة على الأيام زي الكارت. إعلان مش في الكروت (اتمسح من Google ومصرفش
+// في الأسبوع) أيامه بتفضل ناقصة، ويوم من غير صف لإعلان طلبناه بالذات = مصرفش. طلب فشل، أو الوقت قرّب يخلص، أو الـ Worker لسه قبل التحديث (من غير
+// store)، أو «الأقرب للمتجر» فشل والكروت عليه = الأيام زي ما هي لحد القراءة الجاية (الكل أو لا شيء)
+const VALUE_GOOGLE_DAYS = 90, VALUE_GOOGLE_ADS = 500;
+async function valueOlderGoogle(ctx: GoogleCtx, tz: string, week: GoogleWeek, live: VRow[], ads: Record<string, VAd>, win: { from: string; to: string },
+  today: string): Promise<void> {
+  const w = await valueWanted(live, win, today);
+  if (!w || !week.cands) return;
+  // مفتاح كل إعلان من نفس الكارت اللي سجله منه (adOf — الأخير لو نفس الإعلان في أكتر من مجموعة)
+  const keyOf: Record<string, string> = {}, camp: Record<string, boolean> = {};
+  week.cands.forEach((c) => {
+    const id = String(c.nativeId || '');
+    if (!w.want[id] || !ads[id]) return;
+    if (c.campaignLevel) { keyOf[id] = id; camp[id] = true; }
+    else if (c.adsetId) { keyOf[id] = c.adsetId + '-' + id; camp[id] = false; }
+  });
+  const all = Object.keys(keyOf), adIds = all.filter((id) => !camp[id]).slice(0, VALUE_GOOGLE_ADS), campIds = all.filter((id) => camp[id]).slice(0, VALUE_GOOGLE_ADS);
+  const ids = adIds.concat(campIds), adKeys = adIds.map((id) => keyOf[id]), onStore: Record<string, boolean> = {};
+  ids.forEach((id) => { onStore[id] = !!(week.store && (camp[id] ? week.store.pmax : week.store.ads)); });
+  const needStore = ids.some((id) => onStore[id]);
+  if (!ids.length) return;
+  const rows: Record<string, VDay[]> = {};
+  for (let s = ids.map((id) => w.want[id]).sort()[0]; s <= w.hi; s = g.shiftKey(s, VALUE_GOOGLE_DAYS)) {
+    if (runDeadline && Date.now() > runDeadline - 30000) return;
+    const e = g.shiftKey(s, VALUE_GOOGLE_DAYS - 1) < w.hi ? g.shiftKey(s, VALUE_GOOGLE_DAYS - 1) : w.hi;
+    const r = await googleCall(ctx, 'google-ads-fetch', { timeZone: ctx.info.timeZone || null, clientTz: tz, action: 'daily', adKeys, campaignIds: campIds,
+      since: s, until: e, orders: week.orders || 'conversion' });
+    const d = r.ok ? r.data : null;
+    if (!d || !d.daily || typeof d.daily !== 'object' || !('store' in d) || (needStore && !(d.store && typeof d.store === 'object'))) return;
+    const gaps: Record<string, true> = {};
+    (Array.isArray(d.gaps) ? d.gaps : []).forEach((k: unknown) => { gaps[String(k)] = true; });
+    // أيام الطلب وبعدها خانة فاضية (googleDays بتعتبر آخر خانة «النهارده» ومبتجمعهاش)
+    const days = g.googlePeriodDays({ since: s, until: e });
+    ids.forEach((id) => {
+      const k = keyOf[id], sd = onStore[id] && !gaps[k] ? (d.store[k] || {}) : null, o = g.googleDays(days, d.daily[k] || {}, sd);
+      rows[id] = rows[id] || [];
+      days.slice(0, -1).forEach((x: any, i: number) => rows[id].push({ day: x.key, spend: o.daily[i] || 0, results: o.dailyResults[i] || 0, sales: o.dailySales[i] || 0 }));
+    });
+  }
+  ids.forEach((id) => { ads[id] = { ...ads[id], days: rows[id].concat(ads[id].days) }; });
+}
+// سجل تعديلات Google (api/google-ads-fetch.js action=changes — _google.js changeActions بيرجّع التصرّف بشكله: المستوى والرقم والنوع والوقت): من يوم
+// أقدم مشكلة لسه محتاجاه بتوقيت الحساب (value.ts logDone — من تنبيهها أو من آخر مراجعة للسجل log_until زي Meta، فالطلب أصغر)، لحد ٣٠ يوم (حد Google
+// نفسها — الـ Worker بيبدأ من قبل النهارده بـ ٢٩ يوم لو طلبنا أقدم). البداية = sinceAt (اللحظة اللي السجل بيبدأ منها فعلاً). الحد اتملا
+// (complete = false — ١٠ آلاف تعديل) أو الـ Worker لسه قبل التحديث (من غير sinceAt) = مش معروف: مفيش حكم بتصرّف ولا بنهاية (زي الأداة)
+async function valueActionsGoogle(ctx: GoogleCtx, tz: string, live: VRow[]): Promise<{ since: string; list: VAction[] } | null> {
+  const open = live.filter((p) => !logDone(g.PauseProofValue, p)).map((p) => Math.max(Date.parse(p.alerted_at) || 0, Date.parse(p.log_until || '') || 0)).filter((t) => t > 0);
+  if (!open.length) return { since: new Date(Date.now() - 86400000).toISOString(), list: [] };
+  const since = g.DX._.keyInTz(new Date(Math.max(Date.now() - VALUE_ACTION_DAYS * 86400000, Math.min(...open))).toISOString(), tz);
+  const r = await googleCall(ctx, 'google-ads-fetch', { timeZone: ctx.info.timeZone || null, clientTz: tz, action: 'changes', ...(since ? { since } : {}) });
+  const d = r.ok ? r.data : null, at = d && typeof d.sinceAt === 'string' ? Date.parse(d.sinceAt) : NaN;
+  if (!d || !Array.isArray(d.changes) || d.complete === false || !isFinite(at)) return null;
+  // نفس شروط التصرّف اللي جاي من الأداة (value.ts parseSync): المستوى والرقم والنوع والوقت
+  const list: VAction[] = d.changes.filter((x: any) => x && (x.level === 'ad' || x.level === 'adset' || x.level === 'campaign') && typeof x.id === 'string' &&
+    /^[A-Za-z0-9_-]{1,64}$/.test(x.id) && typeof x.kind === 'string' && /^[a-z_]{1,24}$/.test(x.kind) && typeof x.time === 'string' && x.time.length <= 40 &&
+    isFinite(Date.parse(x.time.replace(/([+-]\d{2})(\d{2})$/, '$1:$2'))))
+    .map((x: any) => ({ level: x.level, id: x.id, kind: x.kind, time: x.time, from: Number(x.from) > 0 ? Number(x.from) : null, to: Number(x.to) > 0 ? Number(x.to) : null }));
+  return { since: new Date(at).toISOString(), list };
+}
+// القراءة اليومية لحساب Google (١٣ ديسمبر ٢٠٢٦ — بعد «Google في البريد»): زي Snapchat — النسخة المقفولة الشخصية (مشتركة مع الملخص)، ورقم المدير
+// (MCC) من قائمة حسابات صاحبها، والإعلانات وحملات PMax بأرقام الكروت، والمحرك بيحكم «الآن»، وسجل التعديلات، والأيام الأقدم لإعلانات المشكلات.
+// الحساب مقفول على Google Ads (CUSTOMER_NOT_ENABLED): مفيش أرقام تتقري — بكرة تاني من غير «الوصول ضاع» (لو اتفتح القراءة بترجع لوحدها)
+async function valueReadGoogle(a: VAcct, owner: Owner): Promise<string> {
+  const user = a.user_id, account = a.account_id;
+  const rows = await rpc('vault_sealed_get', { p_user: user, p_platform: 'google', p_account: account });
+  const t = Array.isArray(rows) && rows[0] ? rows[0] : null;
+  if (!t || !(Date.parse(t.expires_at) > Date.now())) { await valueDone(a, { status: 'lost', error: 'no stored access' }); return 'lost'; }
+  let sealed = '';
+  try { sealed = await unseal(t.ciphertext, t.iv, sealedAad(user, 'google', account)); } catch (_) {
+    await rpc('vault_sealed_mark_error', { p_user: user, p_platform: 'google', p_account: account, p_error: 'decrypt failed' });
+    await valueDone(a, { status: 'error', error: 'decrypt failed', ...retryLater() });
+    return 'decrypt-failed';
+  }
+  const ctx: GoogleCtx = { user, sealed, account, login: null, info: {} };
+  const rejected = async () => {
+    await rpc('vault_sealed_mark_error', { p_user: user, p_platform: 'google', p_account: account, p_error: 'google rejected stored access' });
+    await valueDone(a, { status: 'lost', error: 'google rejected stored access' });
+    return 'lost';
+  };
+  const closed = async () => { await valueDone(a, { error: 'account not enabled', next_at: valueNext(a.tz || 'UTC') }); return 'inactive'; };
+  const inf = await googleInfo(ctx);
+  if (inf.auth) return await rejected();
+  if (inf.inactive) return await closed();
+  if (!inf.info) { await valueDone(a, retryLater()); return 'retry'; }
+  ctx.login = inf.info.loginCustomerId || null;
+  ctx.info = inf.info;
+  const tz = inf.info.timeZone || a.tz || 'UTC', cur = inf.info.currency || null, today = g.todayKeyInTz(tz);
+  const week = await googleCandidates(ctx, tz, { preset: 'last7' });
+  if (week.auth) return await rejected();
+  if (week.inactive) return await closed();
+  if (!week.cands) { await valueDone(a, retryLater()); return 'retry'; }
+  const cands = week.cands;
+  const us = await userSettingsOf(owner.user, 'google', account, owner.store);
+  const eff = effectiveFor(us, 'google', cur, account);
+  // المحرك بس (من غير فحص الروابط — مش من مشكلات «ما حققته»)
+  const urgent = analyzeUrgent('google:' + account, { label: 'Google Ads — ' + (inf.info.name || account), currency: cur, timeZone: tz, metaAccountStatus: null,
+    spendCapReached: false, spendCap: 0, amountSpent: 0 }, cands, eff.target, eff.sens).problems;
+  const hasSales = salesAccount(cands), ads: Record<string, VAd> = {};
+  cands.forEach((c) => { const ad = adOf(c, hasSales); if (ad) ads[ad.adId] = ad; });
+  const live = await liveProblems(owner, 'google', account);
+  const actions = await valueActionsGoogle(ctx, tz, live);
+  await valueOlderGoogle(ctx, tz, week, live, ads, windowOf(cands, tz), today);
+  // من غير «مين صرف» زي Snapchat (إعلان اتمسح ومصرفش في الأسبوع مش في الكروت — مفيش أيام صفر بالافتراض)
+  await recordAccount(g.PauseProofValue, {
+    owner, platform: 'google', account, tz, currency: cur, target: eff.target ? eff.target.roas : null, settings: eff.sens || {}, ads, urgent, actions,
+    window: null, spent: null, shares: null, source: 'server', nowMs: Date.now()
+  });
+  await valueDone(a, { status: 'ok', error: null, read_on: today, next_at: valueNext(tz), tz, store_id: owner.store });
+  return 'ok';
+}
 async function valueRead(a: VAcct): Promise<string> {
-  // التسجيل مش شغّال لصاحب المتابعة (وقّف التسجيل كله، أو سجله اتمسح): مفيش قراءة، ولا متابعة ولا صلاحية بتفضل
-  if (!(await valueOn(a.user_id, a.platform))) { await dropTrack(a.user_id, a.platform, a.account_id); return 'consent'; }
+  // التسجيل مش شغّال لصاحب المتابعة (وقّف التسجيل كله، أو سجله اتمسح) — أو لـ Google من غير موافقة القراءة اليومية (value.ts valueOn بـ daily):
+  // مفيش قراءة، ولا متابعة ولا صلاحية بتفضل
+  if (!(await valueOn(a.user_id, a.platform, true))) { await dropTrack(a.user_id, a.platform, a.account_id); return 'consent'; }
   const owner = await ownerOf(a.user_id, a.platform, a.account_id, a.store_id);
   // حساب المتجر اتقرا النهارده من عضو تاني بيتابعه: نفس السجل — قراءة واحدة
   const today0 = g.todayKeyInTz(a.tz || 'UTC');
@@ -2279,12 +2395,13 @@ async function valueRead(a: VAcct): Promise<string> {
     const rows = await r.json().catch(() => null);
     if (Array.isArray(rows) && rows.length) { await valueDone(a, { read_on: today0, next_at: valueNext(a.tz || 'UTC'), store_id: owner.store }); return 'shared'; }
   }
-  return a.platform === 'meta' ? await valueReadMeta(a, owner) : await valueReadSnap(a, owner);
+  if (a.platform === 'meta') return await valueReadMeta(a, owner);
+  return a.platform === 'google' ? await valueReadGoogle(a, owner) : await valueReadSnap(a, owner);
 }
 // الحسابات اللي عليها الدور (value_claim — حساب واحد في المرة، ومحجوز) لحد CLAIM_UNTIL_MS من بداية التشغيل. حد Meta للتطبيق كله قرّب = Meta بتستنى
 async function valueDaily(started: number, platforms: string[], ensureEngine: () => Promise<void>): Promise<Record<string, number>> {
   const out: Record<string, number> = {};
-  let plats = platforms.filter((p) => p === 'meta' || p === 'snapchat');
+  let plats = platforms.filter((p) => p === 'meta' || p === 'snapchat' || p === 'google');
   while (Date.now() - started < CLAIM_UNTIL_MS && plats.length) {
     const rows = await rpc('value_claim', { p_secs: VALUE_CLAIM_SECS, p_platforms: plats }).catch((e) => {
       console.error('value claim failed', String((e as Error).message || e).slice(0, 160));

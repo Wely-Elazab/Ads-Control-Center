@@ -3549,7 +3549,8 @@
   // التسجيل شغّال لوحده من غير أي ضغطة (قرار صاحب المنتج ٨ ديسمبر ٢٠٢٦: «يبدأ التسجيل تلقائياً منذ وقت تسجيل حسابهم في Ads Center الغاء فكرة ان
   // يضغطوا حسناً»)، والخادم هو اللي بيقرر (value.ts valueOn): الملاحظة (من غير زرار) للي سجّل قبل الشروط الجديدة، وأول ما تظهر على الشاشة بتتسجّل
   // في سجله (prefs.valueSeen3 — Meta وSnapchat بيبدأوا بعدها: سياسة الخصوصية بتوعد «نوضّح التغيير قبل تفعيله»)، وبتفضل ظاهرة على الجهاز ده أسبوع
-  // من أول ظهور. Google بعد موافقته على السياسة المحدّثة (valueAck3: طلب الانضمام، أو دخوله الجاي — صفحة الدخول، أو «شغّله من جديد»)
+  // من أول ظهور. Google بعد موافقته على السياسة المحدّثة (valueAck3: طلب الانضمام، أو دخوله الجاي — صفحة الدخول، أو «شغّله من جديد»)،
+  // وقراءته اليومية بعد الموافقة على نسخة ١٣ ديسمبر ٢٠٢٦ اللي فيها (valueAck4 — نفس الطرق التلاتة)
   var VALUE_PLATFORMS = ['meta', 'snapchat', 'google'];
   var VALUE_NOTICE_KEY = 'pauseproof.value.notice.v3', VALUE_NOTICE_DAYS = 7;
   // مبالغ الجهاز القديمة وموافقات الجهاز على النسخ القديمة من الملاحظة — مبقتش بتتحسب
@@ -3598,7 +3599,7 @@
     if (valueView.ack === 'busy' || !settingsKnown()) return;
     valueView.ack = 'busy';
     renderValueAgain();
-    writeUserSettings({ changes: { prefs: { valueAck3: true, valueSeen3: true, valueOff: false } } }).then(function () {
+    writeUserSettings({ changes: { prefs: { valueAck3: true, valueAck4: true, valueSeen3: true, valueOff: false } } }).then(function () {
       valueView.ack = null;
       Object.keys(valueState).forEach(function (k) { valueState[k].key = null; });
       valueTick();
@@ -3700,7 +3701,7 @@
     // أصلاً). والسجل بنفسه (بدايته وعدده) مش اللي اتبعت منه: مشكلة جديدة بتضيف عناصرها، وتعديلاتها كلها قبل تنبيهها فمبتفرقش
     var log = valueActions[source], pr = valuePrefs();
     var key = JSON.stringify([loadSeq[p], bad, urgent.map(function (u) { return u.ad; }).sort(), Object.keys(want).sort(), r.since, r.until,
-      acts && log ? [log.since, (log.list || []).length] : null, [pr.valueOff === true, pr.valueSeen3 === true, pr.valueAck3 === true]]);
+      acts && log ? [log.since, (log.list || []).length] : null, [pr.valueOff === true, pr.valueSeen3 === true, pr.valueAck3 === true, pr.valueAck4 === true]]);
     if (!force && !resume && st.key === key && Date.now() - st.at < VALUE_RESYNC) return;
     st.busy = true; st.key = key; st.at = Date.now(); st.resume = false;
     // آخر يوم في أرقام الكروت = النهارده بتوقيت الحساب وقت التحميل
@@ -3710,7 +3711,9 @@
     if (resume) body.resume = true;
     var cur = valueCurrency(source);
     if (/^[A-Z]{3}$/.test(cur)) body.currency = cur;
-    if (p === 'snapchat' && typeof sealedFor === 'function' && sealedFor('snapchat')) body.sealed = sealedFor('snapchat');
+    // النسخة المقفولة للقراءة اليومية (value.ts trackAccount): Snapchat، وGoogle من ١٣ ديسمبر ٢٠٢٦ بعد موافقة قراءته اليومية بس (valueAck4) —
+    // من غيرها الخادم مبيحفظهاش أصلاً، فمبتتبعتش
+    if ((p === 'snapchat' || (p === 'google' && valuePrefs().valueAck4 === true)) && typeof sealedFor === 'function' && sealedFor(p)) body.sealed = sealedFor(p);
     // السجل اللي الطلب رايح له: صاحب الحساب («كل حساب بمتجره»)، أو المتجر المفتوح لو الخادم لسه قبل التحديث (accountCall)
     var recordOf = function () { return routed() ? ownerKeyOf(source) : storeId(); }, owner = recordOf();
     // st.req: فصل المنصة والطلب ده شغّال (digestDisconnect)
@@ -3939,7 +3942,7 @@
     return o ? acctName(o.label) : id;
   }
   // «التسجيل والقراءة اليومية» (مطوية — اللوحة لعرض القيمة مش لتفاصيل كتير: قرار صاحب المنتج ٢٥ أكتوبر). سطر لكل حساب: بنقراه كل يوم (آخر قراءة)،
-  // أو وقّفها المستخدم (وعضو تاني في متجره ممكن يكون بيقراه)، أو منقراهوش (Google لسه — والسبب). والزرار: «أوقف القراءة اليومية» بضغطتين، أو
+  // أو وقّفها المستخدم (وعضو تاني في متجره ممكن يكون بيقراه)، أو منقراهوش (Google من غير موافقة قراءته اليومية لسه — والسبب). والزرار: «أوقف القراءة اليومية» بضغطتين، أو
   // «استأنفها» — لمتابعة المستخدم نفسه بس. وفي الآخر «أوقف التسجيل كله». والحساب اللي صلاحيته انتهت (lost) بيفضل ظاهر برّه ومن غير زرار (مفيش صلاحية
   // محفوظة تتوقف): اللوحة للحسابات المفتوحة، وفتح الحساب بيجدّدها لوحده، فاللي بيفضل lost محتاج ربط المنصة من جديد. وحساب Google اللي لسه مبيتسجّلش
   // (موافقته على السياسة المحدّثة بتيجي مع دخوله الجاي — value.ts valueOn) برّه كمان: السبب ومتى يبدأ
@@ -3955,7 +3958,7 @@
       if (own === 'off') text = t(tr.others ? 'val.track.other' : 'val.track.stopped', { name: name });
       else if (tr && tr.status === 'ok') text = t(tr.readOn ? 'val.track.on' : 'val.track.soon', { name: name, d: tr.readOn ? fmtKey(tr.readOn) : '' });
       else if (gone) text = t('val.track.lost', { name: name, platform: plat });
-      else text = t(platformOfSource(x.source) === 'google' ? 'val.track.google' : 'val.track.off', { name: name });
+      else text = t(platformOfSource(x.source) === 'google' && valuePrefs().valueAck4 !== true ? 'val.track.google' : 'val.track.off', { name: name });
       var label = own === 'off' ? 'val.track.resume' : (now === 'armed' ? 'val.track.stopSure' : 'val.track.stop');
       var btn = own && !gone ? ' <button type="button" class="value-read' + (now === 'armed' ? ' armed' : '') + '" data-value-read="' + esc(x.source) + '" data-do="' + (own === 'off' ? 'resume' : 'stop') + '"' +
         (now === 'busy' ? ' aria-disabled="true"' : '') + '>' + esc(t(now === 'busy' ? 'val.track.busy' : label)) + '</button>' : '';

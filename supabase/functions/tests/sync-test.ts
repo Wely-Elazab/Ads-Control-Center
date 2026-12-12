@@ -18,7 +18,7 @@ import { ACCT_MAX, MAX_KEYS, acctOfStore, acctOfStoreOk, cleanAccountSettings, c
 import { amountsFinal, cleanAmounts, cleanDecisions, cleanOpen, decisionOk, handleEpisodes, moneyOf } from '../sync/episodes.ts';
 import { adOf, alertAdIds, cleanSync, counts, coveredOf, firstAction, goneBefore, handleValue, logDone, neededTo, newProblems, notifyProblems, ownerOf, recordAccount, settingsSnap, updateOf, valueOn, type RecordInput, type StoredDay, type ValueEngine, type ValueLib, type VAction, type VAd, type VDay, type VProblem } from '../sync/value.ts';
 import { handle } from '../sync/handler.ts';
-import { activationMail, adminMail, handleJoin, joinReminders, VALUE3_CONSENT_FROM } from '../sync/join.ts';
+import { activationMail, adminMail, handleJoin, joinReminders, VALUE3_CONSENT_FROM, VALUE4_CONSENT_FROM } from '../sync/join.ts';
 import { TEAM, handleInvite, handleStores, inviteMail, newInviteToken, storeName, tokenHash } from '../sync/stores.ts';
 import { digestStoreFor, handleConnect, hasLink, linkAad, onlyStoreAccount, resetConnectForTests, setLinkLogin, setSleepForTests } from '../sync/connect.ts';
 import { META_REFRESH_MS, metaBatch, metaDead, metaPath, metaQuery, onlyStoreMetaAccount, scrub } from '../sync/metastore.ts';
@@ -555,6 +555,12 @@ Deno.test('رمز الدخول: نسخة الشروط اللي صفحة الدخ
     assertEquals(await call({ code: '123456', terms: VALUE3_CONSENT_FROM }), [200, true]);
     assertEquals(applies, [{ p_user: 'user-1', p_base: null, p_changes: { prefs: { valueAck3: true } }, p_goals: null, p_asked: false }]);
     applies.length = 0;
+    // نسخة ١٣ ديسمبر ٢٠٢٦ (القراءة اليومية لحسابات Google) أو أحدث: الاتنين مع بعض
+    for (const terms of [VALUE4_CONSENT_FROM, '2027-01-05']) {
+      assertEquals(await call({ code: '123456', terms }), [200, true]);
+      assertEquals(applies.map((a) => a.p_changes), [{ prefs: { valueAck3: true, valueAck4: true } }], terms);
+      applies.length = 0;
+    }
     for (const body of [{ code: '123456' }, { code: '123456', terms: '2026-11-26' }, { code: '123456', terms: 'x' + VALUE3_CONSENT_FROM }, { code: '123456', terms: 20261231 }]) {
       assertEquals(await call(body), [200, true], JSON.stringify(body));
     }
@@ -850,7 +856,7 @@ Deno.test('طلب الانضمام: الخادم هو الحاجز — التن�
     assertEquals(await send(good), [200, { ok: true }]);
     const r = s.reqs[0];
     assertEquals([r.email, r.name, r.store_url, r.fb_profile, r.platforms, r.google_email, r.snap_email, r.whatsapp, r.lang, r.consent_version, r.role],
-      ['sara@x.example', 'سارة ك', 'https://shop.example/a', 'https://www.facebook.com/sara.k', ['meta', 'google', 'snapchat'], null, null, '+966 50 123 4567', 'en', '2026-12-12', 'owner_self']);
+      ['sara@x.example', 'سارة ك', 'https://shop.example/a', 'https://www.facebook.com/sara.k', ['meta', 'google', 'snapchat'], null, null, '+966 50 123 4567', 'en', '2026-12-13', 'owner_self']);
     assertEquals(s.mails.map((m) => m.to), [['support@adscenter.online']], 'one notice to the owner');
     // نفس البريد تاني على طول: الطلب بيتحدّث (٢) من غير إشعار جديد (١٠ دقايق) — وبريد Google المحفوظ قبل ٢٩ نوفمبر بيتمسح
     s.reqs[0].google_email = 'old@x.example';
@@ -1070,10 +1076,19 @@ Deno.test('إعدادات المستخدم: موافقة نموذج الانضم
     stored = null; applies.length = 0;
     assertEquals(await get('new@x.example'), view({ valueAck2: true }));
     assertEquals(applies.length, 1);
-    // محفوظة قبل كده (النسختين وظهور ملاحظة التالتة): مفيش سؤال عن طلب الانضمام ولا كتابة
-    stored = { all: {}, prefs: { valueAck2: true, valueAck3: true, valueSeen3: true } }; asks.length = 0; applies.length = 0;
-    assertEquals(await get('a@x.example'), view({ valueAck2: true, valueAck3: true, valueSeen3: true }));
+    // محفوظة قبل كده (النسخ كلها وظهور ملاحظة التالتة): مفيش سؤال عن طلب الانضمام ولا كتابة
+    stored = { all: {}, prefs: { valueAck2: true, valueAck3: true, valueSeen3: true, valueAck4: true } }; asks.length = 0; applies.length = 0;
+    assertEquals(await get('a@x.example'), view({ valueAck2: true, valueAck3: true, valueSeen3: true, valueAck4: true }));
     assertEquals([asks.length, applies.length], [0, 0], 'already stored: nothing asked or written');
+    // من غير موافقة القراءة اليومية لـ Google (الرابعة — ١٣ ديسمبر ٢٠٢٦) وشروط انضمامه ١٢ ديسمبر: بنسأل ومفيش كتابة
+    version = VALUE3_CONSENT_FROM; stored = { all: {}, prefs: { valueAck2: true, valueAck3: true, valueSeen3: true } }; asks.length = 0; applies.length = 0;
+    assertEquals([await get('a@x.example'), asks.length, applies.length], [view({ valueAck2: true, valueAck3: true, valueSeen3: true }), 1, 0],
+      'terms of 12 December: no daily read of Google yet');
+    // انضم بشروط ١٣ ديسمبر: الرابعة بس اللي بتتضاف
+    version = VALUE4_CONSENT_FROM; applies.length = 0;
+    assertEquals(await get('a@x.example'), view({ valueAck2: true, valueAck3: true, valueSeen3: true, valueAck4: true }));
+    assertEquals(applies.map((a) => a.p_changes), [{ prefs: { valueAck4: true } }]);
+    version = '2026-11-26';
     // وافق على السياسة المحدّثة وهو بيدخل (الملاحظة لسه مظهرتش له) وشروط انضمامه أقدم: بنسأل ومفيش كتابة — الملاحظة بتظهر
     stored = { all: {}, prefs: { valueAck2: true, valueAck3: true } }; asks.length = 0; applies.length = 0;
     assertEquals([await get('a@x.example'), asks.length, applies.length], [view({ valueAck2: true, valueAck3: true }), 1, 0], 'agreed at sign-in: the notice still shows');
@@ -1084,6 +1099,10 @@ Deno.test('إعدادات المستخدم: موافقة نموذج الانضم
     version = '2026-12-12'; stored = null; applies.length = 0;
     assertEquals(await get('a@x.example'), view({ valueAck2: true, valueAck3: true, valueSeen3: true }));
     assertEquals(applies.map((a) => a.p_changes), [{ prefs: { valueAck2: true, valueAck3: true, valueSeen3: true } }]);
+    // وبشروط ١٣ ديسمبر (ومعاها القراءة اليومية لـ Google): الأربعة مرة واحدة
+    version = '2026-12-13'; stored = null; applies.length = 0;
+    assertEquals(await get('a@x.example'), view({ valueAck2: true, valueAck3: true, valueSeen3: true, valueAck4: true }));
+    assertEquals(applies.map((a) => a.p_changes), [{ prefs: { valueAck2: true, valueAck3: true, valueSeen3: true, valueAck4: true } }]);
     // ووافق قبلها وهو بيدخل: «ظهرت» بس اللي بتتضاف
     version = VALUE3_CONSENT_FROM; stored = { all: {}, prefs: { valueAck2: true, valueAck3: true } }; applies.length = 0;
     assertEquals(await get('a@x.example'), view({ valueAck2: true, valueAck3: true, valueSeen3: true }));
@@ -2682,6 +2701,12 @@ function valueWorld() {
       const m = /adaccounts\/([^/?]+)/.exec(url);
       return m ? json({ adaccounts: [{ adaccount: { id: decodeURIComponent(m[1]) } }] }) : json({}, 404);
     }
+    // Google (settings.ts googleAccount): الرمز لتطبيقنا وبصلاحية Google Ads، والحساب مفتوح لصاحبه
+    if (url.indexOf('oauth2.googleapis.com/tokeninfo') > -1) return json({ azp: '755601072390-jvljtdc8799o59fjffvtq43p70765jqn.apps.googleusercontent.com', scope: 'https://www.googleapis.com/auth/adwords' });
+    if (url.indexOf('googleads.googleapis.com/v24/customers/') > -1) {
+      const m = /customers\/(\d{10})\/googleAds:search/.exec(url);
+      return m ? json({ results: [{ customer: { id: m[1] } }] }) : json({}, 404);
+    }
     if (url.indexOf('/rest/v1/rpc/') > -1) {
       const fn = url.split('/rest/v1/rpc/')[1].split('?')[0], nowIso = new Date().toISOString();
       if (fn === 'vault_user_put') {
@@ -2862,8 +2887,16 @@ Deno.test('«ما حققته» على الخادم: قبل ما التسجيل �
     assertEquals(await Promise.all(['meta', 'snapchat', 'google'].map((p) => valueOn(VU, p))), [true, true, false], 'the notice was shown: Meta and Snapchat');
     w.prefs[VU] = { valueAck3: true };
     assertEquals(await Promise.all(['meta', 'google'].map((p) => valueOn(VU, p))), [true, true], 'agreed to the updated policy: every platform');
-    w.prefs[VU] = { valueAck3: true, valueSeen3: true, valueOff: true };
-    assertEquals(await Promise.all(['meta', 'google'].map((p) => valueOn(VU, p))), [false, false], 'stopped wins');
+    // القراءة اليومية لـ Google (١٣ ديسمبر ٢٠٢٦): محتاجة موافقة نسختها (valueAck4) — سجلها من فتح Ads Center بيفضل بالتالتة
+    assertEquals(await Promise.all([valueOn(VU, 'google', true), valueOn(VU, 'meta', true), valueOn(VU, 'snapchat', true)]), [false, true, true],
+      'the daily read of Google needs its own agreement');
+    w.prefs[VU] = { valueAck4: true };
+    assertEquals(await Promise.all([valueOn(VU, 'google', true), valueOn(VU, 'google'), valueOn(VU, 'meta'), valueOn(VU, 'meta', true)]), [true, true, true, true],
+      'agreed to the policy of 13 December: everything');
+    w.prefs[VU] = { valueSeen3: true, valueAck4: false };
+    assertEquals(await Promise.all([valueOn(VU, 'google', true), valueOn(VU, 'snapchat', true)]), [false, true], 'the notice alone is not an agreement for Google');
+    w.prefs[VU] = { valueAck3: true, valueAck4: true, valueSeen3: true, valueOff: true };
+    assertEquals(await Promise.all([valueOn(VU, 'meta'), valueOn(VU, 'google'), valueOn(VU, 'google', true)]), [false, false, false], 'stopped wins');
     delete w.prefs[VU];
     assertEquals(await valueOn(VU, 'meta'), false, 'no settings row');
     w.prefs[VU] = { valueAck2: true, valueSeen3: true };
@@ -3055,6 +3088,29 @@ Deno.test('«ما حققته» على الخادم: Snapchat بالنسخة ال
     of('snapchat').next_at = '2020-01-01T00:00:00.000Z';
     [s, res] = await valueCall(VU, 'value.sync', { ...snap, sealed: VSEALED, resume: true });
     assertEquals([res.track, res.tracked.own, of('snapchat').status, w.sealed.length, of('snapchat').next_at > '2026'], ['ok', 'ok', 'ok', 1, true], 'resumed by the user: read now');
+  } finally { restoreFetch(); }
+});
+// القراءة اليومية لـ Google (١٣ ديسمبر ٢٠٢٦ — بعد «Google في البريد»): نفس النسخة المقفولة زي Snapchat، بس بعد الموافقة على سياسة الخصوصية بنسختها
+// اللي فيها (valueAck4). قبلها سجله بيتحدّث من فتح Ads Center (الموافقة التالتة) ومفيش نسخة بتتحفظ
+Deno.test('«ما حققته» على الخادم: Google بالنسخة المقفولة بعد موافقة قراءته اليومية بس — قبلها السجل من غير متابعة ولا صلاحية، و«أوقف» بيمسحها لو الحساب مش في الملخص', async () => {
+  const w = valueWorld();
+  try {
+    const D = await valueDays(), G = '1234567890';
+    const goo = valueBase(D, { platform: 'google', accountId: G, platformToken: 'ya29.TOKEN_abcdefghijklmnopqrstuvwxyz', loginCustomerId: '9876543210', sealed: VSEALED });
+    w.prefs[VU] = { valueAck3: true };
+    let [s, res] = await valueCall(VU, 'value.sync', goo);
+    assertEquals([s, res.consent, res.track, w.accounts.length, w.sealedPuts, w.problems.filter((p) => p.platform === 'google').length], [200, true, 'skip', 0, 0, 1],
+      'agreed to the record only: the problems are recorded, no daily read and no stored copy');
+    w.prefs[VU] = { valueAck3: true, valueAck4: true };
+    [s, res] = await valueCall(VU, 'value.sync', { ...goo, sealed: undefined });
+    assertEquals([res.track, w.accounts.length, w.sealedPuts], ['failed', 0, 0], 'no sealed copy: not followed');
+    [s, res] = await valueCall(VU, 'value.sync', goo);
+    assertEquals([res.track, w.accounts.map((a) => [a.platform, a.account_id, a.status]), w.sealed.map((t) => [t.platform, t.account]), w.sealedPuts],
+      ['ok', [['google', G, 'ok']], [['google', G]], 1]);
+    [s, res] = await valueCall(VU, 'value.sync', goo);
+    assertEquals([res.track, w.sealedPuts], ['ok', 1], 'kept within a day: not stored again');
+    [s] = await valueCall(VU, 'value.untrack', { platform: 'google', accountId: G });
+    assertEquals([s, w.accounts[0].status, w.sealed.length], [200, 'off', 0], 'not in the email summary: the copy is deleted');
   } finally { restoreFetch(); }
 });
 Deno.test('«ما حققته» على الخادم: «أوقف» أو فصل المنصة وطلب التسجيل شغّال = القراءة اليومية مبترجعش والصلاحية اللي لسه اتحفظت بتتمسح، وجهازين في نفس اللحظة = متابعة واحدة', async () => {
@@ -5220,8 +5276,12 @@ async function googleWorld() {
   // الصلاحية الشخصية (١٢ ديسمبر ٢٠٢٦): personal = فيه نسخة محفوظة؛ personalExpired = عدّى ٦٠ يوم من آخر فتح للأداة؛ personalSoon = فاضلها يومين؛
   // personalAuth = Google رفضت مفتاح التجديد (الـ Worker: AUTH)؛ personalDown = الـ Worker أو Google واقعة وقت التجديد (٥٠٢)
   // vaultDown = قاعدة البيانات وقعت وقت قراءة النسخة
+  // «ما حققته» (١٣ ديسمبر ٢٠٢٦): valueClaims = حجز القراءة اليومية بالترتيب (صفوف value_accounts زي ما value_claim بترجّعها)، وanswer = رد دالة Google
+  // لطلب بعينه قبل الردود العادية (سجل التعديلات action=changes وأيام الإعلانات action=daily) — null = الرد العادي
   const ctl: { hidden?: boolean; diagFail?: boolean; list?: 'errors' | 'inactive'; adsErr?: string; workerAuth?: boolean; broken?: boolean; periodOff?: boolean; orders?: string;
-    personal?: boolean; personalExpired?: boolean; personalSoon?: boolean; personalAuth?: boolean; personalDown?: boolean; vaultDown?: boolean } = {};
+    personal?: boolean; personalExpired?: boolean; personalSoon?: boolean; personalAuth?: boolean; personalDown?: boolean; vaultDown?: boolean; valueClaims?: Row[];
+    answer?: (endpoint: string, p: Row) => { status: number; data: unknown } | null; payload?: Row } = {};
+  const sealedDeletes: Row[] = [];
   const eng = await engineFiles(), first = await seal(G_SEALED_1, sealedAad(RUN_U, 'google', G_ACC));
   // النسخة المحفوظة: vault_sealed_rotate بيبدّلها زي قاعدة البيانات الحقيقية، فالفحص الجاي بياخد الجديدة
   let stored = { ct: first.ct, iv: first.iv };
@@ -5235,10 +5295,14 @@ async function googleWorld() {
     },
     vault_sealed_rotate: (x) => { rotations.push(x); stored = { ct: x.p_cipher, iv: x.p_iv }; return null; },
     vault_sealed_mark_error: (x) => { vaultErrors.push(x.p_error); return null; },
+    vault_sealed_delete: (x) => { sealedDeletes.push(x); return null; },
+    value_claim: () => { const a = (ctl.valueClaims || []).shift(); return a ? [a] : []; },
     beat: () => null
   }, seen);
   // ردود Google Ads نفسها (دوال الأداة) — واحدة للمصدرين: ربط المتجر (store-fetch) والصلاحية الشخصية (digest-fetch). null = طلب مش متوقع
   const googleAnswer = (endpoint: string, p: Row): { status: number; data: unknown } | null => {
+    const own = ctl.answer ? ctl.answer(endpoint, p) : null;
+    if (own) return own;
     if (endpoint === 'google-list-accounts') {
       // توقيت الحساب على Google غير توقيت المستخدم في الملخص (الكويت = نفس فرق الرياض): الطلبات بتوقيت الحساب
       const mine = [{ id: G_ACC, name: 'G Store', currency: 'SAR', timeZone: 'Asia/Kuwait', loginCustomerId: G_MCC }];
@@ -5253,7 +5317,7 @@ async function googleWorld() {
       return { status: 200, data: googleRunPayload({ periodMetrics: [sum('g1', 700, 35), sum('g2', 700, 35), sum('gw', 320, 0)],
         period: { since: ctl.periodOff ? RUN_KEYS[0] : p.period.since, until: p.period.until }, ...(ctl.orders ? { orders: ctl.orders } : {}) }) };
     }
-    if (endpoint === 'google-ads-fetch') return { status: 200, data: googleRunPayload(ctl.orders ? { orders: ctl.orders } : {}) };
+    if (endpoint === 'google-ads-fetch' && !p.action) return { status: 200, data: googleRunPayload({ ...(ctl.orders ? { orders: ctl.orders } : {}), ...(ctl.payload || {}) }) };
     return null;
   };
   // الطلب بالمختصر: الدالة والحساب ورقم المدير والفترة والتوقيت (والتقرير بنطاقاته — daily نطاقات DX.spans زي js/google.js loadGoogleDiagnosis،
@@ -5261,7 +5325,7 @@ async function googleWorld() {
   const said = (endpoint: string, p: Row) => {
     const spans = (v: unknown) => Array.isArray(v) ? v.map((x: any) => x.since + '..' + x.until).join(',') : 'not-a-list';
     return endpoint + ' customer=' + (p.customerId || '-') + ' login=' + (p.loginCustomerId || '-') + (p.period ? ' period=' + (p.period.preset || '') : '') +
-      (p.clientTz ? ' tz=' + p.clientTz : '') + (endpoint === 'google-diagnosis' ? ' daily=' + spans(p.daily) + ' windows=' + spans(p.windows) : '');
+      (p.action ? ' action=' + p.action : '') + (p.clientTz ? ' tz=' + p.clientTz : '') + (endpoint === 'google-diagnosis' ? ' daily=' + spans(p.daily) + ' windows=' + spans(p.windows) : '');
   };
   Deno.env.set('RESEND_API_KEY', 'test-resend-key');
   stubFetch((url, init) => {
@@ -5296,7 +5360,7 @@ async function googleWorld() {
     Object.assign(st.user_digest_accounts[0], { claimed_until: new Date(Date.now() + 180000).toISOString() }, need ? { need_summary: need } : {});
     claims.push(claimRow(st.user_digest_accounts[0], urgent));
   };
-  return { st, seen, mails, errs, ctl, claim, rotations, vaultErrors };
+  return { st, seen, mails, errs, ctl, claim, rotations, vaultErrors, sealedDeletes };
 }
 async function withGoogleWorld(fn: (w: Awaited<ReturnType<typeof googleWorld>>) => Promise<void>) {
   const undo = fixedClock(RUN_NOW), realErr = console.error;
@@ -5596,6 +5660,192 @@ Deno.test('المُشغّل لحساب Google — «ما حققته»: الفح�
       'the first day without conversions, in the store\'s record, in the account\'s own time zone');
     assertEquals(w.st.value_problem_days.filter((d) => d.day >= RUN_KEYS[3]).map((d) => [d.day, d.spend, d.loss]),
       [[RUN_KEYS[3], 100, 100], [RUN_KEYS[4], 100, 100], [RUN_KEYS[5], 100, 100], [RUN_KEYS[6], 20, 20]]);
+  });
+});
+// «ما حققته»: القراءة اليومية لحساب Google (١٣ ديسمبر ٢٠٢٦ — زي Snapchat): بالنسخة الشخصية عن طريق الـ Worker ورقم المدير من قائمة صاحبها، وسجل
+// التعديلات من يوم أقدم مشكلة لسه محتاجاه بتوقيت الحساب، وبدايته = sinceAt (اللحظة اللي السجل بيبدأ منها فعلاً)
+Deno.test('المُشغّل — «ما حققته» القراءة اليومية لحساب Google: بالنسخة الشخصية من غير البريد، وإيقاف الإعلان من سجل التعديلات = «عولجت»، وسجل ناقص أو Worker قديم = مفيش حكم', async () => {
+  await withGoogleWorld(async (w) => {
+    w.st.store_connections = [];
+    w.st.user_digest_accounts = [];
+    w.ctl.personal = true;
+    Object.assign(w.st, { value_problems: [] as Row[], value_problem_days: [] as Row[],
+      value_accounts: [{ user_id: RUN_U, platform: 'google', account_id: G_ACC, store_id: null, tz: 'Asia/Riyadh', read_on: null, status: 'ok' }] });
+    w.st.user_settings[0].settings.prefs = { valueAck3: true, valueAck4: true };
+    const row = () => ({ user_id: RUN_U, platform: 'google', account_id: G_ACC, store_id: null, tz: 'Asia/Riyadh', read_on: null });
+    const asks: Row[] = [];
+    let log: Row | null = null;
+    w.ctl.answer = (endpoint, p) => {
+      if (endpoint !== 'google-ads-fetch' || p.action !== 'changes') return null;
+      asks.push({ since: p.since, tz: p.timeZone, login: p.loginCustomerId });
+      return log ? { status: 200, data: log } : null;
+    };
+    w.ctl.valueClaims = [row()];
+    const r1 = await runAll('runner-key');
+    assertEquals([r1.value, w.errs], [{ 'google:ok': 1 }, []], 'read 1');
+    assertEquals(w.seen.filter((x) => x.indexOf('personal ') === 0), [
+      'personal google-list-accounts customer=- login=- key=true user=true platform=google sealed=' + G_SEALED_1,
+      'personal google-ads-fetch customer=' + G_ACC + ' login=' + G_MCC + ' period=last7 tz=Asia/Kuwait key=true user=true platform=google sealed=' + G_SEALED_2],
+      'the list (the manager account), then the week — no edit log asked with no live problem');
+    const p = w.st.value_problems;
+    assertEquals(p.map((x) => [x.store_id, x.platform, x.ad_id, x.adset_id, x.campaign_id, x.kind, x.started_on, x.alert_source, x.tz]),
+      [[RUN_STORE, 'google', 'gw', 'ag1', 'gc1', 'no_result', RUN_KEYS[3], 'server', 'Asia/Kuwait']]);
+    const acct = w.st.value_accounts[0];
+    assertEquals([acct.status, acct.read_on, acct.tz, acct.store_id, acct.claimed_until], ['ok', RUN_KEYS[6], 'Asia/Kuwait', RUN_STORE, null]);
+    assertEquals(w.rotations.length, 1, 'the fresh copy is stored once');
+    // ٢) قراءة تانية: الإعلان اتوقف بعد التنبيه (١٠:٣٠ بتوقيت الكويت)، والسجل من يوم التنبيه بتوقيت الحساب. تصرّف بنوع مش معروف بيتشال
+    fixedClock('2026-11-18T08:03:00.000Z');
+    log = { changes: [{ kind: 'pause', level: 'ad', id: 'gw', time: '2026-11-18T10:30:00+03:00' }, { kind: 'Pause!', level: 'ad', id: 'gw', time: '2026-11-18T10:10:00+03:00' }],
+      since: RUN_KEYS[6], sinceAt: RUN_KEYS[6] + 'T00:00:00+03:00', complete: true };
+    w.ctl.valueClaims = [row()];
+    const r2 = await runAll('runner-key');
+    assertEquals([r2.value, w.errs, asks], [{ 'google:ok': 1 }, [], [{ since: RUN_KEYS[6], tz: 'Asia/Kuwait', login: G_MCC }]], 'read 2');
+    assertEquals([p[0].status, p[0].handled_at, p[0].action_kind, p[0].action_level], ['handled', '2026-11-18T07:30:00.000Z', 'pause', 'ad']);
+    // ٣) السجل اتملا (complete: false) أو الـ Worker لسه قبل التحديث (من غير sinceAt) = مش معروف: مفيش حكم بتصرّف ولا بنهاية
+    p.push({ ...p[0], id: 900, ad_id: 'g2', status: 'open', handled_at: null, action_kind: null, action_level: null });
+    for (const [bad, why] of [[{ ...log, complete: false }, 'the log hit its limit'], [{ changes: log.changes, since: RUN_KEYS[6], complete: true }, 'an old Worker']] as [Row, string][]) {
+      log = { ...bad, changes: [{ kind: 'pause', level: 'ad', id: 'g2', time: '2026-11-18T10:40:00+03:00' }] };
+      w.ctl.valueClaims = [row()];
+      await runAll('runner-key');
+      assertEquals([p[1].status, p[1].handled_at, p[1].ended_on], ['open', null, null], why + ': no end and no action judged');
+    }
+    // ٤) مشكلة اتنبّه لها ١:٣٠ الفجر بتوقيت الكويت (لسه امبارح بتوقيت جرينتش): السجل بيبدأ من منتصف ليل الحساب فبيغطيها — من منتصف ليل جرينتش
+    // كان هيبدأ بعدها بساعة ونص فمكانش هيبقى معروف
+    p.push({ ...p[0], id: 901, ad_id: 'g3', status: 'open', handled_at: null, action_kind: null, action_level: null, alerted_at: '2026-11-17T22:30:00.000Z', log_until: null });
+    log = { changes: [{ kind: 'pause', level: 'ad', id: 'g3', time: '2026-11-18T10:40:00+03:00' }], since: RUN_KEYS[6], sinceAt: RUN_KEYS[6] + 'T00:00:00+03:00', complete: true };
+    asks.length = 0;
+    w.ctl.valueClaims = [row()];
+    await runAll('runner-key');
+    assertEquals([asks.map((x) => x.since), p[2].status, p[2].handled_at, p[2].action_kind], [[RUN_KEYS[6]], 'handled', '2026-11-18T07:40:00.000Z', 'pause'],
+      'an alert in the account\'s first hours of the day: the log covers it');
+    assertEquals(w.errs, []);
+  });
+});
+// أيام Google الأقدم (١٣ ديسمبر ٢٠٢٦): بتعريف كروت الحساب — «الأقرب للمتجر» (ومش أكبر من رقم المنصة) لو الكروت عليه، ورقم المنصة لو مش عليه أو المفتاح
+// اللي Google مصنّفش تحويلاته في الأيام دي، ونوع الطلب من الكروت، وحملات PMax برقم الحملة
+Deno.test('المُشغّل — «ما حققته» القراءة اليومية لحساب Google: الأيام الأقدم بتعريف الكروت («الأقرب للمتجر» أو رقم المنصة)، والمفتاح اللي Google مصنّفش تحويلاته برقم المنصة، وPMax برقم الحملة، وWorker قديم أو طلب فشل = الأيام زي ما هي', async () => {
+  await withGoogleWorld(async (w) => {
+    w.st.store_connections = [];
+    w.st.user_digest_accounts = [];
+    w.ctl.personal = true;
+    w.ctl.orders = 'purchase-primary';
+    w.st.user_settings[0].settings.prefs = { valueAck3: true, valueAck4: true };
+    const M = 1000000, n = (v: number) => RUN_KEYS.map(() => v);
+    const rows = (id: string, spend: number[], buys: number[]) => RUN_KEYS.map((k, i) => ({ segments: { date: k }, adGroup: { id: 'ag1' }, adGroupAd: { ad: { id } },
+      metrics: { costMicros: String(spend[i] * M), conversions: buys[i], conversionsValue: buys[i] * 60, clicks: 40 } }));
+    // الإعلان المهدر من غير ولا طلب طول الأسبوع (مشكلته بدأت قبل الكروت)، وحملة PMax زيه
+    const metrics = [...rows('g1', n(100), n(5)), ...rows('g2', n(100), n(5)), ...rows('gw', n(50), n(0))];
+    const pmax = RUN_KEYS.map((k) => ({ campaign: { id: '777', name: 'PMax camp', status: 'ENABLED', advertisingChannelType: 'PERFORMANCE_MAX' }, segments: { date: k },
+      metrics: { costMicros: String(50 * M), conversions: 0, conversionsValue: 0 } }));
+    const P = (id: number, ad: string, adset: string | null, camp: string): Row => ({ id, store_id: RUN_STORE, user_id: RUN_U, platform: 'google', account_id: G_ACC, ad_id: ad,
+      ad_name: 'G ' + ad, adset_id: adset, campaign_id: camp, campaign_name: 'G camp', ad_type: 'sales', kind: 'no_result', status: 'open', tz: 'Asia/Kuwait', currency: 'SAR',
+      settings: {}, started_on: '2026-10-20', detected_at: '2026-11-10T08:00:00.000Z', alerted_at: '2026-11-10T08:00:00.000Z', alert_source: 'app', ...VALUE_ROW,
+      seen_on: '2026-11-17', legacy: false, log_until: '2026-11-17T08:00:00.000Z' });
+    const keys = (a: string, b: string) => { const out: string[] = []; for (let d = Date.parse(a + 'T00:00:00Z'); d <= Date.parse(b + 'T00:00:00Z'); d += 86400000) out.push(new Date(d).toISOString().slice(0, 10)); return out; };
+    // صرف ٥٠ كل يوم من ١٦ أكتوبر؛ Google بيقول طلبين يوم ١٦ وطلب ونص يوم ١٧، و«الأقرب للمتجر» طلب واحد يوم ١٦ بس
+    const plat = (k: string) => ({ spend: k >= '2026-10-16' ? 50 : 0, results: k === '2026-10-16' ? 2 : k === '2026-10-17' ? 1.5 : 0, sales: k === '2026-10-16' ? 300 : k === '2026-10-17' ? 200 : 0 });
+    const shop = (k: string) => ({ results: k === '2026-10-16' ? 1 : 0, sales: k === '2026-10-16' ? 100 : 0 });
+    const asked: unknown[] = [], logFrom: unknown[] = [];
+    let mode = 'ok';
+    w.ctl.answer = (endpoint, p) => {
+      if (endpoint !== 'google-ads-fetch' || !p.action) return null;
+      if (p.action === 'changes') { logFrom.push(p.since); return { status: 200, data: { changes: [], since: p.since, sinceAt: p.since + 'T00:00:00+03:00', complete: true } }; }
+      asked.push([p.since, p.until, p.adKeys, p.campaignIds, p.orders]);
+      if (mode === 'fail') return { status: 502, data: { error: 'down' } };
+      const all = (f: (k: string) => Row) => Object.fromEntries(keys(p.since, p.until).map((k) => [k, f(k)]));
+      const daily: Row = {}, store: Row = {};
+      (p.adKeys as string[]).concat(p.campaignIds as string[]).forEach((k) => { daily[k] = all(plat); store[k] = all(shop); });
+      return { status: 200, data: mode === 'old' ? { daily } : { daily, store: mode === 'nostore' ? null : store, gaps: mode === 'gap' ? ['ag1-gw'] : [] } };
+    };
+    const day = (id: number, k: string) => w.st.value_problem_days.filter((d) => d.problem_id === id && d.day === k).map((d) => [d.spend, d.results, d.sales]);
+    let first: Row = {};
+    const read = async (m: string, payload: Row) => {
+      mode = m; asked.length = 0;
+      Object.assign(w.st, { value_problems: [{ ...P(1, 'gw', 'ag1', 'gc1'), ...first }, P(2, 'deleted', 'ag1', 'gc1'), P(3, '777', null, '777')], value_problem_days: [] as Row[],
+        value_accounts: [{ user_id: RUN_U, platform: 'google', account_id: G_ACC, store_id: null, tz: 'Asia/Kuwait', read_on: null, status: 'ok' }] });
+      w.ctl.payload = { metrics, pmax, ...payload };
+      w.ctl.valueClaims = [{ user_id: RUN_U, platform: 'google', account_id: G_ACC, store_id: null, tz: 'Asia/Kuwait', read_on: null }];
+      const r = await runAll('runner-key');
+      // نافذة الكروت ٨ خانات (٧ أيام مكتملة والنهارده — core.js last7Days): من ١١ نوفمبر، فالأيام الأقدم لحد ١٠
+      const ps = w.st.value_problems, older = (id: number) => w.st.value_problem_days.filter((d) => d.problem_id === id && d.day < '2026-11-11').length;
+      return [r.value, asked.length, ps[0].started_on, ps[2].started_on, older(1), older(2), older(3)];
+    };
+    const ok = { 'google:ok': 1 }, shopCards = { storeMetrics: metrics, storePmax: pmax };
+    assertEquals(await read('old', {}), [ok, 1, '2026-10-20', '2026-10-20', 0, 0, 0], 'the Worker is not updated yet (no store field): no older days');
+    assertEquals(logFrom, ['2026-11-17'], 'the edit log from the last review of the log (log_until), not from the old alert');
+    assertEquals(await read('fail', {}), [ok, 1, '2026-10-20', '2026-10-20', 0, 0, 0], 'the request failed: the days as they are');
+    // الكروت على رقم المنصة (استعلام «الأقرب للمتجر» فشل في الأسبوع): الأيام برقم المنصة، والطلبات أعداد صحيحة (٢ + ١٫٥ = ٤ زي الكارت)
+    assertEquals([await read('ok', {}), asked], [[ok, 1, '2026-10-18', '2026-10-18', 27, 0, 27],
+      [['2026-10-10', '2026-11-10', ['ag1-gw'], ['777'], 'purchase-primary']]], 'one request for both kinds, with the cards\' order kind; a deleted ad is not guessed');
+    assertEquals([day(1, '2026-10-16'), day(1, '2026-10-17'), day(3, '2026-10-17')], [[[50, 2, 300]], [[50, 2, 200]], [[50, 2, 200]]]);
+    assertEquals((await read('nostore', {})).slice(2, 4), ['2026-10-18', '2026-10-18'], 'the cards do not use the store numbers: their failure does not matter');
+    // الكروت على «الأقرب للمتجر»: أيامها كمان، ومش أكبر من رقم المنصة في أي يوم — فالبداية يوم ١٧
+    assertEquals(await read('ok', shopCards), [ok, 1, '2026-10-17', '2026-10-17', 28, 0, 28]);
+    assertEquals([day(1, '2026-10-16'), day(1, '2026-10-17')], [[[50, 1, 100]], [[50, 0, 0]]]);
+    assertEquals((await read('gap', shopCards)).slice(2, 4), ['2026-10-18', '2026-10-17'], 'the key Google did not classify: its platform numbers, the others stay on the store basis');
+    // الإعلانات وحملات PMax كل واحدة على أساسها: «الأقرب للمتجر» للإعلانات فشل في الأسبوع والحملات لأ — والعكس
+    assertEquals((await read('ok', { storePmax: pmax })).slice(2, 4), ['2026-10-18', '2026-10-17'], 'the ads on the platform numbers, PMax on the store basis');
+    assertEquals((await read('ok', { storeMetrics: metrics })).slice(2, 4), ['2026-10-17', '2026-10-18'], 'and the other way round');
+    assertEquals(await read('nostore', shopCards), [ok, 1, '2026-10-20', '2026-10-20', 0, 0, 0], 'the store numbers failed while the cards use them: all or nothing');
+    // مشكلة قديمة (legacy — أيامها لحد ١٢٠ يوم): الطلب على دفعتين ورا بعض (٩٠ يوم بالكتير في الطلب — حد الـ Worker ٩٣)، من غير يوم مكرر
+    first = { legacy: true, started_on: '2026-07-01' };
+    const long = await read('ok', {}), d1 = w.st.value_problem_days.filter((d) => d.problem_id === 1).map((d) => d.day);
+    first = {};
+    assertEquals([long[0], asked.map((x) => (x as unknown[]).slice(0, 2)), d1.length === new Set(d1).size], [ok, [['2026-07-21', '2026-10-18'], ['2026-10-19', '2026-11-10']], true],
+      'a legacy problem: two requests back to back, no day twice — ' + JSON.stringify(long));
+    assertEquals(w.errs, []);
+  });
+});
+// الوصول والموافقة في القراءة اليومية لـ Google: من غير موافقة قراءته اليومية (valueAck4) المتابعة بتتشال، والنسخة بتفضل لو الملخص محتاجها
+Deno.test('المُشغّل — «ما حققته» القراءة اليومية لحساب Google: من غير موافقة قراءته اليومية = المتابعة بتتشال (والنسخة بتفضل للملخص)، والنسخة ناقصة أو منتهية أو مرفوضة = «الوصول ضاع»، ومقفول على Google Ads = بكرة، والعطل = بعد ساعة', async () => {
+  await withGoogleWorld(async (w) => {
+    w.st.store_connections = [];
+    w.ctl.personal = true;
+    const read = async (prefs: Row) => {
+      w.st.user_settings[0].settings.prefs = prefs;
+      Object.assign(w.st, { value_problems: [] as Row[], value_problem_days: [] as Row[],
+        value_accounts: [{ user_id: RUN_U, platform: 'google', account_id: G_ACC, store_id: null, tz: 'Asia/Kuwait', read_on: null, status: 'ok', error: null }] });
+      w.ctl.valueClaims = [{ user_id: RUN_U, platform: 'google', account_id: G_ACC, store_id: null, tz: 'Asia/Kuwait', read_on: null }];
+      const r = await runAll('runner-key'), a = w.st.value_accounts[0];
+      return [r.value, a ? [a.status, a.error] : null];
+    };
+    // ١) موافقة السجل بس (التالتة): مفيش قراءة يومية — المتابعة بتتشال، والنسخة بتفضل لأن الحساب في الملخص
+    assertEquals(await read({ valueAck3: true }), [{ 'google:consent': 1 }, null]);
+    assertEquals(w.sealedDeletes, [], 'still in the email summary: the copy stays');
+    w.st.user_digest_accounts = [];
+    assertEquals(await read({ valueAck3: true, valueSeen3: true }), [{ 'google:consent': 1 }, null], 'the notice is not an agreement for Google');
+    assertEquals(w.sealedDeletes.map((x) => [x.p_user, x.p_platform, x.p_account]), [[RUN_U, 'google', G_ACC]], 'not in the summary: the copy is deleted');
+    const yes = { valueAck3: true, valueAck4: true }, n0 = w.seen.length;
+    // ٢) مفيش نسخة، أو عدّى عليها ٦٠ يوم: «الوصول ضاع» من غير ما نطلب حاجة من Google
+    w.ctl.personal = false;
+    assertEquals(await read(yes), [{ 'google:lost': 1 }, ['lost', 'no stored access']]);
+    w.ctl.personal = true; w.ctl.personalExpired = true;
+    assertEquals(await read(yes), [{ 'google:lost': 1 }, ['lost', 'no stored access']]);
+    w.ctl.personalExpired = false;
+    assertEquals(w.seen.slice(n0).filter((x) => x.indexOf('personal ') === 0), [], 'nothing asked from Google');
+    // ٣) Google رفضت مفتاح التجديد، أو الحساب مبقاش ظاهر لصاحبها، أو الإعلانات رجعت ٤٠٣: «الوصول ضاع» والسبب على النسخة
+    for (const flip of [() => { w.ctl.personalAuth = !w.ctl.personalAuth; }, () => { w.ctl.hidden = !w.ctl.hidden; }, () => { w.ctl.adsErr = w.ctl.adsErr ? undefined : 'PERMISSION_DENIED'; }]) {
+      flip();
+      assertEquals(await read(yes), [{ 'google:lost': 1 }, ['lost', 'google rejected stored access']]);
+      flip();
+    }
+    assertEquals(w.vaultErrors, ['google rejected stored access', 'google rejected stored access', 'google rejected stored access']);
+    // ٤) الحساب مقفول على Google Ads (CUSTOMER_NOT_ENABLED — في القائمة أو من الإعلانات): بكرة تاني من غير «الوصول ضاع»
+    for (const flip of [() => { w.ctl.list = w.ctl.list ? undefined : 'inactive'; }, () => { w.ctl.adsErr = w.ctl.adsErr ? undefined : 'CUSTOMER_NOT_ENABLED'; }]) {
+      flip();
+      assertEquals(await read(yes), [{ 'google:inactive': 1 }, ['ok', 'account not enabled']]);
+      assertEquals(w.st.value_accounts[0].next_at, '2026-11-18T22:05:00.000Z', 'the next read: 1 am tomorrow in the account time zone');
+      flip();
+    }
+    // ٥) جزء من القائمة فشل عند Google، أو الـ Worker واقع: بعد ساعة
+    w.ctl.list = 'errors';
+    assertEquals(await read(yes), [{ 'google:retry': 1 }, ['ok', null]]);
+    w.ctl.list = undefined; w.ctl.personalDown = true;
+    assertEquals(await read(yes), [{ 'google:retry': 1 }, ['ok', null]]);
+    assertEquals(w.st.value_accounts[0].next_at, '2026-11-18T08:05:00.000Z', 'an hour later');
+    w.ctl.personalDown = false;
+    assertEquals(await read(yes), [{ 'google:ok': 1 }, ['ok', null]]);
+    assertEquals(w.errs, []);
   });
 });
 Deno.test('المُشغّل: إعدادات الحساب من متجر صفه في الملخص — digest_claim مبيرجّعش store_id فالمُشغّل بيقراه (من غيره كان بياخد إعدادات المتجر اللي بيملكه)', async () => {
@@ -6665,6 +6915,9 @@ Deno.test('تفضيلات المستخدم: العملة كود أو null، وا
     'the notice was shown: true only');
   // التسجيل الواقف بيرجع من هنا بس — إيقافه من value.stop (بيمسح الصلاحيات معاه)
   assertEquals([cleanPrefs({ valueOff: true }), cleanPrefs({ valueAck3: true, valueOff: false })], [null, { valueAck3: true, valueOff: false }]);
+  // والرابعة (١٣ ديسمبر ٢٠٢٦ — القراءة اليومية لـ Google، «شغّله من جديد» بيبعتها): true بس
+  assertEquals([cleanPrefs({ valueAck3: true, valueAck4: true, valueOff: false }), cleanPrefs({ valueAck4: 'yes' }), cleanPrefs({ valueAck4: false })],
+    [{ valueAck3: true, valueAck4: true, valueOff: false }, null, null]);
   assertEquals(cleanUserWrite({ changes: { prefs: { valueAck2: true } } }), { base: null, changes: { prefs: { valueAck2: true } }, goals: null, asked: false });
   assertEquals(cleanUserWrite({ changes: { prefs: { currency: 'XX' } } }), null, 'bad prefs refuse the whole request');
   assertEquals(cleanUserWrite({ base: { all: { roasTarget: 5 }, acct: { 'meta:act_1': { roasTarget: 3 } } } }),

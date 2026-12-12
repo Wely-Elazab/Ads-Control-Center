@@ -1415,13 +1415,26 @@
       });
     });
     testAsync('السيرفر — Google: action=changes (آخر ٣٠ يوم ومن غير بريد صاحب التعديل) وaction=daily (إعلانات وحملات محددة، ٩٣ يوم بالكتير)', function () {
-      var realFetch = window.fetch, hadProcess = 'process' in window, prevProcess = window.process, queries = [];
+      var realFetch = window.fetch, hadProcess = 'process' in window, prevProcess = window.process, queries = [], storeDown = false;
       window.process = { env: { GOOGLE_CLIENT_ID: 'cid' } };
       var rows = function (results) { return json([{ results: results }]); };
       window.fetch = function (url, opts) {
         if (String(url).indexOf('tokeninfo') > -1) return json({ aud: 'cid', scope: 'https://www.googleapis.com/auth/adwords' });
         var q = JSON.parse(opts.body).query;
         queries.push(q);
+        // «الأقرب للمتجر» يوم بيوم (١٢ ديسمبر ٢٠٢٦ — القراءة اليومية لـ«ما حققته»): التحويلات مقسّمة بالنوع والمدة. 22-33: نص بالنقرة (محسوب) ونص بالظهور
+        // (مصنّف ومش محسوب)، و99-33 مش مطلوب، والحملة 55 من غير تصنيف (UNKNOWN). storeDown = الاستعلام وقع
+        if (q.indexOf('conversion_attribution_event_type') > -1) {
+          // استعلام الحملات بس اللي بيقع: الاتنين لازم ينجحوا (من غير الحملات أيامها كانت هتتحسب برقم المنصة والكارت بـ«الأقرب للمتجر»)
+          if (storeDown && /FROM campaign/.test(q)) return Promise.reject(new Error('store query down'));
+          var at = function (date, type) { return { date: date, conversionAttributionEventType: type, conversionLagBucket: type === 'UNKNOWN' ? 'UNKNOWN' : 'LESS_THAN_ONE_DAY', conversionActionCategory: 'PURCHASE' }; };
+          if (/FROM ad_group_ad/.test(q)) {
+            return rows([{ adGroup: { id: '22' }, adGroupAd: { ad: { id: '33' } }, segments: at('2026-11-18', 'INTERACTION'), metrics: { conversions: 0.5, allConversions: 1.5, conversionsValue: 20, allConversionsValue: 60 } },
+              { adGroup: { id: '22' }, adGroupAd: { ad: { id: '33' } }, segments: at('2026-11-18', 'IMPRESSION'), metrics: { conversions: 0.5, allConversions: 0.5, conversionsValue: 20, allConversionsValue: 20 } },
+              { adGroup: { id: '99' }, adGroupAd: { ad: { id: '33' } }, segments: at('2026-11-18', 'INTERACTION'), metrics: { conversions: 3, allConversions: 3, conversionsValue: 99, allConversionsValue: 99 } }]);
+          }
+          return rows([{ campaign: { id: '55' }, segments: at('2026-11-19', 'UNKNOWN'), metrics: { conversions: 1, allConversions: 1, conversionsValue: 70, allConversionsValue: 70 } }]);
+        }
         if (/FROM change_event/.test(q)) {
           return rows([{ changeEvent: { changeDateTime: '2026-11-20 10:00:00', changeResourceType: 'AD_GROUP_AD', resourceChangeOperation: 'UPDATE',
             changeResourceName: 'customers/1/adGroupAds/22~33', changedFields: 'status', newResource: { adGroupAd: { status: 'PAUSED' } } } }]);
@@ -1436,7 +1449,7 @@
         }
         if (/FROM ad_group_ad/.test(q)) {
           return rows([{ adGroup: { id: '22' }, adGroupAd: { ad: { id: '33' } }, segments: { date: '2026-11-18' }, metrics: { costMicros: '12500000', conversions: 1, conversionsValue: 40 } },
-            { adGroup: { id: '99' }, adGroupAd: { ad: { id: '33' } }, segments: { date: '2026-11-18' }, metrics: { costMicros: '99000000' } }]);
+            { adGroup: { id: '99' }, adGroupAd: { ad: { id: '33' } }, segments: { date: '2026-11-18' }, metrics: { costMicros: '99000000', conversions: 5 } }]);
         }
         if (/FROM campaign/.test(q)) return rows([{ campaign: { id: '55' }, segments: { date: '2026-11-19' }, metrics: { costMicros: '7000000', conversions: 0, conversionsValue: 0 } }]);
         return rows([]);
@@ -1455,11 +1468,15 @@
         ok(q.indexOf("change_event.change_date_time >= '" + floor + "'") > -1 && q.indexOf("change_event.change_date_time <= '" + shiftKey(today, 1) + "'") > -1 && /LIMIT 10000$/.test(q), q);
         ok(q.indexOf('user_email') < 0, 'no editor e-mail asked');
         eq(queries.length, 1, 'only the change log — none of the big queries');
-        eq([r.code, r.out.since, r.out.complete, r.out.changes], [200, floor, true, [{ kind: 'pause', level: 'ad', id: '33', time: '2026-11-20T10:00:00+03:00' }]], 'not older than 30 days');
+        eq([r.code, r.out.since, r.out.sinceAt, r.out.complete, r.out.changes], [200, floor, floor + 'T00:00:00+03:00', true, [{ kind: 'pause', level: 'ad', id: '33', time: '2026-11-20T10:00:00+03:00' }]],
+          'not older than 30 days; the moment the log starts, in the account time zone');
         queries.length = 0;
         return call({ action: 'daily', since: '2026-11-18', until: '2026-11-19', adKeys: ['22-33', 'bad', 5], campaignIds: ['55', 'x'] });
       }).then(function (r) {
         eq(r.out.daily, { '22-33': { '2026-11-18': { spend: 12.5, results: 1, sales: 40 } }, '55': { '2026-11-19': { spend: 7, results: 0, sales: 0 } } }, 'only the keys asked, in currency units');
+        eq([r.out.store, r.out.gaps], [{ '22-33': { '2026-11-18': { results: 0.5, sales: 20 } } }, []], 'the store numbers: a click within 7 days only, the keys asked only');
+        ok(queries.some(function (x) { return /FROM ad_group_ad/.test(x) && x.indexOf('segments.conversion_attribution_event_type, segments.conversion_lag_bucket') > -1 && /ad_group_ad\.ad\.id IN \(33\)$/.test(x); }) &&
+          queries.some(function (x) { return /FROM campaign/.test(x) && x.indexOf('segments.conversion_lag_bucket') > -1 && /campaign\.id IN \(55\)$/.test(x); }), queries.join(' || '));
         ok(queries.some(function (x) { return /ad_group_ad\.ad\.id IN \(33\)/.test(x); }) && queries.some(function (x) { return /campaign\.id IN \(55\)/.test(x); }), queries.join(' || '));
         eq(queries.filter(function (x) { return x.indexOf('conversion_action_category') > -1; }).length, 0, 'no kind from the tool (or conversion): no purchase queries');
         // نوع كروت الحساب (الملاحظة ١٣٣): الأيام بالشراء بنفس التعريف — «كل التحويلات» للثانوي، والأساسي للأساسي
@@ -1467,11 +1484,21 @@
         return call({ action: 'daily', since: '2026-11-18', until: '2026-11-19', adKeys: ['22-33'], campaignIds: ['55'], orders: 'purchase-all' });
       }).then(function (r) {
         eq(r.out.daily, { '22-33': { '2026-11-18': { spend: 12.5, results: 2, sales: 90 } }, '55': { '2026-11-19': { spend: 7, results: 1, sales: 70 } } }, 'purchases, all conversions');
+        eq([r.out.store, r.out.gaps], [{ '22-33': { '2026-11-18': { results: 1.5, sales: 60 } } }, ['55']], 'the store numbers as purchases too; the campaign Google did not classify');
+        ok(queries.some(function (x) { return /FROM ad_group_ad/.test(x) && x.indexOf('segments.conversion_lag_bucket') > -1 && x.indexOf("conversion_action_category = 'PURCHASE'") > -1; }) &&
+          queries.some(function (x) { return /FROM campaign/.test(x) && x.indexOf('segments.conversion_lag_bucket') > -1 && x.indexOf("conversion_action_category = 'PURCHASE'") > -1; }),
+          'the store queries are purchases only too: ' + queries.filter(function (x) { return x.indexOf('segments.conversion_lag_bucket') > -1; }).join(' || ').slice(0, 400));
         ok(queries.some(function (x) { return /FROM ad_group_ad/.test(x) && x.indexOf("conversion_action_category = 'PURCHASE'") > -1 && /ad_group_ad\.ad\.id IN \(33\)$/.test(x); }) &&
           queries.some(function (x) { return /FROM campaign/.test(x) && x.indexOf("conversion_action_category = 'PURCHASE'") > -1 && /campaign\.id IN \(55\)$/.test(x); }), queries.join(' || '));
         return call({ action: 'daily', since: '2026-11-18', until: '2026-11-19', adKeys: ['22-33'], campaignIds: ['55'], orders: 'purchase-primary' });
       }).then(function (r) {
         eq(r.out.daily, { '22-33': { '2026-11-18': { spend: 12.5, results: 0, sales: 0 } }, '55': { '2026-11-19': { spend: 7, results: 1, sales: 70 } } }, 'purchases, primary only');
+        eq([r.out.store, r.out.gaps], [{ '22-33': { '2026-11-18': { results: 0.5, sales: 20 } } }, ['55']]);
+        storeDown = true;
+        return call({ action: 'daily', since: '2026-11-18', until: '2026-11-19', adKeys: ['22-33'], campaignIds: ['55'] });
+      }).then(function (r) {
+        storeDown = false;
+        eq([r.code, r.out.store, r.out.gaps, r.out.daily['22-33']['2026-11-18'].spend], [200, null, [], 12.5], 'the store query failed: the platform numbers still come, without store numbers');
         return call({ action: 'daily', since: '2026-08-01', until: '2026-11-19', adKeys: ['22-33'] });
       }).then(function (r) {
         eq(r.code, 400, 'more than 93 days');
@@ -1494,13 +1521,23 @@
       window.apiPost = function (path, body) { posts.push({ path: path, body: body }); return typeof reply === 'function' ? reply(body) : Promise.resolve(reply); };
       googleAccessToken = 'G-TOKEN';
       accountInfo[src] = { timeZone: 'Asia/Riyadh', loginCustomerId: '9999999999' };
-      reply = { ok: true, data: { changes: [{ kind: 'pause', level: 'ad', id: '33', time: '2026-11-20T10:00:00+03:00' }], since: '2026-10-28', complete: true } };
+      reply = { ok: true, data: { changes: [{ kind: 'pause', level: 'ad', id: '33', time: '2026-11-20T10:00:00+03:00' }], since: '2026-10-28', sinceAt: '2026-10-28T00:00:00+03:00', complete: true } };
       try { loadGoogleValueActions('1234567890', accountInfo[src], beginLoad('google')); } catch (e) { restore(); throw e; }
       return sleep(10).then(function () {
         var b = posts[0].body;
         eq([posts[0].path, b.action, b.customerId, b.loginCustomerId, b.accessToken, b.timeZone], ['/api/google-ads-fetch', 'changes', '1234567890', '9999999999', 'G-TOKEN', 'Asia/Riyadh']);
         var acts = valueActions[src];
-        eq([arrived, acts.since, acts.complete, acts.list.length], [[src], Date.parse('2026-10-28T00:00:00Z'), true, 1], 'the change log reaches the panel');
+        // البداية = اللحظة اللي السجل بيبدأ منها بتوقيت الحساب (sinceAt — ١٢ ديسمبر ٢٠٢٦): كانت منتصف ليل UTC، وده في الحسابات اللي غرب جرينتش
+        // بيدّعي ساعات قبل بداية السجل
+        eq([arrived, acts.since, acts.complete, acts.list.length], [[src], Date.parse('2026-10-27T21:00:00Z'), true, 1], 'the change log reaches the panel');
+        eq(valueActionsFor(src, [{ level: 'ad', id: '33' }]).since, '2026-10-27T21:00:00.000Z', 'the start the panel sends');
+        // الـ Worker لسه قبل التحديث (رد من غير sinceAt): البداية مش معروفة = مفيش سجل (مفيش حكم بتصرّف) — مش منتصف ليل UTC زي الأول
+        reply = { ok: true, data: { changes: acts.list, since: '2026-10-28', complete: true } };
+        loadGoogleValueActions('1234567890', accountInfo[src], beginLoad('google'));
+        return sleep(10);
+      }).then(function () {
+        ok(valueActions[src] && isNaN(valueActions[src].since) && valueActions[src].list.length === 1, 'an old Worker: the log without a start moment');
+        eq(valueActionsFor(src, [{ level: 'ad', id: '33' }]), null, 'no start moment: unknown');
         // الحساب اتغيّر والطلب لسه ماشي: الرد المتأخر مبيوصلش
         arrived.length = 0;
         var stale = beginLoad('google');
@@ -5755,8 +5792,9 @@
         });
         eq(notes, [['signin', true, true, 'بدخولك توافق على شروط الاستخدام وسياسة الخصوصية.'], ['code', true, true, 'بدخولك توافق على شروط الاستخدام وسياسة الخصوصية.']]);
         var terms = d.querySelectorAll('[data-terms]');
+        // ونفس آخر نسخة موافقة على «ما حققته» (VALUE4_CONSENT_FROM — القراءة اليومية لـ Google من ١٣ ديسمبر ٢٠٢٦): أقدم منها = الدخول مبيحفظهاش
         eq([terms.length, terms[0].getAttribute('data-terms'), terms[0].getAttribute('data-terms')], [1, (/CONSENT_VERSION = '([\d-]+)'/.exec(src) || [])[1],
-          (/VALUE3_CONSENT_FROM = '([\d-]+)'/.exec(src) || [])[1]], 'one version, the same as the server terms');
+          (/VALUE4_CONSENT_FROM = '([\d-]+)'/.exec(src) || [])[1]], 'one version, the same as the server terms');
       }).then(function () { f.remove(); }, function (e) { if (f) f.remove(); throw e; });
     });
 
@@ -8835,7 +8873,9 @@
           // Google في البريد بصلاحية المستخدم نفسه من ١٢ ديسمبر ٢٠٢٦ (زي Snapchat): مبقاش «بعد ربط المتجر» ولا Meta وSnapchat بس
           /بعد ما تربط متجرك فيه/, /once your store is connected to it/, /و١٠ من Google Ads عن طريق ربط المتجر/, /10 from Google Ads through the store's connection/,
           /ومتاح لحسابات Meta وSnapchat\./, /available for Meta and Snapchat accounts/, /بجانب Meta أو Snapchat،/, /next to Meta or Snapchat,/, /تفعّلها بنفسك لحساباتك في Meta وSnapchat،/,
-          /for your Meta and Snapchat accounts;/, /إلا ربط المتجر إن ربط مالكه المتجر بـ Google/, /except the store's connection if its owner/]
+          /for your Meta and Snapchat accounts;/, /إلا ربط المتجر إن ربط مالكه المتجر بـ Google/, /except the store's connection if its owner/,
+          // القراءة اليومية لحسابات Google من ١٣ ديسمبر ٢٠٢٦ (بعد الموافقة على السياسة بنسختها دي)
+          /فلا نقرؤها يومياً حالياً/, /We currently don't read Google accounts daily/, /فلا نقرأ حسابات Google يومياً لهذا السجل حالياً/, /we currently don't read Google accounts daily for this record/]
           .filter(function (re) { return re.test(all); }).map(String);
         eq(gone, [], 'no outdated statement left');
         eq((files[3].match(/Have I Been Pwned/g) || []).length, 2, 'the privacy policy names the password-breach check, in both languages');
@@ -8845,6 +8885,13 @@
         ok(/إذا أضفت حساب Google Ads إلى ملخصك بالبريد/.test(files[3]) && /if you add a Google Ads account to your email summary/.test(files[3]), 'privacy: the Google copy for the email');
         ok(/ولا تُفتح نسخ Snapchat وGoogle Ads إلا داخل خادم Ads Center/.test(files[3]) && /The Snapchat and Google Ads copies can only be opened inside Ads Center's server/.test(files[3]),
           'privacy: opened only inside our server');
+        // القراءة اليومية لـ Google: متى تبدأ (الموافقة على نسخة ١٣ ديسمبر)، والنسخة المحفوظة لها ومتى تتمسح — باللغتين
+        ok(/كل حساب Meta أو Snapchat أو Google Ads تفتحه في Ads Center نقرؤه/.test(files[3]) && /every Meta, Snapchat or Google Ads account you open in Ads Center is read/.test(files[3]),
+          'privacy: Google accounts are read daily too');
+        ok(/وتبدأ القراءة اليومية لحسابات Google بعد موافقتك على هذه السياسة بتحديثها في ١٣ ديسمبر ٢٠٢٦/.test(files[3]) &&
+          /The daily read of Google accounts starts once you agree to this policy as updated on December 13, 2026/.test(files[3]), 'privacy: when it starts');
+        ok(/أو فتحته في Ads Center وقراءته اليومية لسجل «ما حققته» تعمل/.test(files[3]) && /or open it in Ads Center while its daily read for the "What you achieved" record is on/.test(files[3]),
+          'privacy: the Google copy for the daily read, and when it is deleted');
       });
     });
     // نفس الجمل جوه الأداة نفسها (٩٨ — قراءة كل جملة): رسالتا فشل الدخول بـ Google كانوا لسه بيقولوا «هذا البريد لم يُفعَّل في التجربة بعد» عن
@@ -10283,7 +10330,8 @@
         eq([ack().textContent, document.activeElement === ack()], ['شغّله من جديد', true], 'focus moves to the button that undoes it');
         ack().click();
         eq([writes, ack().textContent, ack().getAttribute('aria-disabled'), document.activeElement === ack()],
-          [[{ changes: { prefs: { valueAck3: true, valueSeen3: true, valueOff: false } } }], 'لحظة…', 'true', true], 'turned back on by the user — and agreed to the updated policy (Google too)');
+          [[{ changes: { prefs: { valueAck3: true, valueAck4: true, valueSeen3: true, valueOff: false } } }], 'لحظة…', 'true', true],
+          'turned back on by the user — and agreed to the updated policy (Google too, and its daily read)');
         return sleep(30);
       }).then(function () {
         eq([valueStopped(), ack(), !!stop(), document.activeElement === box.querySelector('.value-rec > summary')], [false, null, true, true], 'recording again');
@@ -10442,6 +10490,47 @@
         return sleep(30);
       }).then(function () {
         eq([calls.length, calls[4] && calls[4].action], [5, 'value.sync'], 'good numbers again: recorded');
+        restore();
+      }, function (e) { restore(); throw e; });
+    });
+    // القراءة اليومية لـ Google (١٣ ديسمبر ٢٠٢٦): النسخة المقفولة بتتبعت مع التسجيل بعد موافقة نسختها من سياسة الخصوصية بس (valueAck4 — صفحة الدخول
+    // أو طلب الانضمام أو «شغّله من جديد»)، والموافقة بتغيّر حالة التسجيل فبيتبعت تاني. ونص القراءة اليومية قبلها «قريباً» وبعدها زي باقي المنصات
+    testAsync('قيمة الأداة: Google — النسخة المقفولة بتتبعت مع التسجيل بعد موافقة قراءته اليومية بس، ونص القراءة اليومية بيتغيّر معاها', function () {
+      var src = 'google:1234567890', calls = [], today = todayKeyInTz('UTC');
+      var old = { act: activeSources.google, cands: candidates, analysis: analysis, analysisNow: analysisNow, sync: window.syncCall, tok: window.platformTokenOf,
+        load: loadingPlatforms.google, pend: numbersPending.google, period: period, state: userSetState, set: userSet, sealed: sealedFor('google') };
+      var restore = function () {
+        activeSources.google = old.act; if (old.act === undefined) delete activeSources.google;
+        candidates = old.cands; analysis = old.analysis; analysisNow = old.analysisNow; window.syncCall = old.sync; window.platformTokenOf = old.tok;
+        loadingPlatforms.google = old.load; numbersPending.google = old.pend; period = old.period; userSetState = old.state; userSet = old.set;
+        keepSealed('google', old.sealed);
+        delete accountInfo[src]; delete valueRec[src]; delete valueActions[src]; delete valueState[src];
+      };
+      var text = function () { return valueTrackHtml({ off: false, sources: [src], track: [{ source: src, consent: true, tracked: null, track: 'skip' }] }).rec; };
+      try {
+        period = { preset: 'last7' };
+        activeSources.google = '1234567890'; accountInfo[src] = { timeZone: 'UTC', currency: 'SAR' };
+        loadingPlatforms.google = false; numbersPending.google = false; userSetState = 'ready'; userSet = { prefs: { valueAck3: true }, all: {}, plat: {}, acct: {} };
+        keepSealed('google', 'v2.google-sealed-copy');
+        candidates = [{ id: 'g-33', nativeId: '33', source: src, active: true, currency: 'SAR', adsetId: '22', campaignId: '11', offer: 'Ad 33', campaignName: 'Camp',
+          dailyDates: [today], daily: [10], dailyResults: [0], dailySales: [0] }];
+        analysisNow = analysis = { alerts: [], byAd: {} };
+        window.platformTokenOf = function () { return 'tok_abcdefghijklmnopqrstuvwxyz'; };
+        window.syncCall = function (body) { calls.push(JSON.parse(JSON.stringify(body))); return Promise.resolve({ consent: true, track: 'skip', tracked: null, problems: [] }); };
+        valueState[src] = {};
+        valueTick();
+      } catch (e) { restore(); throw e; }
+      return sleep(30).then(function () {
+        eq([calls.length, calls[0] && calls[0].action, calls[0] && calls[0].platform, calls[0] && 'sealed' in calls[0]], [1, 'value.sync', 'google', false],
+          'agreed to the record only: no copy sent');
+        ok(text().indexOf('قريباً') > -1, 'before the agreement: «coming soon» — ' + text());
+        // وافق على سياسة ١٣ ديسمبر (دخل من صفحة الدخول): حالة التسجيل اتغيّرت فبيتبعت تاني ومعاه النسخة
+        userSet = { prefs: { valueAck3: true, valueAck4: true }, all: {}, plat: {}, acct: {} };
+        valueTick();
+        return sleep(30);
+      }).then(function () {
+        eq([calls.length, calls[1] && calls[1].sealed], [2, 'v2.google-sealed-copy'], 'agreed to the daily read: the copy goes with it');
+        ok(text().indexOf('قريباً') < 0 && text().indexOf('ما نقرأ') > -1, 'after the agreement: like the other platforms — ' + text());
         restore();
       }, function (e) { restore(); throw e; });
     });

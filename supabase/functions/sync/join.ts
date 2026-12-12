@@ -27,9 +27,13 @@ import { linkSig, sameString, cleanEmail } from './digest.ts';
 // ١٢ ديسمبر ٢٠٢٦: «ما حققته» على خادمنا (تصميم ٦ ديسمبر — value.ts): أرقام أيام إعلانات المشكلات وأسماؤها وسجل التعديلات وصلاحية القراءة
 // اليومية لكل حساب بيتفتح — اللي وافق على VALUE3_CONSENT_FROM أو أحدث، التسجيل الجديد بيبدأ له لوحده (prefs.valueAck3). نص الموافقة في
 // نموذج الانضمام لازم يتغيّر مع النسخة دي (من غيره الموافقة متقولش اللي بيتحفظ)
-const CONSENT_VERSION = '2026-12-12';
+// ١٣ ديسمبر ٢٠٢٦: القراءة اليومية لحسابات Google كمان (نسخة مفتاح Google على خادمنا لكل حساب بيتفتح — value.ts valueOn بـ daily) — اللي وافق على
+// VALUE4_CONSENT_FROM أو أحدث (prefs.valueAck4). نص الموافقة في النموذج من ١٢ ديسمبر بيقول «صلاحية قراءة كل حساب أفتحه فيه ليقرأه مرة كل يوم»
+// (من غير منصة) فمتغيّرش — اللي اتغيّر سياسة الخصوصية (كانت بتقول «لا نقرأ حسابات Google يومياً»)
+const CONSENT_VERSION = '2026-12-13';
 export const VALUE_CONSENT_FROM = '2026-11-26';
 export const VALUE3_CONSENT_FROM = '2026-12-12';
+export const VALUE4_CONSENT_FROM = '2026-12-13';
 const SIG_LABEL = 'ads-center/join-invited/v1:';
 const PLATFORMS = ['meta', 'google', 'snapchat', 'tiktok'];
 // الصفة — لازم تطابق قيد الجدول (pilot_requests.role). الأسماء دي اللي بتظهر في إشعارنا وصفحة /invited (القديمة للطلبات اللي قبل كده)

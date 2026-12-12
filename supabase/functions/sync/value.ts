@@ -663,20 +663,26 @@ export function cleanSync(b: any, V: ValueLib, nowMs: number): SyncInput | null 
 //    «شغّله من جديد») — سياسة بيانات مستخدمي Google API: «prompt them to consent to an updated privacy policy before you make use of Google user
 //    data in a new way». valueAck3 بتغطّي المنصات كلها (السياسة نفسها)
 //  - valueOff = وقّف التسجيل كله (stopAll تحت) — بتغلب أي حاجة. والسجل بيتحسب من يوم تسجيل حسابه (joinedAt فوق)، مش من يوم ما التسجيل بدأ
+//  - daily = القراءة اليومية (trackAccount تحت والمُشغّل): لـ Google بعد الموافقة على السياسة اللي فيها قراءتها اليومية (prefs.valueAck4 — ١٣ ديسمبر
+//    ٢٠٢٦: طلب الانضمام بشروطها، أو أول دخول بعدها، أو «شغّله من جديد»). نسخة مفتاح Google على خادمنا لكل حساب بيتفتح استخدام جديد لبيانات Google
+//    (نفس السياسة فوق) — السياسة اللي اتوافق عليها بـ valueAck3 كانت بتقول «لا نقرأ حسابات Google يومياً». والسجل من فتح Ads Center زي ما هو
+//    (valueAck3 كفاية). Meta وSnapchat القراءة اليومية زي التسجيل
 // من سجل المستخدم نفسه — مش من الطلب. المُشغّل بيسأل نفس السؤال (runner.ts): مفيش كتابة في «ما حققته» والتسجيل مش شغّال. رد مش مفهوم = خطأ
 // مش «لأ»: المُشغّل بيشيل متابعة اللي «لأ»
-export async function valueOn(user: string, platform: string): Promise<boolean> {
+export async function valueOn(user: string, platform: string, daily = false): Promise<boolean> {
   const rows = await (await db('user_settings?user_id=eq.' + user + '&select=settings', GET)).json();
   if (!Array.isArray(rows)) throw new Error('settings reply');
   const s = rows[0] && rows[0].settings, p = s && typeof s === 'object' && s.prefs && typeof s.prefs === 'object' ? s.prefs : {};
   if (p.valueOff === true) return false;
-  return p.valueAck3 === true || (platform !== 'google' && p.valueSeen3 === true);
+  if (platform === 'google' && daily) return p.valueAck4 === true;
+  return p.valueAck3 === true || p.valueAck4 === true || (platform !== 'google' && p.valueSeen3 === true);
 }
 
 // صلاحية القراءة اليومية للحساب (والتسجيل شغّال — valueOn): Meta = المفتاح الطويل بنفس طريقة الملخص (digest.ts storeToken — صف واحد للحساب بيشاركه
-// الملخص)، وSnapchat = النسخة المقفولة (storeSealed). بتتجدد مرة في اليوم بالكتير: Meta لو اتحفظت من أقل من يوم (مفيش طلب تبديل لـ Meta مع كل
-// تحديث)، وSnapchat لو انتهاؤها عندنا لسه أكتر من ٥٩ يوم (المُشغّل بيدوّر النسخة مع كل استخدام من غير ما يمد الانتهاء — فوقت التحديث مش
-// بيقول حاجة). والحساب في value_accounts بمتجره وتوقيته. Google مع «Google في البريد» (الخطوة ٥ من البناء).
+// الملخص)، وSnapchat وGoogle = النسخة المقفولة (storeSealed). بتتجدد مرة في اليوم بالكتير: Meta لو اتحفظت من أقل من يوم (مفيش طلب تبديل لـ Meta مع كل
+// تحديث)، وSnapchat وGoogle لو انتهاؤها عندنا لسه أكتر من ٥٩ يوم (المُشغّل بيدوّر النسخة مع كل استخدام من غير ما يمد الانتهاء — فوقت التحديث مش
+// بيقول حاجة). والحساب في value_accounts بمتجره وتوقيته. Google من ١٣ ديسمبر ٢٠٢٦ (بعد «Google في البريد»)، وبموافقة القراءة اليومية بس
+// (valueOn بـ daily — من غيرها سجله بيتحدّث من فتح Ads Center زي الأول، ومفيش نسخة بتتحفظ).
 // المستخدم وقّفها (status 'off' — untrack تحت): فتح الحساب مبيرجّعهاش ومفيش صلاحية بتتحفظ، لحد ما هو يستأنفها (resume). والكتابة بشرط «لسه مش
 // واقفة»: ضغط «أوقف» (أو فصل المنصة) والطلب ده شغّال = مفيش كتابة، والصلاحية اللي لسه اتحفظت بتتمسح. وبعد الكتابة valueOn بتتسأل تاني:
 // «أوقف التسجيل كله» والطلب شغّال = المتابعة اللي لسه اتكتبت بتتشال هي وصلاحيتها
@@ -696,7 +702,8 @@ export async function dropTrack(user: string, platform: string, account: string)
   await dropAccess(user, platform, account);
 }
 export async function trackAccount(user: string, owner: Owner, platform: string, account: string, body: any, tz: string): Promise<'ok' | 'failed' | 'skip' | 'off'> {
-  if (platform !== 'meta' && platform !== 'snapchat') return 'skip';
+  if (platform !== 'meta' && platform !== 'snapchat' && platform !== 'google') return 'skip';
+  if (platform === 'google' && !(await valueOn(user, platform, true))) return 'skip';
   const where = 'value_accounts?user_id=eq.' + user + accountFilter(platform, account), resume = body.resume === true;
   const rowNow = async () => {
     const rows = await (await db(where + '&select=store_id,tz,status', GET)).json().catch(() => null);
@@ -728,7 +735,7 @@ export async function trackAccount(user: string, owner: Owner, platform: string,
   const wrote = await w.json().catch(() => null);
   // مكتبناش: جهاز تاني سجّله في نفس اللحظة (شغّال = تمام)، أو المستخدم وقّفها أو فصل المنصة والطلب ده شغّال
   const later = Array.isArray(wrote) && wrote.length ? wrote[0] : await rowNow();
-  if (later && later.status !== 'off' && (await valueOn(user, platform))) return 'ok';
+  if (later && later.status !== 'off' && (await valueOn(user, platform, true))) return 'ok';
   await dropTrack(user, platform, account);
   return 'off';
 }

@@ -260,7 +260,8 @@ function sendError(res, err) {
 
 // سجل التعديلات (change_event — _google.js changeActions): من since لحد بكرة بتوقيت الحساب، ومش أقدم من آخر ٣٠ يوم (حد Google نفسها).
 // من غير بريد اللي عمل التعديل (change_event.user_email) — اللوحة محتاجة نوع التعديل ووقته بس. complete = false لو الحد اتملا (تعديلات أكتر
-// من اللي رجع) — ساعتها الأداة متقولش «لم يتصرّف» على حاجة
+// من اللي رجع) — ساعتها الأداة متقولش «لم يتصرّف» على حاجة. sinceAt = اللحظة اللي السجل بيبدأ منها فعلاً (أول since بتوقيت الحساب — Google
+// بتقارن change_date_time بتوقيت الحساب): «منتصف ليل UTC» كان بيدّعي ساعات قبل بداية السجل في الحسابات اللي غرب جرينتش (١٢ ديسمبر ٢٠٢٦)
 async function sendChanges(res, opts, tz, sinceWanted) {
   const today = todayKeyInTz(tz), floor = shiftDateKey(today, -29);
   const since = isDateKey(sinceWanted) && sinceWanted > floor ? sinceWanted : floor, until = shiftDateKey(today, 1);
@@ -274,12 +275,16 @@ async function sendChanges(res, opts, tz, sinceWanted) {
     const offsets = {};
     const offsetOf = function (d) { return offsets[d] || (offsets[d] = tzOffsetString(d, tz)); };
     const changes = [].concat.apply([], rows.map(function (row) { return changeActions(row, offsetOf); }));
-    res.status(200).json({ changes: changes, since: since, complete: rows.length < CHANGE_LIMIT });
+    res.status(200).json({ changes: changes, since: since, sinceAt: since + 'T00:00:00' + tzOffsetString(since, tz), complete: rows.length < CHANGE_LIMIT });
   } catch (err) { sendError(res, err); }
 }
 
 // أرقام إعلانات وحملات PMax محددة يوم بيوم (لمشكلات أيامها برّه أرقام الكارت): adKeys = «المجموعة-الإعلان»، وcampaignIds = حملات PMax.
-// ← { daily: { المفتاح: { 'YYYY-MM-DD': { spend, results, sales } } } } — المدى ٩٣ يوم بالكتير، و٥٠٠ مفتاح من كل نوع. orders = نوع الطلب من الكروت
+// ← { daily: { المفتاح: { 'YYYY-MM-DD': { spend, results, sales } } } } — المدى ٩٣ يوم بالكتير، و٥٠٠ مفتاح من كل نوع. orders = نوع الطلب من الكروت.
+// ومعاها «الأقرب للمتجر» لنفس المفاتيح والأيام (١٢ ديسمبر ٢٠٢٦ — القراءة اليومية لـ«ما حققته»، runner.ts valueOlderGoogle): store = { المفتاح:
+// { اليوم: { results, sales } } } من صفوف التحويلات المقسّمة بالنوع والمدة (storeRow — زي استعلامات الكروت فوق)، وgaps = المفاتيح اللي Google مصنّفش
+// أغلب تحويلاتها في الأيام دي (storeGaps — رقم المنصة بتاعها من غير مقارنة، زي الكارت). فشل الاستعلام = store: null — وأيام الكارت بتفضل على
+// أساسها: من غيرها أيام المشكلة الأقدم كانت هتتحسب برقم المنصة وأيامها اللي في الكارت بـ«الأقرب للمتجر»
 const AD_KEY = /^\d{1,20}-\d{1,20}$/, CAMP_ID = /^\d{1,20}$/;
 async function sendDaily(res, opts, body) {
   const since = body.since, until = body.until;
@@ -294,6 +299,10 @@ async function sendDaily(res, opts, body) {
   const adsIn = ' AND ad_group_ad.ad.id IN (' + adIds.join(', ') + ')', campsIn = ' AND campaign.id IN (' + campIds.join(', ') + ')';
   // الطلب = الشراء لو كروت الحساب كده (orders من الأداة — الملاحظة ١٣٣): الأيام بنفس تعريف الكروت
   const kind = orderKindOf(body.orders), buy = !!kind && kind !== 'conversion';
+  // «الأقرب للمتجر» بنفس شكل storeQuery في الكروت (الشراء بس لو الطلب شراء)
+  const storeOf = (from, select, where) => gaql(opts, 'SELECT ' + select + ', segments.date, ' + STORE_SEGMENTS + ', ' +
+    (buy ? BUY_METRICS : 'metrics.conversions, metrics.conversions_value') + ' FROM ' + from + ' WHERE ' + between + (buy ? PURCHASE_ONLY : '') + where)
+    .catch(function () { return null; });
   try {
     const parts = await Promise.all([
       adIds.length ? gaql(opts, 'SELECT ad_group.id, ad_group_ad.ad.id, segments.date, metrics.cost_micros, metrics.conversions, metrics.conversions_value ' +
@@ -301,9 +310,13 @@ async function sendDaily(res, opts, body) {
       campIds.length ? gaql(opts, 'SELECT campaign.id, segments.date, metrics.cost_micros, metrics.conversions, metrics.conversions_value ' +
         'FROM campaign WHERE ' + between + campsIn) : [],
       buy && adIds.length ? gaql(opts, buyQuery('ad_group_ad', 'ad_group.id, ad_group_ad.ad.id', since, until, adsIn)) : [],
-      buy && campIds.length ? gaql(opts, buyQuery('campaign', 'campaign.id', since, until, campsIn)) : []
+      buy && campIds.length ? gaql(opts, buyQuery('campaign', 'campaign.id', since, until, campsIn)) : [],
+      adIds.length ? storeOf('ad_group_ad', 'ad_group.id, ad_group_ad.ad.id', adsIn) : [],
+      campIds.length ? storeOf('campaign', 'campaign.id', campsIn) : []
     ]);
     if (buy) { parts[0] = withPurchases(parts[0], parts[2], adDayKey, kind, true); parts[1] = withPurchases(parts[1], parts[3], campDayKey, kind, true); }
+    const stAds = buy ? buyRows(parts[4], kind) : parts[4], stCamps = buy ? buyRows(parts[5], kind) : parts[5];
+    const storeOk = Array.isArray(stAds) && Array.isArray(stCamps);
     const daily = {}, wantAds = {};
     adKeys.forEach(function (k) { wantAds[k] = true; });
     const add = function (key, row) {
@@ -315,6 +328,22 @@ async function sendDaily(res, opts, body) {
     };
     parts[0].forEach(function (row) { const k = adKey(row); if (k && wantAds[k]) add(k, row); });
     parts[1].forEach(function (row) { add(row.campaign && row.campaign.id ? String(row.campaign.id) : null, row); });
-    res.status(200).json({ daily: daily });
+    // «الأقرب للمتجر» لنفس المفاتيح: صفوف النقرة خلال ٧ أيام بس (storeRow). والمفاتيح اللي Google مصنّفش أغلب تحويلاتها بأرقام المنصة نفسها
+    let store = null, gaps = [];
+    if (storeOk) {
+      store = {};
+      const keep = function (key, row) {
+        const date = row.segments && row.segments.date, m = row.metrics || {};
+        if (!key || !isDateKey(date) || !storeRow(row)) return;
+        const byDay = store[key] = store[key] || {};
+        const d = byDay[date] = byDay[date] || { results: 0, sales: 0 };
+        d.results += Number(m.conversions || 0); d.sales += Number(m.conversionsValue || 0);
+      };
+      stAds.forEach(function (row) { const k = adKey(row); if (k && wantAds[k]) keep(k, row); });
+      stCamps.forEach(function (row) { keep(campKey(row), row); });
+      gaps = storeGaps(parts[0].filter(function (row) { return wantAds[adKey(row)]; }), stAds, adKey).concat(storeGaps(parts[1], stCamps, campKey))
+        .map(function (g) { return g.k; });
+    }
+    res.status(200).json({ daily: daily, store: store, gaps: gaps });
   } catch (err) { sendError(res, err); }
 }
