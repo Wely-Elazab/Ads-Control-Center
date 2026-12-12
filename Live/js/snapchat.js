@@ -86,7 +86,7 @@
 
   function loadSnapchatAdsForAccount(adAccountId) {
     selectSource('snapchat', adAccountId);
-    // الربط مع Snapchat بيخلص بعد ساعة (توثيق Snapchat: ٣٦٠٠ ثانية) — بنقول كده بوضوح بدل رسالة خطأ تقنية. بربط المتجر مفيش مفتاح على الجهاز
+    // الربط مع Snapchat بيخلص بعد ساعة (توثيق Snapchat: ٣٦٠٠ ثانية) — بنقول كده بوضوح بدل رسالة خطأ تقنية
     if (!platformReady('snapchat')) { markExpired('snapchat'); return; }
     var token = beginLoad('snapchat');
     var fail = function (m) {

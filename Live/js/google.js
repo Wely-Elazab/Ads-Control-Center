@@ -239,7 +239,7 @@
   function loadGoogleAdsForAccount(customerId) {
     var info = accountInfo['google:' + customerId] || {};
     selectSource('google', customerId);
-    // الربط مع Google بيخلص بعد حوالي ساعة — بنقول كده بوضوح بدل ما نبعت طلب هيفشل برسالة تقنية. بربط المتجر مفيش مفتاح على الجهاز أصلاً
+    // الربط مع Google بيخلص بعد حوالي ساعة — بنقول كده بوضوح بدل ما نبعت طلب هيفشل برسالة تقنية
     if (!platformReady('google')) { markExpired('google'); return; }
     var token = beginLoad('google');
     var fail = function (m) {

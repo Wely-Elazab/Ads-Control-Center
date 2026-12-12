@@ -5610,9 +5610,19 @@
         ok(/saved to the "S" store/.test(t('settings.scope.acctNote', { account: 'A', platform: 'Meta', store: 'S' })) && !/ad manager/.test(t('settings.advanced')), 'English too');
         ok(/for you alone/.test(t('settings.scope.acctNoteMe', { account: 'A', platform: 'Meta' })) && t('team.invite.help').indexOf('connected to') < 0, 'English: yours alone, no store connection');
       });
-      return Promise.all(['/invite.html', '/help.html', '/terms.html', '/home.html'].map(getText)).then(function (pages) {
+      return Promise.all(['/invite.html', '/help.html', '/terms.html', '/home.html', '/privacy.html', '/data-deletion.html'].map(getText)).then(function (pages) {
         var strip = function (html) { return parse(html.replace(/<!--[\s\S]*?-->/g, '')).body.textContent.replace(/\s+/g, ' '); };
-        var invite = strip(pages[0]), help = strip(pages[1]), terms = strip(pages[2]), home = strip(pages[3]);
+        var invite = strip(pages[0]), help = strip(pages[1]), terms = strip(pages[2]), home = strip(pages[3]), privacy = strip(pages[4]), deletion = strip(pages[5]);
+        // ربط المتجر اتشال ١٣ ديسمبر ٢٠٢٦: السياسة وصفحة الحذف بتقول إنه وقف وإن نسخه اللي فاضلة بتتمسح — مفيش وصف له كخاصية شغّالة، ولا
+        // استثناء «فصل» Google لمالك متجر مربوط (الإلغاء عند Google بيحصل دايماً — Live/api/google-token.js)
+        ok(privacy.indexOf('يستطيع مالك المتجر وحده أن يربط متجره') < 0 && privacy.indexOf('only the store owner can connect the store') < 0 &&
+          privacy.indexOf('نقرؤه حينها عن طريق ربط المتجر') < 0 && privacy.indexOf('we then read it through the store\'s connection') < 0 &&
+          privacy.indexOf('حتى لا يتوقف ربط متجر') < 0 && privacy.indexOf('so the store\'s connection keeps working') < 0 && privacy.indexOf('so your store\'s connection keeps working') < 0 &&
+          (privacy.match(/أوقفنا هذه الخاصية في ١٣ ديسمبر ٢٠٢٦/g) || []).length === 1 && (privacy.match(/we discontinued this feature on December 13, 2026/g) || []).length === 1,
+          'privacy: the store connection is described as discontinued, in both languages');
+        ok(deletion.indexOf('ويستطيع إلغاء ربط المتجر') < 0 && deletion.indexOf('or remove only its connection to Google') < 0 &&
+          deletion.indexOf('لحسابات Meta وSnapchat وGoogle Ads للملخص وللسجل') > -1 && deletion.indexOf('for Meta, Snapchat and Google Ads accounts for the summary and the record') > -1,
+          'data deletion: no store connection to remove, and the Google read access is listed');
         ok(invite.indexOf('حسابات المنصات التي لديك') < 0 && invite.indexOf('المربوط فيها') < 0 && invite.indexOf('connected to') < 0 &&
           (invite.match(/وتشوف أرقام إعلاناته بصلاحيتك أنت على المنصة/g) || []).length === 2, 'invite page: both roles, their own access');
         ok(help.indexOf('لمسؤول الإعلانات') < 0 && help.indexOf('ولا يراها غيرك') < 0 && help.indexOf('وما يشوفها غيرك') < 0 && help.indexOf('ونحفظ الإعدادات للمتجر') > -1 &&
@@ -7778,8 +7788,13 @@
           return worker();
         }).then(function (m) {
           w = m;
-          eq(Object.keys(w.RUNNER_HANDLERS), ['digest-fetch', 'store-fetch']);
+          eq(Object.keys(w.RUNNER_HANDLERS), ['digest-fetch']);
           ok(!('digest-fetch' in w.HANDLERS) && !('store-fetch' in w.HANDLERS), 'not reachable with a tool sign-in either');
+          // ربط المتجر اتشال (١٣ ديسمبر ٢٠٢٦ — api/store-fetch.js اتمسح): مساره «مش موجود» حتى بمفتاح المُشغّل، من غير ما نسأل قاعدة البيانات
+          return w.default.fetch(new Request(location.origin + '/api/store-fetch', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-runner-key': KEY }, body: '{}' }),
+            Object.assign({ ASSETS: { fetch: function (req) { return fetch(new URL(req.url).pathname); } } }, env));
+        }).then(function (res) {
+          eq([res.status, keyChecks], [404, 0], 'the store link path is gone, even with the runner key');
           return runner({ platform: 'snapchat', user: A, sealed: sealedA, call: call }, null);
         }).then(function (r) {
           eq([r.status, r.data.code, keyChecks, sent.length], [403, 'RUNNER', 0, 0], 'no runner key: refused before anything');
@@ -7899,151 +7914,6 @@
         }).then(function (rs) {
           eq(rs.map(function (r) { return [r.status, r.data.code]; }), [[401, 'AUTH'], [502, 'UPSTREAM']], 'Google refused the refresh token = connect again; Google down = try again later');
         }).then(function () { window.fetch = platformFetch; }, function (e) { window.fetch = platformFetch; throw e; });
-      });
-    });
-
-    // ربط المتجر (المرحلة ٢ — ٢٨ نوفمبر ٢٠٢٦): خادمنا بس (مفتاح المُشغّل)، والكود بيتبدّل بمفتاح تجديد للمتجر مقفول بيه — مفتاح المنصة عمره ما بيطلع
-    testAsync('ربط المتجر: /api/store-fetch لخادمنا بس — الكود بيتبدّل بمفتاح تجديد مقفول بالمتجر، والقراءة بالكاش أو بالتجديد، ونسخة متجر متتفتحش لمتجر تاني', function () {
-      var w, env = { GOOGLE_CLIENT_ID: 'gid', GOOGLE_CLIENT_SECRET: 'gsecret', SNAPCHAT_CLIENT_ID: 'sid', SNAPCHAT_CLIENT_SECRET: 'ssecret' };
-      var KEY = new Array(65).join('k'), S1 = '11111111-2222-3333-4444-555555555555', S2 = '99999999-8888-7777-6666-555555555555';
-      var APP = location.origin + '/app', googleSealed, snapSealed;
-      var ORGS = { request_status: 'SUCCESS', organizations: [{ organization: { name: 'Agency', ad_accounts: [{ ad_account: { id: 'acc-1', name: 'Store' } }] } }] };
-      return withPlatform(function (u, p) {
-        if (p.grant_type === 'authorization_code' && p.code === 'good') {
-          return { body: { access_token: 'acc-1', expires_in: 3599, refresh_token: 'ref-store', scope: 'https://www.googleapis.com/auth/adwords' } };
-        }
-        if (p.grant_type === 'authorization_code' && p.code === 'noscope') return { body: { access_token: 'acc-1', refresh_token: 'r', scope: 'email' } };
-        if (p.grant_type === 'authorization_code' && p.code === 'norefresh') return { body: { access_token: 'acc-1', scope: 'https://www.googleapis.com/auth/adwords' } };
-        if (p.refresh_token === 'ref-store') return { body: { access_token: 'acc-2', expires_in: 3600 } };
-        if (p.refresh_token === 'ref-down') return { status: 503, body: { error: 'server_error' } };
-        return { status: 400, body: { error: 'invalid_grant' } };
-      }, function (sent) {
-        var platformFetch = window.fetch, auth = [];
-        var reply = function (obj, status) { return Promise.resolve(new Response(JSON.stringify(obj), { status: status || 200, headers: { 'Content-Type': 'application/json' } })); };
-        window.fetch = function (url, opts) {
-          var u = String(url);
-          if (u.indexOf('/rest/v1/rpc/runner_key_check') > -1) return reply(JSON.parse(opts.body).p_key === KEY);
-          if (u.indexOf('adsapi.snapchat.com') > -1) {
-            var a = opts && opts.headers && opts.headers.Authorization;
-            auth.push(a);
-            return a === 'Bearer expired' ? reply({ request_status: 'ERROR', display_message: 'expired' }, 401) : reply(ORGS);
-          }
-          return platformFetch.apply(this, arguments);
-        };
-        var runner = function (body, key) {
-          var h = { 'Content-Type': 'application/json' };
-          if (key) h['x-runner-key'] = key;
-          return w.default.fetch(new Request(location.origin + '/api/store-fetch', { method: 'POST', headers: h, body: JSON.stringify(body) }),
-            Object.assign({ ASSETS: { fetch: function (req) { return fetch(new URL(req.url).pathname); } } }, env)).then(json);
-        };
-        var connect = function (platform, code, extra) { return Object.assign({ op: 'connect', platform: platform, store: S1, code: code, redirectUri: APP }, extra || {}); };
-        return worker().then(function (m) {
-          w = m;
-          return runner(connect('google', 'good', { codeVerifier: new Array(51).join('v') }), null);
-        }).then(function (r) {
-          eq([r.status, r.data.code, sent.length], [403, 'RUNNER', 0], 'no runner key: refused before anything');
-          return runner(connect('google', 'good', { codeVerifier: new Array(51).join('v') }), KEY);
-        }).then(function (r) {
-          eq([r.status, r.data.access, r.data.expiresIn], [200, 'acc-1', 3599]);
-          eq([sent[0].params.grant_type, sent[0].params.code, sent[0].params.code_verifier, sent[0].params.redirect_uri, sent[0].params.client_secret],
-            ['authorization_code', 'good', new Array(51).join('v'), APP, 'gsecret'], 'the code goes to Google with PKCE and our secret');
-          ok(/^v2\./.test(r.data.sealed) && JSON.stringify(r.data).indexOf('ref-store') < 0, 'only a sealed copy — never the refresh token');
-          googleSealed = r.data.sealed;
-          return import('/api/_seal.js').then(function (s) {
-            return Promise.all([s.unsealToken('google', 'gsecret', googleSealed, undefined, 'store:' + S1), s.unsealToken('google', 'gsecret', googleSealed, undefined, 'store:' + S2),
-              s.unsealToken('google', 'gsecret', googleSealed, undefined, S1)]);
-          });
-        }).then(function (o) {
-          eq(o, ['ref-store', null, null], 'bound to this store only — not another store, not a sign-in user');
-          return Promise.all([runner(connect('google', 'noscope'), KEY), runner(connect('google', 'norefresh'), KEY), runner(connect('google', 'used'), KEY),
-            runner(connect('google', 'good', { redirectUri: 'https://evil.example/app' }), KEY), runner(connect('snapchat', 'good', { codeVerifier: new Array(51).join('v') }), KEY),
-            runner(connect('meta', 'good'), KEY), runner(Object.assign(connect('google', 'good'), { store: 'not-a-store' }), KEY)]);
-        }).then(function (rs) {
-          eq(rs.map(function (r) { return [r.status, r.data.code || null]; }), [[403, 'NO_SCOPE'], [409, 'NO_REFRESH'], [401, 'AUTH'], [400, 'BAD_REQUEST'], [400, 'BAD_REQUEST'],
-            [400, 'BAD_REQUEST'], [400, 'BAD_REQUEST']], 'no Ads permission, no refresh token, a used code, a foreign return link, PKCE for Snapchat, Meta, a bad store');
-          return runner(connect('snapchat', 'good'), KEY);
-        }).then(function (r) {
-          eq(r.status, 200, 'Snapchat connected');
-          snapSealed = r.data.sealed;
-          var n = sent.length;
-          return runner({ op: 'fetch', platform: 'snapchat', store: S1, access: 'acc-cached', endpoint: 'snapchat-ads-fetch', params: { action: 'accounts' } }, KEY).then(function (rr) {
-            eq([rr.status, rr.data.status, sent.length, auth.slice(-1)[0]], [200, 200, n, 'Bearer acc-cached'], 'the cached session key: no renewal');
-            eq(rr.data.data.organizations.length, 1, 'the tool\'s own reply, unchanged (the server filters it)');
-            ok(!('sealed' in rr.data) && !('access' in rr.data), 'nothing new to store');
-            return runner({ op: 'fetch', platform: 'snapchat', store: S1, access: 'expired', endpoint: 'snapchat-ads-fetch', params: { action: 'accounts' } }, KEY);
-          });
-        }).then(function (r) {
-          eq([r.status, r.data.status, r.data.code], [200, 401, 'ACCESS'], 'a dead cached key: the server renews');
-          return runner({ op: 'fetch', platform: 'snapchat', store: S1, sealed: snapSealed, endpoint: 'snapchat-ads-fetch', params: { action: 'accounts', accessToken: 'from-browser' } }, KEY);
-        }).then(function (r) {
-          eq([r.status, r.data.status, r.data.access, r.data.expiresIn, auth.slice(-1)[0]], [200, 200, 'acc-2', 3600, 'Bearer acc-2'], 'renewed with the store copy — the browser\'s token is ignored');
-          ok(/^v2\./.test(r.data.sealed) && r.data.sealed !== snapSealed && JSON.stringify(r.data).indexOf('ref-store') < 0, 'a fresh copy for the server');
-          return import('/api/_seal.js').then(function (s) { return s.unsealToken('snapchat', 'ssecret', r.data.sealed, undefined, 'store:' + S1); });
-        }).then(function (rt) {
-          eq(rt, 'ref-store', 'still bound to the store');
-          return Promise.all([
-            runner({ op: 'fetch', platform: 'snapchat', store: S2, sealed: snapSealed, endpoint: 'snapchat-ads-fetch', params: { action: 'accounts' } }, KEY),
-            runner({ op: 'fetch', platform: 'snapchat', store: S1, sealed: googleSealed, endpoint: 'snapchat-ads-fetch', params: { action: 'accounts' } }, KEY),
-            runner({ op: 'fetch', platform: 'snapchat', store: S1, sealed: snapSealed, endpoint: 'google-token', params: {} }, KEY),
-            runner({ op: 'fetch', platform: 'snapchat', store: S1, sealed: snapSealed, endpoint: 'google-ads-fetch', params: {} }, KEY),
-            runner({ op: 'fetch', platform: 'snapchat', store: S1, sealed: snapSealed, endpoint: 'snapchat-ads-fetch', params: [1] }, KEY)
-          ]);
-        }).then(function (rs) {
-          eq(rs.map(function (r) { return [r.status, r.data.code || null]; }), [[401, 'AUTH'], [401, 'AUTH'], [400, 'BAD_REQUEST'], [400, 'BAD_REQUEST'], [400, 'BAD_REQUEST']],
-            'another store\'s copy, a Google copy, an endpoint not allowed, another platform\'s endpoint, bad params');
-          return import('/api/_seal.js').then(function (s) {
-            return Promise.all([s.sealToken('snapchat', 'ssecret', 'ref-revoked', undefined, 'store:' + S1), s.sealToken('snapchat', 'ssecret', 'ref-down', undefined, 'store:' + S1)]);
-          });
-        }).then(function (two) {
-          return Promise.all(two.map(function (sl) { return runner({ op: 'fetch', platform: 'snapchat', store: S1, sealed: sl, endpoint: 'snapchat-ads-fetch', params: { action: 'accounts' } }, KEY); }));
-        }).then(function (rs) {
-          eq(rs.map(function (r) { return [r.status, r.data.code]; }), [[401, 'AUTH'], [502, 'UPSTREAM']], 'access removed = connect again; the platform down = try again');
-        }).then(function () { window.fetch = platformFetch; }, function (e) { window.fetch = platformFetch; throw e; });
-      });
-    });
-
-    // مرور الطفرات (٢٨ نوفمبر ٢٠٢٦): Snapchat ممكن تبدّل مفتاح التجديد مع كل تجديد — النسخة الجديدة لازم تشيل المفتاح الجديد، وترجع حتى لو
-    // القراءة نفسها وقعت (من غيرها sync كان هيفضل شايل مفتاح Snapchat لغته، وربط المتجر يقع في الطلب الجاي)
-    testAsync('ربط المتجر: /api/store-fetch — مفتاح التجديد الجديد من Snapchat بيتقفل في النسخة الجديدة، والنسخة بترجع حتى لو القراءة وقعت', function () {
-      var w, sf, seal, real = null, env = { SNAPCHAT_CLIENT_ID: 'sid', SNAPCHAT_CLIENT_SECRET: 'ssecret' };
-      var KEY = new Array(65).join('k'), S1 = '11111111-2222-3333-4444-555555555555';
-      return withPlatform(function (u, p) {
-        if (p.refresh_token === 'ref-old') return { body: { access_token: 'acc-new', expires_in: 3600, refresh_token: 'ref-new' } };
-        return { status: 400, body: { error: 'invalid_grant' } };
-      }, function () {
-        var platformFetch = window.fetch;
-        var reply = function (obj, status) { return Promise.resolve(new Response(JSON.stringify(obj), { status: status || 200, headers: { 'Content-Type': 'application/json' } })); };
-        window.fetch = function (url, opts) {
-          var u = String(url);
-          if (u.indexOf('/rest/v1/rpc/runner_key_check') > -1) return reply(JSON.parse(opts.body).p_key === KEY);
-          if (u.indexOf('adsapi.snapchat.com') > -1) return reply({ request_status: 'SUCCESS', organizations: [] });
-          return platformFetch.apply(this, arguments);
-        };
-        var put = function () { if (real) { sf.STORE_ENDPOINTS.snapchat['snapchat-ads-fetch'] = real; real = null; } };
-        var runner = function (sl) {
-          var body = { op: 'fetch', platform: 'snapchat', store: S1, sealed: sl, endpoint: 'snapchat-ads-fetch', params: { action: 'accounts' } };
-          return w.default.fetch(new Request(location.origin + '/api/store-fetch', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-runner-key': KEY }, body: JSON.stringify(body) }),
-            Object.assign({ ASSETS: { fetch: function (req) { return fetch(new URL(req.url).pathname); } } }, env)).then(json);
-        };
-        return Promise.all([worker(), import('/api/store-fetch.js'), import('/api/_seal.js')]).then(function (m) {
-          w = m[0]; sf = m[1]; seal = m[2];
-          return seal.sealToken('snapchat', 'ssecret', 'ref-old', undefined, 'store:' + S1);
-        }).then(runner).then(function (r) {
-          eq([r.status, r.data.status, r.data.access], [200, 200, 'acc-new']);
-          return seal.unsealToken('snapchat', 'ssecret', r.data.sealed, undefined, 'store:' + S1);
-        }).then(function (rt) {
-          eq(rt, 'ref-new', 'the new refresh token Snapchat sent — the old one no longer works');
-          // القراءة نفسها وقعت بعد التجديد: النسخة الجديدة والمفتاح بيرجعوا برضه (sync بيحفظهم)، والخطأ من غير تفاصيله
-          real = sf.STORE_ENDPOINTS.snapchat['snapchat-ads-fetch'];
-          sf.STORE_ENDPOINTS.snapchat['snapchat-ads-fetch'] = function () { throw new Error('inner secret detail'); };
-          return seal.sealToken('snapchat', 'ssecret', 'ref-old', undefined, 'store:' + S1);
-        }).then(runner).then(function (r) {
-          put();
-          eq([r.status, r.data.status, r.data.data && r.data.data.code, r.data.access, JSON.stringify(r.data).indexOf('inner secret') < 0], [200, 500, 'SERVER', 'acc-new', true]);
-          return seal.unsealToken('snapchat', 'ssecret', r.data.sealed, undefined, 'store:' + S1);
-        }).then(function (rt) {
-          eq(rt, 'ref-new', 'the new copy is not lost');
-        }).then(function () { put(); window.fetch = platformFetch; }, function (e) { put(); window.fetch = platformFetch; throw e; });
       });
     });
 

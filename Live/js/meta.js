@@ -423,8 +423,7 @@
   }
   // طلبات مجمّعة (Batch): لحد ٥٠ عنصر برقمه في طلب واحد. Meta لغت ?ids= من v26.0
   // («The ids query parameter is deprecated») — فالطريقة القديمة كانت بتفشل في صمت.
-  // fields = الحقول — بيرجّع قائمة العناصر اللي رجعت (الفاشل بيتشال). جوّه متجر مربوط بـ Meta (المرحلة ٣) بنبعت الأرقام والحقول بس،
-  // وخادمنا بيبني الدفعة بنفسه (sync metastore.ts metaBatch)
+  // fields = الحقول — بيرجّع قائمة العناصر اللي رجعت (الفاشل بيتشال)
   function graphBatch(ids, fields, onDone) {
     var out = [], chunks = [], query = 'fields=' + encodeURIComponent(fields);
     for (var i = 0; i < ids.length; i += 50) chunks.push(ids.slice(i, i + 50));

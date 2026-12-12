@@ -26,7 +26,7 @@ const ACTIONS = { ads: 1, diagnosis: 1, changes: 1, daily: 1 };
 const GOOGLE_ENDPOINTS = { 'google-ads-fetch': googleAdsFetch, 'google-diagnosis': googleDiagnosis, 'google-list-accounts': googleListAccounts };
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 
-// دالة api تانية بنفس شكل Vercel (req/res) — الرد بيرجع هنا بدل ما يطلع. بيستخدمها كمان api/store-fetch.js (ربط المتجر — ٢٨ نوفمبر ٢٠٢٦)
+// دالة api تانية بنفس شكل Vercel (req/res) — الرد بيرجع هنا بدل ما يطلع
 export async function callHandler(handler, headers, body, url) {
   const out = { status: 200, body: null };
   const res = {
