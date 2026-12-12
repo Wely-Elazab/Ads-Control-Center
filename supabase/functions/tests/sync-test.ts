@@ -4512,6 +4512,12 @@ Deno.test('عدد التنبيهات في البريد بالعدد والمعد
 // قاعدة بيانات وهمية بفلاتر PostgREST اللي المُشغّل بيستخدمها (eq/neq/is/in، وon_conflict للإدخال)، ودوال rpc، وردود Graph وهمية لحساب Meta
 // واحد، والمحرك الحقيقي (اتحمّل في اختبار العقد فوق — ولو الاختبار ده اتشغّل لوحده بيتحمّل هنا من الملفات نفسها). أي طلب مش متوقع = خطأ
 type Row = Record<string, any>;
+// حجز القراءة اليومية الوهمي (value_claim) زي الحقيقية: أول صف في الطابور منصته من منصات الطلب (a.platform = any (p_platforms) — ترحيل
+// 20261212122333_value_ledger)، وصف منصة مش في الطلب بيفضل مستني — فمنصة ناقصة من طلب المُشغّل (valueDaily) بتبان في الاختبار
+function claimValue(q: Row[] | undefined, x: any): Row[] {
+  const list = q || [], i = list.findIndex((r) => Array.isArray(x && x.p_platforms) && x.p_platforms.indexOf(r.platform) > -1);
+  return i < 0 ? [] : list.splice(i, 1);
+}
 function fakeRest(tables: Record<string, Row[]>, rpcs: Record<string, (args: any) => unknown>, seen: string[]) {
   let seq = 0;
   const one = (row: Row, k: string, v: string): boolean => {
@@ -4705,8 +4711,8 @@ async function runWorld() {
         expires_at: ctl.expiresAt || '2027-01-15T00:00:00Z' }];
     },
     vault_user_mark_error: (x) => { vaultErrors.push(x.p_error); return null; },
-    // «ما حققته»: حجز القراءة اليومية — ctl.valueClaims بالترتيب (صفوف value_accounts زي ما value_claim بترجّعها)
-    value_claim: () => { const a = (ctl.valueClaims || []).shift(); return a ? [a] : []; },
+    // «ما حققته»: حجز القراءة اليومية — ctl.valueClaims بالترتيب (صفوف value_accounts زي ما value_claim بترجّعها)، بمنصات الطلب بس (claimValue)
+    value_claim: (x) => claimValue(ctl.valueClaims, x),
     // وقت تسجيل حساب الدخول (value_since): ctl.since، وإلا ١ يناير ٢٠٢٦
     value_since: () => (ctl.since === undefined ? '2026-01-01T00:00:00Z' : ctl.since),
     vault_user_delete: () => null,
@@ -5073,8 +5079,8 @@ async function snapWorld() {
       ? [{ ciphertext: ctl.garbage ? 'AAAA' : stored.ct, iv: ctl.garbage ? 'BBBBBBBBBBBBBBBB' : stored.iv, expires_at: ctl.expired ? '2026-11-17T00:00:00Z' : '2027-01-15T00:00:00Z' }] : []),
     vault_sealed_rotate: (x) => { rotations.push(x); stored = { ct: x.p_cipher, iv: x.p_iv }; return null; },
     vault_sealed_mark_error: (x) => { vaultErrors.push(x.p_error); return null; },
-    // «ما حققته»: حجز القراءة اليومية — ctl.valueClaims بالترتيب
-    value_claim: () => { const a = (ctl.valueClaims || []).shift(); return a ? [a] : []; },
+    // «ما حققته»: حجز القراءة اليومية — ctl.valueClaims بالترتيب، بمنصات الطلب بس (claimValue)
+    value_claim: (x) => claimValue(ctl.valueClaims, x),
     beat: () => null
   }, seen);
   Deno.env.set('RESEND_API_KEY', 'test-resend-key');
@@ -5296,7 +5302,7 @@ async function googleWorld() {
     vault_sealed_rotate: (x) => { rotations.push(x); stored = { ct: x.p_cipher, iv: x.p_iv }; return null; },
     vault_sealed_mark_error: (x) => { vaultErrors.push(x.p_error); return null; },
     vault_sealed_delete: (x) => { sealedDeletes.push(x); return null; },
-    value_claim: () => { const a = (ctl.valueClaims || []).shift(); return a ? [a] : []; },
+    value_claim: (x) => claimValue(ctl.valueClaims, x),
     beat: () => null
   }, seen);
   // ردود Google Ads نفسها (دوال الأداة) — واحدة للمصدرين: ربط المتجر (store-fetch) والصلاحية الشخصية (digest-fetch). null = طلب مش متوقع
@@ -5710,8 +5716,10 @@ Deno.test('المُشغّل — «ما حققته» القراءة اليومي�
       assertEquals([p[1].status, p[1].handled_at, p[1].ended_on], ['open', null, null], why + ': no end and no action judged');
     }
     // ٤) مشكلة اتنبّه لها ١:٣٠ الفجر بتوقيت الكويت (لسه امبارح بتوقيت جرينتش): السجل بيبدأ من منتصف ليل الحساب فبيغطيها — من منتصف ليل جرينتش
-    // كان هيبدأ بعدها بساعة ونص فمكانش هيبقى معروف
-    p.push({ ...p[0], id: 901, ad_id: 'g3', status: 'open', handled_at: null, action_kind: null, action_level: null, alerted_at: '2026-11-17T22:30:00.000Z', log_until: null });
+    // كان هيبدأ بعدها بساعة ونص فمكانش هيبقى معروف. اترصدت واتنبّه لها في نفس اللحظة زي أي مشكلة جديدة (value.ts) — التنبيه قبل الرصد صف
+    // مستحيل وقاعدة البيانات بترفضه (alerted before detected)
+    const g3At = '2026-11-17T22:30:00.000Z';
+    p.push({ ...p[0], id: 901, ad_id: 'g3', status: 'open', handled_at: null, action_kind: null, action_level: null, detected_at: g3At, alerted_at: g3At, log_until: null });
     log = { changes: [{ kind: 'pause', level: 'ad', id: 'g3', time: '2026-11-18T10:40:00+03:00' }], since: RUN_KEYS[6], sinceAt: RUN_KEYS[6] + 'T00:00:00+03:00', complete: true };
     asks.length = 0;
     w.ctl.valueClaims = [row()];
