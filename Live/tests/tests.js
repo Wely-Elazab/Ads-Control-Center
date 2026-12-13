@@ -70,10 +70,8 @@
       frequency: o.freq || null, daysAgo: o.age != null ? o.age : 30, updatedDaysAgo: 5, currency: 'SAR',
       reviewStatus: o.review || null, deliveryReason: null, platformStatus: 'ACTIVE', period: null,
       // المرحلة ٥: aid = المجموعة الإعلانية (ق٦ — إعلان جديد فيها)، partial = حالة المجموعة مش مقروءة من المنصة (ق٧)،
-      // plat = رقم المنصة جنب رقمنا، baseStore = أساس رقمنا هو طلبات المتجر مش النقر (ر٤٣)،
-      // setLearns = المنصة بتوثّق إن إضافة إعلان بترجّع المجموعة لمرحلة التعلّم (Meta)
-      adsetId: o.aid || null, statusPartial: !!o.partial, plat: o.plat || null, baseStore: !!o.baseStore,
-      setLearns: o.setLearns !== false
+      // plat = رقم المنصة جنب رقمنا
+      adsetId: o.aid || null, statusPartial: !!o.partial, plat: o.plat || null
     };
     return c;
   }
@@ -410,9 +408,8 @@
       eq(c.plat, { results: 14, sales: 1400 });
       var pp = platOf(c);
       eq([pp.results, pp.sales, pp.spend], [14, 1400, 150]);
-      // ق٦ لسناب شات: معرّف المجموعة لازم يوصل للمحرك عشان يشوف الإعلان الجديد في نفس المجموعة.
-      // وbaseStore = أساس رقمنا طلبات المتجر (ر٤٣)، وsetLearns مش متعيّن: مفيش مقالة رسمية لسناب عن مرحلة التعلّم
-      eq([c.adsetId, c.baseStore, !!c.setLearns], ['sq1', true, false]);
+      // ق٦ لسناب شات: معرّف المجموعة لازم يوصل للمحرك عشان يشوف الإعلان الجديد في نفس المجموعة
+      eq(c.adsetId, 'sq1');
     });
     test('نوع نتيجة إعلان Snapchat من هدف مجموعته زي Meta — مش من مشتريات الحساب في آخر ٧ أيام (مراجعة المرحلة ٤ ر٧٧)', function () {
       var two = [{ ad: { id: 'b', name: 'buy', status: 'ACTIVE', ad_squad_id: 'sqB' } }, { ad: { id: 'w', name: 'swipe', status: 'ACTIVE', ad_squad_id: 'sqW' } }];
@@ -2366,7 +2363,7 @@
         var view = mk(6, { maxCost: { purchase: 50 } });
         var v = view.alerts.filter(function (a) { return a.adId === 'W' && /^waste/.test(a.code); })[0];
         eq([v.code, v.level, v.atRisk, v.money.kind], ['waste-week', 'critical', true, 'waste']);
-        ok(/والمنصة تنسب له ٦ مشتريات، وهذا ما يدخل في الحكم لأنه ما فيه دليل كافي إن الإعلان هو مصدره/.test(v.detail), v.detail);
+        ok(/والمنصة تنسب له ٦ مشتريات، وهذا ما يدخل في الحكم\./.test(v.detail), v.detail);
         ok(view.summary.atRisk.SAR > 0, 'counted as waste');
         // من غير أقصى تكلفة: «مهم» وسببه بيقول إن تحديدها بيخلّيه عاجل
         var nm = mk(6).alerts.filter(function (a) { return a.adId === 'W' && /^waste/.test(a.code); })[0];
@@ -2503,9 +2500,9 @@
       ok(!issuesOf(engine(baseAccount().concat([small])), 'small').some(function (i) { return i.code === 'loss' || i.code === 'low-roas' || i.code === 'roas-drop'; }));
     });
     // التدقيق الشامل ١٥ نوفمبر ٢٠٢٦ (٩٧ و١٠٥): سبب مستوى «تشبّع الجمهور» بيظهر بس لما التشبّع هو تنبيه الأداء الوحيد على الإعلان — وده بيحصل
-    // في فترة التعلّم (تنبيه «تكلفة مرتفعة» مبيطلعش فيها): «لم تبلغ ضعف المرجع». أما التشبّع اللي «بيضر» (التكلفة ضعف المرجع أو أكتر) فدايماً
+    // في فترة التعلّم (تنبيه «تكلفة مرتفعة» مبيطلعش فيها): «ما وصلت ضعف المعتاد». أما التشبّع اللي «بيضر» (التكلفة ضعف المرجع أو أكتر) فدايماً
     // معاه «تكلفة مرتفعة» (×١٫٥ وإنفاق ضعف المرجع متحققين تلقائياً)، فهو المضيف والتشبّع جملة جواه — ٢٬٥٩٢ تركيبة ومفيش ولا مرة لوحده
-    test('تشبّع الجمهور: لوحده في فترة التعلّم «مهم — لم تبلغ تكلفته ضعف المرجع»، واللي بيضر دايماً جملة جوه «تكلفة مرتفعة»', function () {
+    test('تشبّع الجمهور: لوحده في فترة التعلّم «مهم — ما وصلت تكلفته ضعف المعتاد»، واللي بيضر دايماً جملة جوه «تكلفة مرتفعة»', function () {
       var learn = ad('le', { daily: [2, 2, 2, 2, 2, 2, 2], res: [0, 0, 0, 1, 0, 0, 0], freq: 8, age: 2, key: 'lead' });
       var hurt = ad('hu', { daily: [10, 10, 10, 10, 10, 10, 0], res: [0, 0, 0, 1, 0, 0, 0], freq: 7, key: 'lead' });
       var base = [ad('g1', { daily: steady(5), res: steady(5), key: 'lead' }), ad('g2', { daily: steady(5), res: steady(5), key: 'lead' })];
@@ -2516,7 +2513,7 @@
       withLang('ar', function () {
         ok(fl && fl.level === 'warning' && fl.levelWhy === t('lv.why.cap.fatigue'), fl ? fl.level + ' | ' + fl.levelWhy : 'le: ' + codesOf(r, 'le'));
         var host = q.byAd.hu.issues.filter(function (i) { return i.code === 'cpr'; })[0];
-        ok(host && host.level === 'warning' && !q.byAd.hu.issues.some(function (i) { return i.code === 'fatigue'; }) && /ونفس الشخص شاف هذا الإعلان حوالي/.test(host.detail),
+        ok(host && host.level === 'warning' && !q.byAd.hu.issues.some(function (i) { return i.code === 'fatigue'; }) && /ونفس الشخص شافه حوالي/.test(host.detail),
           'hu: ' + codesOf(q, 'hu') + ' | ' + (host ? host.detail : ''));
       });
     });
@@ -2543,7 +2540,7 @@
       var few = ad('few', { daily: [7, 5.97, 3.78, 4.45, 4.72, 7.56, 3.71], res: [0, 1, 0, 0, 0, 1, 0] });
       var cheap = [ad('c1', { daily: steady(20), res: steady(3) }), ad('c2', { daily: steady(20), res: steady(3) })];
       var fi = withLang('ar', function () { return issuesOf(engine(cheap.concat([few])), 'few').filter(function (i) { return i.code === 'cpr'; })[0]; });
-      ok(fi && fi.level === 'warning' && /لما تحدد أقصى تكلفة لكل عملية شراء/.test(fi.levelWhy), fi ? fi.level + ' ' + fi.levelWhy : 'no cpr');
+      ok(fi && fi.level === 'warning' && /حدّد أقصى تكلفة لكل عملية شراء من «الإعدادات» عشان ننبهك عاجلاً\./.test(fi.levelWhy), fi ? fi.level + ' ' + fi.levelWhy : 'no cpr');
       // نتيجة واحدة بـ١١ والمعتاد ~٧: أغلى ×١٫٦ بس الإنفاق أقل من ضعف المعتاد — مفيش تنبيه (قراءة مبدئية)
       var early = ad('early', { daily: [2, 2, 2, 2, 2, 1, 0], res: [0, 0, 0, 0, 0, 1, 0] });
       ok(!issuesOf(engine(cheap.concat([early])), 'early').some(function (i) { return i.code === 'cpr'; }), 'below twice the usual cost');
@@ -2979,31 +2976,32 @@
       ok(has(alone, 'old', 'cost-max', 'critical'), 'من غير إعلان جديد عاجل: ' + list(alone, 'old'));
       var withNew = engine(baseAccount().concat([pricey(), ad('fresh', { daily: [0, 0, 0, 0, 0, 20, 10], age: 1, aid: 's1' })]), {}, MAX);
       ok(has(withNew, 'old', 'cost-max', 'critical'), list(withNew, 'old'));
-      ok(/مرحلة التعلّم/.test(withNew.byAd.old.basis || ''), 'أساس الحكم: ' + withNew.byAd.old.basis);
+      ok(/وانضاف إعلان جديد لمجموعته الإعلانية \(.+\)، فأرقام هذه الأيام غير مستقرة\./.test(withNew.byAd.old.basis || ''), 'أساس الحكم: ' + withNew.byAd.old.basis);
       // إعلان جديد في مجموعة تانية ملوش علاقة
       var other = engine(baseAccount().concat([pricey(), ad('fresh', { daily: [0, 0, 0, 0, 0, 20, 10], age: 1, aid: 's2' })]), {}, MAX);
-      ok(has(other, 'old', 'cost-max', 'critical') && !/مرحلة التعلّم/.test(other.byAd.old.basis || ''), list(other, 'old'));
+      ok(has(other, 'old', 'cost-max', 'critical') && !/وانضاف إعلان جديد/.test(other.byAd.old.basis || ''), list(other, 'old'));
     });
-    // ق٦ في سناب شات (قرار صاحب المنتج ١٩ أكتوبر): نفس القاعدة، والسبب المكتوب تقاسم ميزانية المجموعة — من غير أي كلام
-    // عن «مرحلة تعلّم» سناب شات (مقالتها الرسمية مقرأناهاش)
-    test('ق٦ لسناب شات: السبب تقاسم الميزانية مش مرحلة التعلّم', function () {
-      var snap = { platform: 'Snapchat', source: 'snap:acc_1', setLearns: false };
+    // ق٦ في سناب شات (قرار صاحب المنتج ١٩ أكتوبر): نفس القاعدة من غير أي كلام عن «مرحلة تعلّم» سناب شات (مقالتها الرسمية
+    // مقرأناهاش). ومن الدفعة ٤ (١٣ ديسمبر ٢٠٢٦) الجملة واحدة لكل المنصات: النتيجة بس، من غير الآلية
+    test('ق٦ لسناب شات: نفس جملة «أرقام هذه الأيام غير مستقرة»، ومن غير مرحلة التعلّم', function () {
+      var snap = { platform: 'Snapchat', source: 'snap:acc_1' };
       var r = engine([ad('g1', Object.assign({ daily: steady(100), res: steady(5) }, snap)),
         ad('g2', Object.assign({ daily: steady(100), res: steady(5) }, snap)),
         ad('old', Object.assign({ daily: steady(30), res: [0, 0, 0, 0, 0, 1, 0], aid: 'q1' }, snap)),
         ad('fresh', Object.assign({ daily: [0, 0, 0, 0, 0, 20, 10], age: 1, aid: 'q1' }, snap))], {}, { maxCost: { purchase: 20 } });
       ok(has(r, 'old', 'cost-max', 'critical'), list(r, 'old'));
       var b = r.byAd.old.basis || '';
-      ok(/تتقاسمها إعلاناتها/.test(b) && !/مرحلة التعلّم/.test(b), 'أساس الحكم: ' + b);
+      ok(/وانضاف إعلان جديد لمجموعته الإعلانية \(.+\)، فأرقام هذه الأيام غير مستقرة\./.test(b) && !/مرحلة التعلّم/.test(b), 'أساس الحكم: ' + b);
     });
-    // ر٤٣ (مرحَّل من المرحلة ٤): أساس رقمنا في سناب شات = طلبات المتجر، فسبب الفرق مش «مشاهدة من غير نقر» زي Meta. ومن ٢٥ أكتوبر
-    // رقم المنصة جملة للعلم جوه «إنفاق دون نتائج» (الحكم بالنقر — قرار صاحب المنتج)
-    test('ر٤٣: أساس الرقم من المتجر = جملة رقم المنصة في «إنفاق دون نتائج» تقول سبب الفرق الصحيح', function () {
-      var mk = function (store) { return withLang('ar', function () { return engine(baseAccount().concat([ad('sv', { daily: steady(40), plat: { results: 3, sales: 0 }, baseStore: store })]), {}, { maxCost: { purchase: 20 } }); }); };
+    // ر٤٣ (مرحَّل من المرحلة ٤): رقم المنصة جملة للعلم جوه «إنفاق دون نتائج» (الحكم بالنقر — قرار صاحب المنتج ٢٥ أكتوبر). كانت
+    // بتقول سبب الفرق (Meta «ما فيه دليل كافي…» وسناب شات «ما نحسب إلا اللي يسجّله متجرك»)؛ ومن الدفعة ٤ (١٣ ديسمبر ٢٠٢٦) بتقول
+    // إنه مش داخل في الحكم وبس — جملة واحدة لكل المنصات
+    test('ر٤٣: جملة رقم المنصة في «إنفاق دون نتائج» تقول إنه ما يدخل في الحكم، من غير سبب — باللغتين', function () {
+      var mk = function (lang) { return withLang(lang, function () { return engine(baseAccount().concat([ad('sv', { daily: steady(40), plat: { results: 3, sales: 0 } })]), {}, { maxCost: { purchase: 20 } }); }); };
       var pick = function (r) { return r.byAd.sv.issues.filter(function (i) { return i.code === 'waste-week'; })[0]; };
-      var st = pick(mk(true)), clk = pick(mk(false));
-      ok(st && st.level === 'critical' && /لأننا ما نحسب إلا اللي يسجّله متجرك/.test(st.detail) && !/دليل كافي إن الإعلان هو مصدره/.test(st.detail), st ? st.title + ' — ' + st.detail : list(mk(true), 'sv'));
-      ok(clk && clk.level === 'critical' && /ما فيه دليل كافي إن الإعلان هو مصدره/.test(clk.detail), clk ? clk.detail : list(mk(false), 'sv'));
+      var ar = pick(mk('ar')), en = pick(mk('en'));
+      ok(ar && ar.level === 'critical' && /والمنصة تنسب له ٣ مشتريات، وهذا ما يدخل في الحكم\./.test(ar.detail) && !/دليل كافي|يسجّله متجرك/.test(ar.detail), ar ? ar.title + ' — ' + ar.detail : list(mk('ar'), 'sv'));
+      ok(en && /The platform credits it with 3 [a-z]+; that isn't part of the verdict\./.test(en.detail) && !/enough evidence|your store records/.test(en.detail), en ? en.detail : list(mk('en'), 'sv'));
     });
     // قاعدة ٦ أكتوبر (وقرار صاحب المنتج ١٥ نوفمبر ٢٠٢٦ — التدقيق الشامل ٩٣): نص العميل اللي بيقارن رقمنا برقم المنصة ميذكرش النقر ولا
     // المشاهدة ولا السحب ولا نوافذ النسب، وبيقول «يثبت أنها جاءت من الإعلان». المرور التالي (٩٤): ٩ من الـ ١١ نص اللي اتعادت صياغتها في ٩٣
@@ -3011,15 +3009,33 @@
     // دلوقتي على كل نص حي بيقارن: جملة الطلبات المستبعدة في الكارت، وملخص المتجر، و«وتنسب له المنصة» في تنبيه الإعلان اللي مالوش نتائج
     test('صياغة النسب: كل نص حي بيقارن رقمنا برقم المنصة من غير نقر ولا مشاهدة ولا سحب ولا نوافذ النسب، وبالصيغة المعتمدة — باللغتين', function () {
       var keys = ['cmp.note', 'cmp.noteZero', 'cmp.noteSame', 'cmp.noteMore', 'cmp.noteMoreNone', 'cmp.noteValue',
-        'dx.platWhy', 'dx.platWhyAll', 'dx.noPurchases.plat', 'dx.head.noProven', 'al.platView', 'al.platViewStore'];
+        'dx.platWhy', 'dx.platWhyAll', 'dx.noPurchases.plat', 'dx.head.noProven', 'al.platView'];
       var bad = [];
       withLang('ar', function () { keys.forEach(function (k) { var s = t(k); if (s === k || /نقر|مشاهد|سحب|تمرير|نوافذ|نافذة/.test(s)) bad.push('ar ' + k + ': ' + s); }); });
       withLang('en', function () { keys.forEach(function (k) { var s = t(k); if (s === k || /\bclick|\bview|\bswipe|attribution window/i.test(s)) bad.push('en ' + k + ': ' + s); }); });
       eq(bad, []);
       withLang('ar', function () {
-        ok(/اللي ثابت إنها جاءت من هذا الإعلان/.test(t('cmp.note')) && /ما فيه دليل إن إعلاناتك جابت طلبات/.test(t('dx.head.noProven')) && /اللي ثابت إنها جاءت من إعلاناتك/.test(t('dx.platWhy')) && /ما فيه دليل كافي إن الإعلان هو مصدره/.test(t('al.platView')),
+        ok(/اللي ثابت إنها جاءت من هذا الإعلان/.test(t('cmp.note')) && /ما فيه دليل إن إعلاناتك جابت طلبات/.test(t('dx.head.noProven')) && /اللي ثابت إنها جاءت من إعلاناتك/.test(t('dx.platWhy')) && /، وهذا ما يدخل في الحكم\.$/.test(t('al.platView')),
           'the approved framing («يثبت أنها جاءت من هذا الإعلان»)');
       });
+    });
+    // الدفعة ٤ من مراجعة النصوص الشارحة (١٣ ديسمبر ٢٠٢٦ — Live/audit/2026-12-13-texts-batch4.md): نصوص التنبيهات والأحكام وأسباب «لم يُحكم
+    // بعد» بتقول اللي حصل وأرقامه والمطلوب بس — من غير «لأن…» ولا طريقة الحساب ولا تكرار السطر اللي فوقها. والنصوص دي نفسها بتروح في البريد
+    test('الدفعة ٤: نصوص التنبيهات والأحكام من غير شرح الآلية ولا «لأن…» — باللغتين', function () {
+      var keys = ['pend.noTarget.d', 'pend.learning.d', 'pend.noRef.d', 'pend.noRef.zero', 'pend.costlier.d', 'lv.why.cap.noMax', 'lv.why.cap.ratio',
+        'lv.why.cap.fatigueHurt', 'lv.why.cap.fatigue', 'lv.why.cap.weekStrong', 'lv.why.cap.weekStrongP', 'al.compare', 'al.compareZero', 'al.platView',
+        'al.stopped.a', 'al.waste.a', 'al.wasteNew.a', 'al.lowRoas.a', 'al.cpr.a', 'al.scale.a', 'al.underspendWin.a', 'al.afterEdit.a', 'al.acctZero.a',
+        'al.link.a', 'al.setMerge.a', 'al.wasteNew.d', 'al.fatigue.d', 'al.fatigue.in', 'al.setMerge1', 'al.setMerge2', 'al.setMerge', 'al.cboNote',
+        'basis.relearn', 'al.topStopped.dRes', 'ref.spent.target', 'ref.spent.max', 'ref.spent.usual'];
+      // «لأنك ما حددت» في noMax هي نفسها المطلوب منك (اللي ناقص عشان يصير عاجل) — مش شرح آلية
+      var AR = /لأن(?!ك ما حددت)|بنينا|عشان ما تضيع|بهذه التكلفة|حسب هذا المتوسط|يتجاهله|بنفسها|عادةً|تتأخر|متأخرة|تجرّب توزيعه|نتائج كافية|الفرق مؤكد|حد التنبيه|ضعف المرجع|ضعفها|والعاجل في التكلفة|محسوب بمتوسط|متوسط قيمة الطلب|أول أيام الإعلان|المزايدة أو|مرحلة التعلّم عند|تتقاسم|يبان أثره|الفرصة قائمة|حالياً أفضل|ما زال في فترة التعلّم، لكن/;
+      var EN = /\bbecause\b(?! you haven't set)|judging profit needs|is based on|so this budget|at that (cost|average)|ignore it|spreads spend|usually belongs|recorded late|show up late|still testing|enough results|gap is confirmed|alert level|twice th(e reference|at amount)|urgent cost alert|counted at its|average order value|audience, bidding or|learning phase|to share|effect shows|still stands|currently beats|still learning, but|brings no results|on little spend|every day stopped|wasted spend|Since the cause/;
+      var bad = [];
+      withLang('ar', function () { keys.forEach(function (k) { var s = t(k); if (s === k || AR.test(s)) bad.push('ar ' + k + ': ' + s); }); });
+      withLang('en', function () { keys.forEach(function (k) { var s = t(k); if (s === k || EN.test(s)) bad.push('en ' + k + ': ' + s); }); });
+      eq(bad, []);
+      // ٣ مفاتيح بقت زي غيرها بالظبط بعد الاختصار فاتشالت، والكود بيستعمل الباقي (Meta وسناب شات نفس الجملة)
+      ['al.platViewStore', 'basis.relearnShare', 'al.topStopped.dResMix'].forEach(function (k) { eq(I18N.allKeys().indexOf(k), -1, k); });
     });
     // المرحلة ٥ ق٧: مصدرا حالة المجموعة الإعلانية فشلوا — التنبيه ميقولش إن العيب في الإعلان وهو ممكن يكون إعداد في المجموعة
     test('ق٧: حالة المجموعة غير مقروءة = تنبيه التوصيل بيقول إن السبب قد يكون من المجموعة', function () {
@@ -3038,9 +3054,9 @@
       var r = withLang('ar', function () { return engine(baseAccount().concat([ad('x', { daily: steady(60), res: [3, 0, 0, 0, 0, 0, 0], freq: 7 })]), {}, { maxCost: { purchase: 20 } }); });
       var p = perfOf(r, 'x');
       eq(p.length, 1, list(r, 'x'));
-      ok(p[0].level === 'critical' && /نفس الشخص شاف هذا الإعلان/.test(p[0].detail) && p[0].metrics.indexOf('frequency') > -1, p[0].code + ': ' + p[0].detail);
+      ok(p[0].level === 'critical' && /ونفس الشخص شافه حوالي/.test(p[0].detail) && p[0].metrics.indexOf('frequency') > -1, p[0].code + ': ' + p[0].detail);
       // «صرف بدون نتائج آخر ٣ أيام» فيه جملة المبلغ بلغة المالك («كان يكفي… لحوالي ٩ عمليات شراء») — طفرة ٣٠ نوفمبر ٢٠٢٦: حذفها كان بيعدّي
-      ok(/^«[^»]+» صرف .+ آخر ٣ أيام بدون ولا مشتريات\. والحد اللي حددته لكل عملية شراء .+، يعني هذا الصرف كان يكفي، بهذه التكلفة، لحوالي /.test(p[0].detail), 'the 3-day money reference: ' + p[0].detail);
+      ok(/^«[^»]+» صرف .+ آخر ٣ أيام بدون ولا مشتريات\. والحد اللي حددته لكل عملية شراء .+، يعني هذا الصرف كان يكفي لحوالي /.test(p[0].detail), 'the 3-day money reference: ' + p[0].detail);
       eq(health(r, 'x'), 'review');
       eq(r.alerts.filter(function (a) { return a.adId === 'x'; }).length, 1, 'once in the alert list');
     });
@@ -3069,7 +3085,7 @@
       var r = withLang('ar', function () { return engine(baseAccount().concat([ad('n', { daily: [0, 0, 0, 0, 200, 150, 20], age: 2 })])); });
       eq(health(r, 'n'), 'improve');
       var top = r.byAd.n.issues.filter(function (i) { return i.level === 'warning'; })[0];
-      ok(top && /ما نحكم/.test(r.byAd.n.basis) && r.byAd.n.basis.indexOf('«' + top.title + '»') > -1, r.byAd.n.basis);
+      ok(top && /ونحكم عليه لما يكمل/.test(r.byAd.n.basis) && r.byAd.n.basis.indexOf('«' + top.title + '»') > -1, r.byAd.n.basis);
     });
     test('«إنفاق أعلى من المعتاد» بدليل: نتائج أمس قليلة بشكل صعب يكون صدفة', function () {
       // إنفاق أمس ٢٫٥ ضعف، و٣ نتائج والمتوقع بمعدّله ٥ (احتمالها صدفة نحو ٢٧٪): قبل الإصلاح «مهم»
@@ -3118,7 +3134,7 @@
         ad('m', { daily: steady(1000), res: steady(35), key: 'lead' })];
       var r = withLang('ar', function () { return engine(ads); });
       eq([r.byAd.m.health, r.byAd.m.pending], ['pending', 'costlier']);
-      ok(/أغلى قليلاً من متوسط باقي إعلاناتك/.test(r.byAd.m.pendingTitle) && /الفرق مؤكد/.test(r.byAd.m.basis) && /×١٫٥/.test(r.byAd.m.basis), r.byAd.m.pendingTitle + ' | ' + r.byAd.m.basis);
+      ok(/أغلى قليلاً من متوسط باقي إعلاناتك/.test(r.byAd.m.pendingTitle) && /أعلى بنسبة [٠-٩]+٪ من متوسط باقي إعلاناتك في نفس الفترة \(.+\)\./.test(r.byAd.m.basis) && !/الفرق مؤكد|×١٫٥/.test(r.byAd.m.basis), r.byAd.m.pendingTitle + ' | ' + r.byAd.m.basis);
       eq([r.byAd.g1.health, r.byAd.g2.health], ['good', 'good']);
       // نفس النسبة بأعداد صغيرة (تذبذب، مفيش دليل): «جيد» زي ما هو — من غير الشرط ده ثلث الإعلانات السليمة كانت هتطلع «أغلى»
       var small = withLang('ar', function () {
@@ -3153,7 +3169,7 @@
       var inList = r.alerts.filter(function (a) { return a.adsetId === 's2' && a.code === 'cpr'; });
       eq(inList.length, 1);
       eq((inList[0].setMerged || []).length, 2);
-      ok(/إعلانين ثانيين/.test(inList[0].detail) && /المجموعة الإعلانية/.test(inList[0].advice), inList[0].detail);
+      ok(/إعلانين ثانيين/.test(inList[0].detail) && /راجع جمهور المجموعة ومزايدتها وصفحتها/.test(inList[0].advice), inList[0].detail + ' | ' + inList[0].advice);
       // مجموعة فيها إعلان واحد عليه تنبيه: من غير دمج
       ok(!r.alerts.some(function (a) { return a.adsetId === 's1' && a.setMerged; }));
     });
@@ -3325,7 +3341,7 @@
       ok(has(leads, 'cheap', 'scale'), 'leads: ' + list(leads, 'cheap'));
       var dc = clicks.byAd.dear.issues.filter(function (i) { return i.code === 'cpr'; })[0], dl = leads.byAd.dear.issues.filter(function (i) { return i.code === 'cpr'; })[0];
       // المقارنة بالباقي «مهم» بس (الجولة الرابعة)، وسببه بيقول إن العاجل في التكلفة بأقصى تكلفة تحددها
-      ok(dc && dc.level === 'warning' && /لما تحدد أقصى تكلفة لكل نقرة/.test(dc.levelWhy), dc ? dc.level + ' ' + dc.levelWhy : list(clicks, 'dear'));
+      ok(dc && dc.level === 'warning' && /حدّد أقصى تكلفة لكل نقرة من «الإعدادات» عشان ننبهك عاجلاً\./.test(dc.levelWhy), dc ? dc.level + ' ' + dc.levelWhy : list(clicks, 'dear'));
       ok(dl && dl.level === 'warning', dl ? dl.level : list(leads, 'dear'));
     });
     test('إعلانين مختلفين بنفس الاسم في مجموعتين وعلى كل واحد تنبيه: اسم المجموعة الإعلانية جنب الاسم في القائمة (مش تناقض ظاهري)', function () {
@@ -3417,7 +3433,7 @@
     test('إعلان جديد = «لم يُحكم بعد» بسببه، وإنفاق كبير من غير نتائج وهو جديد = «مهم»', function () {
       var r = engine(baseAccount().concat([ad('n1', { daily: [0, 0, 0, 0, 0, 10, 5], age: 1 }), ad('n2', { daily: [0, 0, 0, 0, 0, 200, 100], age: 1 })]));
       eq([health(r, 'n1'), r.byAd.n1.pending], ['pending', 'learning']);
-      ok(/فترة/.test(r.byAd.n1.basis) || /توزيعه/.test(r.byAd.n1.basis), r.byAd.n1.basis);
+      ok(/^بدأ من .+، ونحكم عليه لما يكمل .+\./.test(r.byAd.n1.basis), r.byAd.n1.basis);
       ok(has(r, 'n2', 'waste-new', 'warning') && health(r, 'n2') === 'improve', list(r, 'n2'));
       // المبلغ أيام مكتملة (لحد أمس) — والجملة بتقول كده (مراجعة المرحلة ٤ ر٦٨)
       var n2 = withLang('ar', function () { return engine(baseAccount().concat([ad('n2', { daily: [0, 0, 0, 0, 0, 200, 100], age: 1 })])); }).byAd.n2.issues.filter(function (i) { return i.code === 'waste-new'; })[0];
@@ -9229,8 +9245,7 @@
       });
     });
     // اتساق الصياغة (٩٨): الإنجليزي من غير مصطلحات مطوّرين (العربي بيقول «مكتبة Meta» و«الخادم»؛ وFYI اسم مستوى «للعلم» نفسه فمش منها)، واسم Snapchat بالحروف
-    // اللاتينية في كل النص العربي زي Meta وGoogle وTikTok (فيسبوك وإنستغرام بالعربي في كل مكان)، و«تتقاسمها إعلاناتها» (جمع مؤنث سالم
-    // لغير العاقل)، و«انتهت الجلسة» بمنصتين — {list} = «Meta and Snapchat» كانت بتبقى «its ads» و«log in again» والعربي «أعد الربط»
+    // اللاتينية في كل النص العربي زي Meta وGoogle وTikTok (فيسبوك وإنستغرام بالعربي في كل مكان)، و«انتهت الجلسة» بمنصتين — {list} = «Meta and Snapchat» كانت بتبقى «its ads» و«log in again» والعربي «أعد الربط»
     test('اتساق الصياغة: ولا SDK ولا backend بالإنجليزي، وSnapchat بالحروف اللاتينية في العربي، وجمل اتصلّحت', function () {
       var bad = [];
       withLang('en', function () { I18N.allKeys().forEach(function (k) { var v = t(k); if (/\bSDK\b|\bbackend\b/.test(v)) bad.push('en ' + k + ': ' + v); }); });
@@ -9244,7 +9259,6 @@
         ok(!/\bits ads\b|log in again/.test(two) && /reconnect/.test(two), two);
       });
       withLang('ar', function () {
-        ok(/تتقاسمها إعلاناتها/.test(t('basis.relearnShare')), t('basis.relearnShare'));
         eq(t('x.pv.snapPage'), 'شوف الإعلان مثل ما يظهر على Snapchat');
       });
     });
@@ -13152,7 +13166,8 @@
       var ads = [a8('m1', { key: 'message', daily: [100, 100, 100, 100, 100, 100, 100, 50], res: [50, 50, 50, 50, 50, 50, 50, 20] }), off];
       var r = withLang('ar', function () { return engine(ads, { 'meta:act_1': { label: 'Meta — T', currency: 'SAR', timeZone: 'UTC', metaAccountStatus: 1 } }); });
       var a = r.alerts.filter(function (x) { return x.code === 'top-stopped'; })[0];
-      ok(a && /٥٠٪/.test(a.detail) && a.detail.indexOf('بمتوسط تكلفته') > -1, a ? a.detail : 'no alert (14 leads of 364 results by count = 4%)');
+      // الدفعة ٤ (١٣ ديسمبر ٢٠٢٦): شرح طريقة الحساب («كل نوع بمتوسط تكلفته») اتشال من النص — النسبة نفسها هي اللي بتثبت الحساب
+      ok(a && /من نتائج حسابك آخر ٧ أيام ٥٠٪، والحالة الآن/.test(a.detail) && a.detail.indexOf('بمتوسط تكلفته') === -1, a ? a.detail : 'no alert (14 leads of 364 results by count = 4%)');
     });
     test('العائد جنب المستهدف: ×٤٫٩٦ مش «×٥، أقل من المستهدف (×٥)»', function () {
       var c = a8('rx', { daily: [100, 100, 100, 100, 100, 100, 100, 0], res: [2, 2, 2, 2, 2, 2, 2, 0], sales: [496, 496, 496, 496, 496, 496, 496, 0] });
@@ -13570,7 +13585,7 @@
       ok(after && after.level === 'opportunity', after ? after.level + ' | ' + after.detail : issuesOf(r, 'sc'));
       eq([r.byAd.sc.health, !!r.byAd.sc.editTag], ['good', true]);
       // والاقتراح: استنى أثر التعديل قبل أي زيادة تانية — مش «زوّد ميزانيته» والميزانية اتضاعفت أمس
-      ok(after.advice.indexOf('انتظر حتى تكمل ٣ أيام') === 0 && after.advice.indexOf('من ١٠ ر.س إلى ٢٠ ر.س') > -1, after.advice);
+      ok(after.advice.indexOf('انتظر ٣ أيام كاملة بعد آخر تعديل') === 0 && after.advice.indexOf('من ١٠ ر.س إلى ٢٠ ر.س') > -1, after.advice);
     });
     test('انخفاض إنفاق الحساب: النص بيقول المتوسط اتحسب على كام يوم (٦ أيام قبل أمس — مش إنفاق الـ٧ أيام ÷ ٧)', function () {
       var ads = [a8('d1', { daily: [200, 200, 200, 200, 200, 200, 60, 10], res: [2, 2, 2, 2, 2, 2, 1, 0] }),

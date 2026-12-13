@@ -3637,7 +3637,7 @@ Deno.test('قرار العاجل بالمحرك الحقيقي: «عاجل» ب�
       headline: 'H', desc: '', caption: 'C', format: 'image', themeClass: 'pv-t1', thumbUrl: null, landing: 'https://example.com', landingKind: 'website', active: true,
       pausedLevel: null, daily, dailyResults: res, dailySales: [0, 0, 0, 0, 0, 0, 0], dailyDates: keys, spend, results: r, resultKey: 'purchase', cpr: r ? spend / r : null,
       roas: null, frequency: null, daysAgo: 30, updatedDaysAgo: 5, currency: 'SAR', reviewStatus: null, deliveryReason: null, platformStatus: 'ACTIVE', period: null,
-      adsetId: null, statusPartial: false, plat: null, baseStore: false, setLearns: true };
+      adsetId: null, statusPartial: false, plat: null };
   };
   const n = (v: number) => [v, v, v, v, v, v, v];
   const cands = [ad('good1', n(100), n(5)), ad('good2', n(100), n(5)), ad('waste', [100, 100, 100, 100, 100, 100, 20], [5, 5, 5, 0, 0, 0, 0])];
@@ -6166,7 +6166,7 @@ Deno.test('قرار العاجل — إعلانين بيهدروا في نفس �
       headline: 'H', desc: '', caption: 'C', format: 'image', themeClass: 'pv-t1', thumbUrl: null, landing: 'https://example.com', landingKind: 'website', active: true,
       pausedLevel: null, daily, dailyResults: res, dailySales: [0, 0, 0, 0, 0, 0, 0], dailyDates: keys, spend, results: r, resultKey: 'purchase', cpr: r ? spend / r : null,
       roas: null, frequency: null, daysAgo: 30, updatedDaysAgo: 5, currency: 'SAR', reviewStatus: null, deliveryReason: null, platformStatus: 'ACTIVE', period: null,
-      adsetId, statusPartial: false, plat: null, baseStore: false, setLearns: true };
+      adsetId, statusPartial: false, plat: null };
   };
   const n = (v: number) => [v, v, v, v, v, v, v];
   const W = [100, 100, 100, 100, 100, 100, 20], R = [5, 5, 5, 0, 0, 0, 0];

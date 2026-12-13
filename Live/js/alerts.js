@@ -625,7 +625,7 @@
     var judgedW = !!R && spendW >= R && (resW >= 2 || spendW >= 2 * R);
     // جملة المرجع في نص الإنفاق دون نتائج: كان الإنفاق ده يكفي لكام نتيجة بالتكلفة المسموحة
     var refSpent = function (sp) {
-      return refKind ? t('ref.spent.' + refKind, { one: one, r: money(R), avg: money(R), aov: aovW ? money(aovW) : '', target: fmt.num(s.roasTarget || 0),
+      return refKind ? t('ref.spent.' + refKind, { one: one, r: money(R), avg: money(R),
         expPhrase: countText(Math.round(Math.max(1, sp / R)), c.resultKey, fmt) }) : '';
     };
     // العائد جنب حد بيتقارن بيه في نفس الجملة: لو التقريب لخانة واحدة بيخلّيه زي الحد بالظبط بنكتبه بخانتين — «×٥، أقل من
@@ -713,7 +713,7 @@
       if (key === 'little' || key === 'noRef') {
         return resW > 0 ? t('pend.noRef.d', { count: countText(resW, c.resultKey, fmt), one: one }) : t('pend.noRef.zero', { spend: money(spendW), label: label, one: one });
       }
-      if (key === 'costlier') return t('pend.costlier.d', { one: one, cpr: money(ownCpr), pct: fmt.int((ownCpr / refCpr - 1) * 100), avg: money(refCpr), warn: fmt.num(s.cprWarnMultiple) });
+      if (key === 'costlier') return t('pend.costlier.d', { one: one, cpr: money(ownCpr), pct: fmt.int((ownCpr / refCpr - 1) * 100), avg: money(refCpr) });
       return t('pend.' + key + '.d');
     }
     // سطر «لماذا عاجل / لماذا مهم وليس عاجلاً» — من الخط اللي اتخطّى والإنفاق (ev فوق): «عاجل لأن عائده ×٣ تحت العائد المستهدف الذي حددته
@@ -819,8 +819,10 @@
       // المنصة بتنسب له نتائج بعد المشاهدة من غير نقر (أو بنوافذ النسب بتاعتها في سناب شات): جملة للعلم بس — أساسنا النقر (قرار ٦ أكتوبر)،
       // وصاحب المنتج (٢٥ أكتوبر، الجولة الرابعة): «إعلان لم يحقق مبيعات بالنقر… والمنصة تنسب له من المشاهدة، رغم صرف ضعف الحد الأقصى
       // للتكلفة المحددة أو أكثر فيعتبر عاجل وليس مهم فقط، لأننا نعتمد على النقر وليس المشاهدة». كانت «مهم» من ١١ أكتوبر (waste-view)
+      // الدفعة ٤ من مراجعة النصوص (١٣ ديسمبر ٢٠٢٦): الجملة بتقول إن الرقم ده مش داخل في الحكم وبس، من غير السبب — فبقت جملة واحدة
+      // لكل المنصات (كان فيه نص تاني لسناب شات بسبب مختلف، وحقل baseStore اتشال معاه)
       var platView = resW === 0 && spendW > 0 && c.plat && c.plat.results >= 1
-        ? t(c.baseStore ? 'al.platViewStore' : 'al.platView', { plat: countText(c.plat.results, c.resultKey, fmt) }) : '';
+        ? t('al.platView', { plat: countText(c.plat.results, c.resultKey, fmt) }) : '';
       if (weekDry && spendW >= R) {
         wasteRaised = true;
         var dryLv = redLv(spendW), dryHot = dryLv === 'critical';
@@ -1162,8 +1164,9 @@
     }
     // ق٦: إخوات الإعلان الجديد يعرفوا السبب — «أرقام هذه الأيام غير مستقرة» (وبرضه القواعد الموصوفة فوق مش بتوصل عاجل)
     if (reLearn && c.active && basis) {
-      // Meta: «رجعت لمرحلة التعلّم» (موثّق عندها). غيرها: سبب التوزيع وحده — تقاسم ميزانية المجموعة (setLearns)
-      basis += t(c.setLearns ? 'basis.relearn' : 'basis.relearnShare',
+      // الدفعة ٤ (١٣ ديسمبر ٢٠٢٦): النتيجة بس («أرقام هذه الأيام غير مستقرة») من غير الآلية — كانت Meta «رجعت لمرحلة التعلّم»
+      // وسناب شات «تقاسم الميزانية» (وحقل setLearns اتشال معاها)، والجملة الواحدة صح للمنصتين
+      basis += t('basis.relearn',
         { when: newSib === 0 ? t('edit.when.0') : (newSib === 1 ? t('edit.when.1') : t('edit.when.n', { days: daysText(newSib, fmt) })) });
     }
     // تغيّر آخر الأيام (طلب صاحب المنتج ٣ نوفمبر ٢٠٢٦: «إعلان أداؤه جيد لفترة ثم انخفض بفرق كبير آخر يومين يظل الحكم على الفترة
@@ -1438,7 +1441,8 @@
     if (RECENT_ON && totalValue > 0 && acc.activeCount > 0) {
       var justStopped = function (c) { return !c.active && sum(c.daily || [], DAY_BEFORE, TODAY) > 0; };
       var topText = function (name, value, share, status) {
-        return t(acc.hasSales ? 'al.topStopped.d' : (acc.mixedTypes ? 'al.topStopped.dResMix' : 'al.topStopped.dRes'), { name: name, pct: fmt.int(share * 100), value: money(value), status: status });
+        // الدفعة ٤ (١٣ ديسمبر ٢٠٢٦): نص الأنواع المختلطة كان نفس ده + شرح طريقة الحساب بين قوسين، فاتشال
+        return t(acc.hasSales ? 'al.topStopped.d' : 'al.topStopped.dRes', { name: name, pct: fmt.int(share * 100), value: money(value), status: status });
       };
       var camps = {}, doneCamp = {};
       ads.forEach(function (c) {
