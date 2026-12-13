@@ -313,7 +313,6 @@
     PLATFORMS.forEach(function (p) { disconnectPlatform(p, true); });
     try { sessionStorage.removeItem(SESSION_KEY); sessionStorage.removeItem(OAUTH_STATE_KEY); } catch (e) { /* مقفول */ }
     lastUpdatedAt = null;
-    document.getElementById('tConnectTitle').textContent = t('status.title');
     setStatus(msg('s.disconnectedAll'));
     render();
   }
@@ -2899,14 +2898,27 @@
   }
   // مجموع بعملات مختلفة: كلها مربوطة بالدولار بسعر رسمي = مبلغ واحد بالعملة المختارة (قرار ٢٥ أكتوبر — DX.pegRate)، وإلا كل عملة
   // لوحدها (جمع جنيه مع دولار من غير سعر رسمي يطلع رقم بلا معنى). صفر بعملة الحساب المعروض
-  function moneyByCur(map) {
+  // to = عملة العرض لو محددة (الملخص بعملته، ومربع «ما حققته» بعملة واحدة): المبلغ بيتحوّل لها حتى لو بعملة واحدة بس، لو مربوطة.
+  // فحص حي ١٣ ديسمبر ٢٠٢٦: «اليوم حتى الآن: إنفاق ٣٢ $» تحت ملخص كله بالريال (إنفاق النهارده كان من Snapchat بس)
+  function moneyByCur(map, to) {
     var keys = Object.keys(map).filter(function (k) { return map[k] > 0; });
+    if (to && keys.every(function (k) { return DX.pegRate(k, to); })) {
+      var inTo = 0;
+      keys.forEach(function (k) { inTo += map[k] * DX.pegRate(k, to); });
+      return money(inTo, to);
+    }
     if (keys.length > 1 && keys.every(function (k) { return k && DX.pegRate(k, 'USD'); })) {
       var to = targetCurrency(map), sum = 0;
       keys.forEach(function (k) { sum += map[k] * DX.pegRate(k, to); });
       return money(sum, to);
     }
     return keys.length ? keys.map(function (k) { return money(map[k], k || null); }).join(' + ') : money(0, defaultCurrency());
+  }
+  // عملة واحدة لمبالغ كذا خانة جنب بعض: لو كلها بعملة واحدة = null (زي ما هي)، وإلا عملة العرض (targetCurrency: اختيار الإعدادات أو الأكبر)
+  function oneCurrency(maps) {
+    var all = {};
+    maps.forEach(function (m) { Object.keys(m || {}).forEach(function (k) { if (m[k] > 0) all[k] = (all[k] || 0) + m[k]; }); });
+    return Object.keys(all).length > 1 ? targetCurrency(all) : null;
   }
   // سطور تحت أرقام الملخص: النهارده لوحده (الأرقام فوق أيام مكتملة — لو الفترة المختارة فيها النهارده)، والنتائج اللي
   // مش مشتريات (محادثات، عملاء محتملين…) اللي الملخص مبيحسبهاش — عشان متختفيش من الصفحة بعد ما شريط «ملخص الأداء» اتشال
@@ -2942,7 +2954,9 @@
       });
       // فترة مقارنة فيها النهارده: «لا يدخل في المقارنة» كانت هتبقى غلط (فحص حي ٧ نوفمبر)
       var inCmp = dxState.report && dxState.report.lens && dxState.report.lens.prevOpen;
-      out.push({ today: true, text: t(inCmp ? 'dx.todayCmp' : 'dx.today', { parts: DX.listText([t('dx.todaySpend', { v: moneyByCur(spend) })].concat(resultTexts(res))) }) });
+      // بعملة الملخص نفسه (report.currency — المحوّلة لو المنصات بعملات مختلفة)
+      var viewCur = dxState.report && dxState.report.currency;
+      out.push({ today: true, text: t(inCmp ? 'dx.todayCmp' : 'dx.today', { parts: DX.listText([t('dx.todaySpend', { v: moneyByCur(spend, viewCur) })].concat(resultTexts(res))) }) });
     }
     var pc = platCompare(dxShownPlats());
     if (pc) out.push(pc);
@@ -3847,7 +3861,7 @@
   var NBSP = String.fromCharCode(160);
   function keepTogether(s) { return s.replace(/ /g, NBSP); }
   function dotted(parts) { return parts.join(NBSP + '· '); }
-  function moneyInLine(map) { return moneyByCur(map).split(' + ').map(keepTogether).join(' + '); }
+  function moneyInLine(map, to) { return moneyByCur(map, to).split(' + ').map(keepTogether).join(' + '); }
   // صف مشكلة في القائمة التفصيلية: الإعلان وحالته، والأوقات (بدأت، رصدناها، وصلتك، تصرّفت، انتهت)، وضاع قبل تنبيهنا وبعده، والتوفير التقديري،
   // والأيام الناقصة صراحةً (انقطاع القراءة — من غير تخمين)، وزرار الأيام. inPeriod = قائمة الفترة: مبالغ المشكلة اللي جوّه الفترة لو مش كلها
   // (مجموع السطور دي = المربعات فوق)
@@ -3993,26 +4007,29 @@
       html += '<p class="value-notice" data-new>' + esc(t('val.notice')) + ' <a href="/privacy" target="_blank" rel="noopener">' + esc(t('val.notice.link')) + '</a></p>';
     }
     var hasMoney = d.period.sum && (Object.keys(d.period.lost).length || Object.keys(d.period.saving).length);
+    // عملة واحدة لكل مبالغ المربع (فحص حي ١٣ ديسمبر ٢٠٢٦): كل خانة كانت بتختار عملتها لوحدها، فتوفير مشاكله كلها من Snapchat كان
+    // هيطلع بالدولار جنب «ضاع» بالريال
+    var vCur = oneCurrency([d.period.saving, d.period.lost, d.pending.daily, d.life.saving, d.life.lost]);
     // مفيش ولا مشكلة ولا مبلغ في الفترة: لو السجل فيه مشكلات في أيام تانية «لا تنبيهات في هذه الفترة»، وإلا إزاي بنسجّل
     if (d.sources && !d.period.n && !hasMoney && (d.any || !d.off)) html += '<p class="value-empty">' + esc(t(d.any ? 'val.noneInPeriod' : 'val.start')) + '</p>';
     if (d.period.n || hasMoney) {
       html += '<div class="value-tiles">' +
         tile(t('val.found.k'), ar(d.period.n), t('val.found.states', { h: ar(d.period.handled), o: ar(d.period.open), e: ar(d.period.ended) }), '',
           '<button type="button" class="value-read value-open" data-value-open>' + esc(t('val.found.open')) + '</button>') +
-        tile(t('val.saving.k'), moneyByCur(d.period.saving), t('val.saving.s')) +
-        tile(t('val.lost.k'), moneyByCur(d.period.lost), t('val.lost.s'), 'value-tile-lost') + '</div>';
+        tile(t('val.saving.k'), moneyByCur(d.period.saving, vCur), t('val.saving.s')) +
+        tile(t('val.lost.k'), moneyByCur(d.period.lost, vCur), t('val.lost.s'), 'value-tile-lost') + '</div>';
     }
     if (d.pending.n) {
       // من غير عدد: التنبيهات المعرّضة للهدر «الآن» غير «تحتاج تدخّلك» اللي في المربع (مشكلات الفترة المختارة) — رقمين مختلفين لنفس المعنى جنب بعض كانوا
       // بيلخبطوا. ومن غير أي مبلغ يومي (إعلانات مصرفتش في آخر أيام) الجملة من غير «وتضيّع حوالي ٠»
       var one = d.pending.n === 1 ? '1' : '', wastes = Object.keys(d.pending.daily).some(function (k) { return d.pending.daily[k] > 0; });
-      html += '<div class="value-pending"><span>' + esc(wastes ? t('val.pending' + one, { v: moneyInLine(d.pending.daily) }) : t('val.pendingOnly' + one)) + '</span>' +
+      html += '<div class="value-pending"><span>' + esc(wastes ? t('val.pending' + one, { v: moneyInLine(d.pending.daily, vCur) }) : t('val.pendingOnly' + one)) + '</span>' +
         '<button type="button" class="value-cta" data-kpi="risk">' + esc(t('val.cta' + one)) + '</button></div>';
     }
     // من أول مشكلة اتسجّلت (قرار صاحب المنتج ٢٦ نوفمبر: «يظل العميل يشعر بقيمة الأداة من وقت تسجيله») — لو فيه أكتر من مشكلات الفترة
     if (d.life.n > d.period.n) {
       html += '<p class="value-empty value-life">' + esc(t('val.life', { since: fmtKey(d.life.since), n: problemsText(d.life.n),
-        saved: moneyInLine(d.life.saving), lost: moneyInLine(d.life.lost) })) + '</p>';
+        saved: moneyInLine(d.life.saving, vCur), lost: moneyInLine(d.life.lost, vCur) })) + '</p>';
     }
     var track = valueTrackHtml(d);
     html += track.lost;

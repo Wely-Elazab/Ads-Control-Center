@@ -4058,6 +4058,13 @@
         setCurPref(null);
         eq(moneyByCur({ SAR: 1000, USD: 10 }), money(1037.5, 'SAR'), 'automatic: the bigger amount (in dollars) decides');
         eq(moneyByCur({ EGP: 500, USD: 10 }), money(500, 'EGP') + ' + ' + money(10, 'USD'), 'the Egyptian pound floats: side by side');
+        // عملة عرض محددة: المبلغ بعملة واحدة بيتحوّل لها (سطر النهارده تحت ملخص بالريال — فحص حي ١٣ ديسمبر ٢٠٢٦)، والعملة العايمة زي ما هي
+        eq(moneyByCur({ USD: 32 }, 'SAR'), money(120, 'SAR'));
+        eq(moneyByCur({ USD: 32 }), money(32, 'USD'), 'no view currency: as it is');
+        eq(moneyByCur({}, 'SAR'), money(0, 'SAR'), 'zero in the view currency');
+        eq(moneyByCur({ EGP: 500 }, 'SAR'), money(500, 'EGP'), 'a floating currency is never converted');
+        eq(oneCurrency([{ USD: 10 }, { SAR: 375 }, {}]), 'SAR', 'one currency for amounts side by side: the bigger one');
+        eq(oneCurrency([{ USD: 10 }, { USD: 5 }, null]), null, 'already one currency: nothing to convert');
         eq([DX.pegRate('SAR', 'USD'), DX.pegRate('USD', 'AED'), DX.pegRate('KWD', 'USD'), DX.pegRate('SAR', 'SAR')], [1 / 3.75, 3.6725, null, 1]);
       } finally { restore(); }
     });
@@ -4214,6 +4221,9 @@
       loadAdsForAccount = function (id) { picked = id; };
       try { loadAdAccounts(); } finally { loadAdsForAccount = realLoad; if (hadFB) window.FB = prevFB; else delete window.FB; }
       eq([picked, accountSelect.value], ['act_2', 'act_2']);
+      // عنوان شريط الحالة لقارئ الشاشة بيفضل «حالة الاتصال» (فحص حي ١٣ ديسمبر ٢٠٢٦: كان بيتغيّر لـ«متصل بحساب Meta — عشان تضيف منصة
+      // ثانية…» حتى والتلات منصات متصلة)
+      eq(document.getElementById('tConnectTitle').textContent, t('status.title'));
     });
     test('خطأ Meta 190 = الجلسة انتهت (مش عطل)', function () {
       ok(isMetaAuthError({ code: 190 }) && isMetaAuthError({ code: '102' }), 'auth codes');
@@ -10282,6 +10292,20 @@
         ok(h.indexOf('١ عولجت · ١ تحتاج تدخّلك · ١ انتهت بدون تصرّف') > -1, 'the three states: ' + h.slice(0, 700));
         ok(/value-tile value-tile-lost"><span class="value-k">ضاع قبل التصرّف<\/span><b class="value-v">٣٢٠ ر\.س<\/b>/.test(h), 'lost in the period');
         ok(/<span class="value-k">توفير تقديري<\/span><b class="value-v">١٢٠ ر\.س<\/b>/.test(h), 'estimated savings in the period');
+        // عملة واحدة في المربع كله (فحص حي ١٣ ديسمبر ٢٠٢٦): توفير مشاكله كلها من Snapchat كان هيطلع بالدولار جنب «ضاع» بالريال
+        // — وكمان سطر الهدر اليومي («تحتاج نظرتك الآن») وسطر «من بدايتك»
+        var mixed = valueData(null, []);
+        mixed.period.saving = { USD: 10 }; mixed.period.lost = { USD: 20 };
+        mixed.pending.n = 1; mixed.pending.daily = { USD: 4 };
+        mixed.life.saving = { USD: 10 };
+        var mh = withLang('ar', function () { return valuePanelHtml(mixed); }).split(String.fromCharCode(160)).join(' ');
+        var inSar = withLang('ar', function () { return money(37.5, 'SAR'); });
+        var pendLine = (/<div class="value-pending"><span>([\s\S]*?)<\/span>/.exec(mh) || [])[1] || '';
+        ok(pendLine.indexOf(withLang('ar', function () { return money(15, 'SAR'); })) > -1, 'the daily waste in riyals too: ' + pendLine);
+        var lifeLine = (/<p class="value-empty value-life">([\s\S]*?)<\/p>/.exec(mh) || [])[1] || '';
+        ok(lifeLine.indexOf(inSar) > -1, 'and the line since you started: ' + lifeLine);
+        ok(mh.indexOf('<span class="value-k">توفير تقديري</span><b class="value-v">' + inSar + '</b>') > -1, 'savings in riyals: ' + mh.slice(mh.indexOf('value-tiles'), mh.indexOf('value-tiles') + 400));
+        ok(mh.indexOf('<span class="value-k">ضاع قبل التصرّف</span><b class="value-v">' + withLang('ar', function () { return money(75, 'SAR'); }) + '</b>') > -1, 'losses in riyals too');
         ok(h.indexOf('اكتشفنا ٤ مشكلات') > -1, 'since you started');
         ok(h.indexOf('نقرأ Meta — متجر النخبة كل يوم') > -1, 'the daily read line');
         ok(h.indexOf('المشكلات بالتفصيل (٤)') > -1 && (h.match(/class="value-row /g) || []).length === 4, 'the detailed list: four rows');
@@ -11575,6 +11599,9 @@
           // فترة مش فيها النهارده: سطره لوحده زي الأول، و«هذا الشهر» فيه النهارده فمبيظهرش
           period = { preset: 'last7' };
           ok(storeLines(['meta']).some(function (l) { return l.today; }), 'last 7 days: today on its own line');
+          // بعملة الملخص (فحص حي ١٣ ديسمبر ٢٠٢٦: «إنفاق ٣٢ $» تحت ملخص كله بالريال) — إعلانات الاختبار بالريال والملخص هنا بالدولار
+          var tl = storeLines(['meta']).filter(function (l) { return l.today; })[0].text;
+          ok(tl.indexOf(money(10 * DX.pegRate('SAR', 'USD'), 'USD')) > -1, 'today in the summary currency: ' + tl);
           period = { preset: 'thisMonth' };
           ok(!storeLines(['meta']).some(function (l) { return l.today; }), 'this month already includes today');
           period = { preset: 'thisWeek' };

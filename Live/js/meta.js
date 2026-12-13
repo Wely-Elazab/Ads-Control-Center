@@ -118,7 +118,6 @@
         };
       });
       setPlatformOptions('meta', data.map(function (a) { return { value: a.id, label: 'Meta — ' + (a.name || a.id) }; }));
-      document.getElementById('tConnectTitle').textContent = t('title.metaConnected');
       // بعد استرجاع الجلسة بنحدّث بيانات الحساب (حالته وحد الصرف) الأول، وبعدين نحمّل نفس الحساب المحفوظ.
       // غير كده: آخر حساب اختاره العميل ← أول حساب شغّال (account_status = 1) — مش أول حساب في القايمة
       // (كان ممكن يبقى حساب مقفول من سنين، فالعميل يلاقي الأداة فاضية)
