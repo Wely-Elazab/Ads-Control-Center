@@ -9201,6 +9201,8 @@
       var bad = [];
       withLang('en', function () { I18N.allKeys().forEach(function (k) { var v = t(k); if (/\bSDK\b|\bbackend\b/.test(v)) bad.push('en ' + k + ': ' + v); }); });
       withLang('ar', function () { I18N.allKeys().forEach(function (k) { var v = t(k); if (/سناب ?شات/.test(v)) bad.push('ar ' + k + ': ' + v); }); });
+      // فحص حي ١٣ ديسمبر ٢٠٢٦: «Google Ads's figure» — اسم المنصة من غير 's في الإنجليزي (Google Ads بينتهي بـ s)
+      withLang('en', function () { I18N.allKeys().forEach(function (k) { var v = t(k); if (/\{(plat|platform|p|name)\}'s\b/.test(v)) bad.push('en ' + k + ': ' + v); }); });
       eq(bad, []);
       withLang('en', function () {
         eq(t('s.metaSdkLoading'), 'The Meta library is still loading — try again in a second.');
