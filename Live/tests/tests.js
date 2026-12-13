@@ -5613,13 +5613,19 @@
       return Promise.all(['/invite.html', '/help.html', '/terms.html', '/home.html', '/privacy.html', '/data-deletion.html'].map(getText)).then(function (pages) {
         var strip = function (html) { return parse(html.replace(/<!--[\s\S]*?-->/g, '')).body.textContent.replace(/\s+/g, ' '); };
         var invite = strip(pages[0]), help = strip(pages[1]), terms = strip(pages[2]), home = strip(pages[3]), privacy = strip(pages[4]), deletion = strip(pages[5]);
-        // ربط المتجر اتشال ١٣ ديسمبر ٢٠٢٦: السياسة وصفحة الحذف بتقول إنه وقف وإن نسخه اللي فاضلة بتتمسح — مفيش وصف له كخاصية شغّالة، ولا
+        // ربط المتجر اتشال ١٣ ديسمبر ٢٠٢٦، ونسخه اللي كانت فاضلة اتمسحت نفس اليوم (20261213081851_drop_store_connections.sql): السياسة وصفحة
+        // الحذف بتقول إنه وقف وإن نسخه اتمسحت، ومفيش «اللي فاضل منه» في أي حتة — مفيش وصف له كخاصية شغّالة، ولا
         // استثناء «فصل» Google لمالك متجر مربوط (الإلغاء عند Google بيحصل دايماً — Live/api/google-token.js)
         ok(privacy.indexOf('يستطيع مالك المتجر وحده أن يربط متجره') < 0 && privacy.indexOf('only the store owner can connect the store') < 0 &&
           privacy.indexOf('نقرؤه حينها عن طريق ربط المتجر') < 0 && privacy.indexOf('we then read it through the store\'s connection') < 0 &&
           privacy.indexOf('حتى لا يتوقف ربط متجر') < 0 && privacy.indexOf('so the store\'s connection keeps working') < 0 && privacy.indexOf('so your store\'s connection keeps working') < 0 &&
           (privacy.match(/أوقفنا هذه الخاصية في ١٣ ديسمبر ٢٠٢٦/g) || []).length === 1 && (privacy.match(/we discontinued this feature on December 13, 2026/g) || []).length === 1,
           'privacy: the store connection is described as discontinued, in both languages');
+        var left = ['ما بقي مشفّراً من ربط', 'ما بقي لدينا من نسخ الربط', 'وما بقي من ربط', 'ما بقي من ربطه', 'what remains, encrypted, of', 'connection copies we still hold',
+          'what remains of a store\'s connection', 'What remains of a store\'s connection', 'what remains of its platform connections', 'what remains of store connections'];
+        eq(left.filter(function (s) { return privacy.indexOf(s) > -1 || deletion.indexOf(s) > -1; }), [], 'privacy and data deletion: no copies of the store connection are left to delete');
+        ok(privacy.indexOf('وحذفنا في اليوم نفسه كل ما كان لدينا من نسخ هذا الربط المقفلة والمشفّرة.') > -1 &&
+          privacy.indexOf('On the same day we deleted all the locked, encrypted copies of these connections that we held.') > -1, 'privacy: the copies were deleted the same day, in both languages');
         ok(deletion.indexOf('ويستطيع إلغاء ربط المتجر') < 0 && deletion.indexOf('or remove only its connection to Google') < 0 &&
           deletion.indexOf('لحسابات Meta وSnapchat وGoogle Ads للملخص وللسجل') > -1 && deletion.indexOf('for Meta, Snapchat and Google Ads accounts for the summary and the record') > -1,
           'data deletion: no store connection to remove, and the Google read access is listed');
@@ -9907,9 +9913,10 @@
         if (old.stored == null) localStorage.removeItem(VALUE_NOTICE_KEY); else localStorage.setItem(VALUE_NOTICE_KEY, old.stored);
       }
     });
-    // حساب Google والتسجيل لسه مش شغّال له (٨ ديسمبر ٢٠٢٦ — Google بتشترط الموافقة على السياسة المحدّثة، وبتيجي مع الدخول الجاي: value.ts valueOn): سطر
-    // برّه الجزء المطوي بالسبب ومتى يبدأ، من غير زرار. والتسجيل واقف = ملاحظة الإيقاف بس
-    test('قيمة الأداة: حساب Google قبل موافقته على السياسة المحدّثة — سطر بالسبب ومتى يبدأ، ومفيش سطر لو التسجيل واقف', function () {
+    // حساب Google والتسجيل لسه مش شغّال له (Google بتشترط الموافقة على السياسة المحدّثة، وبتيجي مع الدخول الجاي: value.ts valueOn): مفيش سطر
+    // عنه خالص — الشرح في سياسة الخصوصية بس (قرار صاحب المنتج ١٣ ديسمبر ٢٠٢٦: العميل له الميزة مش الشرح؛ من ٨ ديسمبر كان فيه سطر برّه الجزء
+    // المطوي بالسبب ومتى يبدأ). والتسجيل واقف = ملاحظة الإيقاف بس
+    test('قيمة الأداة: حساب Google قبل موافقته على السياسة المحدّثة — مفيش سطر عنه ولا شرح، والتسجيل واقف = ملاحظة الإيقاف بس', function () {
       var src = 'google:123-456-7890', old = { act: activeSources.google, meta: activeSources.meta, snap: activeSources.snapchat, info: accountInfo[src], rec: valueRec[src],
         state: userSetState, set: userSet, period: period, opts: platformOptions.google };
       var html = function (lang) { return withLang(lang, function () { return valuePanelHtml(valueData(null, [])); }); };
@@ -9921,15 +9928,16 @@
         userSetState = 'ready'; userSet = { prefs: { valueSeen3: true } };
         var r = resolvePeriodFor('UTC');
         valueRec[src] = { consent: false, track: null, tracked: null, since: r.since, until: r.until, problems: [] };
-        var h = html('ar');
-        ok(h.indexOf('نبدأ سجل Google Ads — ') > -1 && h.indexOf('من دخولك القادم إلى Ads Center') > -1, 'the reason and when it starts: ' + h.slice(0, 600));
-        ok(!/<details class="value-rec">[\s\S]*نبدأ سجل/.test(h) && !/نبدأ سجل[^<]*<button/.test(h), 'outside the folded part, with no button');
-        ok(html('en').indexOf('from your next sign-in to Ads Center') > -1, 'and in English');
+        var h = html('ar'), en = html('en');
+        ok(h.indexOf('class="value-panel"') > -1 && h.indexOf('value-track') < 0 && h.indexOf('متجر النخبة') < 0, 'the panel shows, with no line about the account: ' + h.slice(0, 600));
+        ok(['نبدأ سجل', 'دخولك القادم', 'سياسة الخصوصية المحدّثة', 'قريباً'].every(function (s) { return h.indexOf(s) < 0; }), 'no explanation in Arabic');
+        ok(['next sign-in', 'updated privacy policy', 'coming soon'].every(function (s) { return en.indexOf(s) < 0; }), 'nor in English');
         valueRec[src].consent = true;
-        ok(html('ar').indexOf('نبدأ سجل') < 0, 'recording: no waiting line');
+        h = html('ar');
+        ok(h.indexOf('value-track') < 0 && h.indexOf('قريباً') < 0, 'recording, daily read not agreed yet: still no line');
         valueRec[src].consent = false; userSet = { prefs: { valueOff: true } };
         h = html('ar');
-        ok(h.indexOf('نبدأ سجل') < 0 && h.indexOf('أوقفت التسجيل') > -1, 'stopped: the stopped notice only');
+        ok(h.indexOf('value-track') < 0 && h.indexOf('أوقفت التسجيل') > -1, 'stopped: the stopped notice only');
       } finally {
         if (old.act === undefined) delete activeSources.google; else activeSources.google = old.act;
         if (old.meta !== undefined) activeSources.meta = old.meta;
@@ -10364,8 +10372,9 @@
       }, function (e) { restore(); throw e; });
     });
     // القراءة اليومية لـ Google (١٣ ديسمبر ٢٠٢٦): النسخة المقفولة بتتبعت مع التسجيل بعد موافقة نسختها من سياسة الخصوصية بس (valueAck4 — صفحة الدخول
-    // أو طلب الانضمام أو «شغّله من جديد»)، والموافقة بتغيّر حالة التسجيل فبيتبعت تاني. ونص القراءة اليومية قبلها «قريباً» وبعدها زي باقي المنصات
-    testAsync('قيمة الأداة: Google — النسخة المقفولة بتتبعت مع التسجيل بعد موافقة قراءته اليومية بس، ونص القراءة اليومية بيتغيّر معاها', function () {
+    // أو طلب الانضمام أو «شغّله من جديد»)، والموافقة بتغيّر حالة التسجيل فبيتبعت تاني. وقبلها مفيش سطر قراءة يومية للحساب خالص (كان «قريباً» —
+    // اتشال ١٣ ديسمبر: الشرح في سياسة الخصوصية بس)، وبعدها زي باقي المنصات
+    testAsync('قيمة الأداة: Google — النسخة المقفولة بتتبعت مع التسجيل بعد موافقة قراءته اليومية بس، وسطر القراءة اليومية بيظهر بعدها بس', function () {
       var src = 'google:1234567890', all = [], writes = [], today = todayKeyInTz('UTC');
       var old = { act: activeSources.google, cands: candidates, analysis: analysis, analysisNow: analysisNow, sync: window.syncCall, tok: window.platformTokenOf,
         load: loadingPlatforms.google, pend: numbersPending.google, period: period, state: userSetState, set: userSet, sealed: sealedFor('google'), write: window.writeUserSettings };
@@ -10398,7 +10407,7 @@
       return sleep(30).then(function () {
         var c = calls();
         eq([c.length, c[0] && c[0].action, c[0] && 'sealed' in c[0]], [1, 'value.sync', false], 'agreed to the record only: no copy sent');
-        ok(text().indexOf('قريباً') > -1, 'before the agreement: «coming soon» — ' + text());
+        ok(text().indexOf('value-track') < 0 && text().indexOf('قريباً') < 0, 'before the agreement: no daily-read line for the account — ' + text());
         // وافق على سياسة ١٣ ديسمبر (دخل من صفحة الدخول): حالة التسجيل اتغيّرت فبيتبعت تاني ومعاه النسخة
         userSet = { prefs: { valueAck3: true, valueAck4: true, valueSeen3: true }, all: {}, plat: {}, acct: {} };
         valueTick();

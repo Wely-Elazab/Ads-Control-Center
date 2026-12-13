@@ -3942,23 +3942,22 @@
     return o ? acctName(o.label) : id;
   }
   // «التسجيل والقراءة اليومية» (مطوية — اللوحة لعرض القيمة مش لتفاصيل كتير: قرار صاحب المنتج ٢٥ أكتوبر). سطر لكل حساب: بنقراه كل يوم (آخر قراءة)،
-  // أو وقّفها المستخدم (وعضو تاني في متجره ممكن يكون بيقراه)، أو منقراهوش (Google من غير موافقة قراءته اليومية لسه — والسبب). والزرار: «أوقف القراءة اليومية» بضغطتين، أو
+  // أو وقّفها المستخدم (وعضو تاني في متجره ممكن يكون بيقراه)، أو منقراهوش. والزرار: «أوقف القراءة اليومية» بضغطتين، أو
   // «استأنفها» — لمتابعة المستخدم نفسه بس. وفي الآخر «أوقف التسجيل كله». والحساب اللي صلاحيته انتهت (lost) بيفضل ظاهر برّه ومن غير زرار (مفيش صلاحية
   // محفوظة تتوقف): اللوحة للحسابات المفتوحة، وفتح الحساب بيجدّدها لوحده، فاللي بيفضل lost محتاج ربط المنصة من جديد. وحساب Google اللي لسه مبيتسجّلش
-  // (موافقته على السياسة المحدّثة بتيجي مع دخوله الجاي — value.ts valueOn) برّه كمان: السبب ومتى يبدأ
+  // أو مبنقراهوش كل يوم (الموافقتين على السياسة المحدّثة بييجوا مع دخوله الجاي — value.ts valueOn) مالوش سطر خالص: الشرح في سياسة الخصوصية بس
+  // (قرار صاحب المنتج ١٣ ديسمبر ٢٠٢٦: العميل له الميزة مش الشرح — كان فيه سطر بالسبب ومتى يبدأ، وسطر «قريباً»)
   function valueTrackHtml(d) {
     var lost = [], rows = [];
     var err = function (on) { return on ? ' <span class="value-read-err" role="alert">' + esc(t('val.track.err')) + '</span>' : ''; };
-    d.track.forEach(function (x) {
-      if (!x.consent && !d.off && platformOfSource(x.source) === 'google') lost.push('<li>' + esc(t('val.track.googleWait', { name: PLATFORM_NAMES.google + ' — ' + accountLabelOf(x.source) })) + '</li>');
-    });
     d.track.filter(function (x) { return x.consent; }).forEach(function (x) {
       var plat = PLATFORM_NAMES[platformOfSource(x.source)], name = plat + ' — ' + accountLabelOf(x.source), tr = x.tracked, own = tr && tr.own, now = valueView.read[x.source], text;
       var gone = own !== 'off' && !!tr && tr.status === 'lost';
       if (own === 'off') text = t(tr.others ? 'val.track.other' : 'val.track.stopped', { name: name });
       else if (tr && tr.status === 'ok') text = t(tr.readOn ? 'val.track.on' : 'val.track.soon', { name: name, d: tr.readOn ? fmtKey(tr.readOn) : '' });
       else if (gone) text = t('val.track.lost', { name: name, platform: plat });
-      else text = t(platformOfSource(x.source) === 'google' && valuePrefs().valueAck4 !== true ? 'val.track.google' : 'val.track.off', { name: name });
+      else if (platformOfSource(x.source) === 'google' && valuePrefs().valueAck4 !== true) return;
+      else text = t('val.track.off', { name: name });
       var label = own === 'off' ? 'val.track.resume' : (now === 'armed' ? 'val.track.stopSure' : 'val.track.stop');
       var btn = own && !gone ? ' <button type="button" class="value-read' + (now === 'armed' ? ' armed' : '') + '" data-value-read="' + esc(x.source) + '" data-do="' + (own === 'off' ? 'resume' : 'stop') + '"' +
         (now === 'busy' ? ' aria-disabled="true"' : '') + '>' + esc(t(now === 'busy' ? 'val.track.busy' : label)) + '</button>' : '';
