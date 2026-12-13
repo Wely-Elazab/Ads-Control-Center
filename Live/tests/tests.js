@@ -567,7 +567,7 @@
     });
     test('شرح المقارنة من غير أي كلام تقني', function () {
       ['ar', 'en'].forEach(function (lang) {
-        var all = withLang(lang, function () { return ['cmp.note', 'cmp.noteSame', 'cmp.noteZero', 'cmp.noteMore', 'cmp.noteMoreNone', 'al.compare', 'diff.source', 'dx.platWhy', 'dx.platWhyAll', 'dx.noPurchases.plat'].map(function (k) { return t(k); }).join(' '); });
+        var all = withLang(lang, function () { return ['cmp.note', 'cmp.noteSame', 'cmp.noteZero', 'cmp.noteMore', 'cmp.noteMoreNone', 'al.compare', 'dx.platWhy', 'dx.platWhyAll', 'dx.noPurchases.plat'].map(function (k) { return t(k); }).join(' '); });
         ok(!/نقر|سوايب|مشاهدة|نسب الإحالة|\b(click|clicks|swipe|swipes|view|views|attribution)\b/i.test(all), lang + ': ' + all);
       });
     });
@@ -7512,7 +7512,10 @@
         renderDiagnosis();
         var body = document.getElementById('dxBody').textContent, under = document.getElementById('dxToday').textContent;
         ok(body.indexOf(t('dx.kpi.plat', { v: fmtNum(56) })) > -1 && body.indexOf(t('dx.kpi.plat', { v: money(6300, 'SAR') })) > -1, 'the platform number in the boxes: ' + body);
-        ok(under.indexOf(t('dx.platWhy', { plat: 'Meta' })) > -1, 'why it is higher: ' + under);
+        // جملة الأرقام (الدفعة ٢، ١٣ ديسمبر ٢٠٢٦): ٣٥ طلب ثابت من ٥٦ بتنسبهم Meta، واستبعدنا ٢١ بقيمة ٢٬٨٠٠ — والرابط تحتها
+        var why = DX.platCompare(inp, 'meta');
+        ok(why && under.indexOf(why) > -1 && why.indexOf(money(2800, 'SAR')) > -1, 'the numbers line: ' + under);
+        ok(document.querySelector('#dxToday a[href="/help#compare"]'), 'and the link under it');
         ok(under.indexOf(money(1400 / 84, 'SAR')) > -1 && under.indexOf(money(12, 'SAR')) > -1, 'the cost against the limit: ' + under);
       } finally {
         DX_ON = keep.on; period = keep.period; compare = keep.compare; platSel = keep.sel; dxState = keep.dx;
@@ -10105,8 +10108,8 @@
       }
     });
     test('رسالة «لا يمكن جمع» بسبب الأيام صحيحة في «اليوم» و«هذا الشهر» كمان — مش «آخر يوم مكتمل» (النتيجة ٦٣)', function () {
-      withLang('ar', function () { var x = t('dx.view.blockedPeriod', { platforms: 'Meta وSnapchat' }); ok(x.indexOf('آخر يوم مكتمل') < 0 && x.indexOf('أيام مختلفة') > -1, x); });
-      withLang('en', function () { var x = t('dx.view.blockedPeriod', { platforms: 'Meta and Snapchat' }); ok(x.indexOf('last complete day') < 0 && x.indexOf('different days') > -1, x); });
+      withLang('ar', function () { var x = t('dx.view.blockedPeriod', { platforms: 'Meta وSnapchat' }); ok(x.indexOf('آخر يوم مكتمل') < 0 && x.indexOf('توقيت حساباتها مختلف') > -1, x); });
+      withLang('en', function () { var x = t('dx.view.blockedPeriod', { platforms: 'Meta and Snapchat' }); ok(x.indexOf('last complete day') < 0 && x.indexOf('different time zones') > -1, x); });
     });
     // التسجيل لوحده (قرار صاحب المنتج ٨ ديسمبر ٢٠٢٦: «يبدأ التسجيل تلقائياً… الغاء فكرة ان يضغطوا حسناً»): الملاحظة من غير زرار، وأول ما تبان على الشاشة
     // بتتسجّل في سجل المستخدم (valueSeen3 — الخادم بيبدأ يسجّل Meta وSnapchat بعدها) والحسابات بتتسجّل تاني على طول، وبتفضل ظاهرة على الجهاز ده أسبوع من
@@ -11664,7 +11667,7 @@
         eq(Math.round(o.kpis[1].pct * 100), -77, 'the change on the real figures, like the platforms');
         eq(o.kpis.map(function (k) { return k.goodUp; }), [null, null, null, true, true, false], 'a shorter period is not a red number');
         ok(!o.kpis.some(function (k) { return 'avg' in k; }), 'no average label');
-        ok(o.kpiNote.indexOf('٧ أيام') > -1 && o.kpiNote.indexOf('٣٠ يوماً') > -1 && o.kpiNote.indexOf('المجموع الكامل') > -1, o.kpiNote);
+        ok(o.kpiNote.indexOf('٧ أيام') > -1 && o.kpiNote.indexOf('فترة المقارنة ٣٠ يوماً') > -1, o.kpiNote);
         var v = o.blocks[o.main];
         ok(v.lines[0].indexOf('(الفترة ٧ أيام مقابل ٣٠ يوماً)') > -1 && v.lines[0].indexOf('الإنفاق نقص من ٣٬٠٠٠ $ إلى ٧٠٠ $') > -1, v.lines[0]);
         ok(!v.check, 'no «was a budget cut?» when the days explain it');
@@ -12007,7 +12010,7 @@
       eq(r.verdict, 'unclear');
       withLang('ar', function () {
         var b = DX.composeActions([r], 'USD');
-        ok(!b.items.length && /ونتيجة ١ ما انحسمت بعد .*«N22»/.test(b.after.join(' ')), JSON.stringify(b));
+        ok(!b.items.length && /وما انحسمت بعد نتيجة ١: .*«N22»/.test(b.after.join(' ')), JSON.stringify(b));
       });
     });
     test('حزمة فيها رفع ميزانية + استهداف بتتقيّم كزيادة: الطلبات زادت بنفس التكلفة = «حافظ على كفاءته» مش «لا فرق»', function () {
@@ -12195,9 +12198,9 @@
     });
     test('العائد مقارنةً بالمستهدف (إعدادات التنبيهات): سطر تحت العنوان، وتحته = أحمر', function () {
       var ok3 = head({}, { roas: 3 });
-      ok(/أعلى من الهدف \(×٣\)/.test(ok3.basis), ok3.basis);
+      ok(/أعلى من هدفك \(×٣\)/.test(ok3.basis), ok3.basis);
       var loss = head({}, { roas: 10 });
-      ok(loss.tone === 'bad' && /أقل من الهدف \(×١٠\)/.test(loss.basis), loss.basis);
+      ok(loss.tone === 'bad' && /أقل من هدفك \(×١٠\)/.test(loss.basis), loss.basis);
       ok(!head({}).basis, 'no target (email summary) = no line');
     });
     test('دولة ضعيفة في حساب مستقر: العنوان «مع أمور تحتاج قرارك أدناه» مش «لا تغيّر يستدعي تدخّلك» (٣٠ حساب بالمحاكاة)', function () {
@@ -12481,7 +12484,7 @@
           var count = function (p) { return all.split(p).length - 1; };
           if (count(review) > 1) bad.push('review x' + count(review) + ': ' + all.slice(0, 200));
           if (L.indexOf(verdict) > -1 && count(review) > 0) bad.push('review + verdict: ' + all.slice(0, 200));
-          ['أولية،', 'الاتجاه واضح، بس', 'الرقم هذا عادة يتغيّر'].forEach(function (p) { if (count(p) > 1) bad.push(p + ' x' + count(p)); });
+          ['أولية،', 'الاتجاه واضح، بس', 'القدر من التغيّر عادي'].forEach(function (p) { if (count(p) > 1) bad.push(p + ' x' + count(p)); });
           var iRev = L.findIndex(function (l) { return /^المبيعات .* مقابل/.test(l); }), iCpa = L.findIndex(function (l) { return /^تكلفة الطلب (ارتفعت|انخفضت)/.test(l); });
           if (iRev > -1 && iCpa > -1 && iRev > iCpa) bad.push('order: ' + all.slice(0, 200));
         }
@@ -12493,9 +12496,9 @@
     test('فرق ٢٠٪ أو أكتر مش مؤكد: مبيتقالش إنه تغيّر معتاد، والفرق الصغير بيتقال', function () {
       withLang('ar', function () {
         var big = DX._.certText(0.3, 50, 31, 0.32), small = DX._.certText(0.3, 50, 31, 0.12), neg = DX._.certText(-0.3, 50, 31, -0.46);
-        ok(!/عادة/.test(big) && /ما اتضح بعد/.test(big) && /٥٠ ثم ٣١/.test(big), big);
-        ok(!/عادة/.test(neg), neg);
-        ok(/عادة/.test(small), small);
+        ok(!/عادة|عادي/.test(big) && /ما اتضح بعد/.test(big) && /٥٠ ثم ٣١/.test(big), big);
+        ok(!/عادة|عادي/.test(neg), neg);
+        ok(/التغيّر عادي/.test(small), small);
       });
     });
     test('ألوان الأرقام بتلات درجات: مؤكد بخلفية، مرجّح من غير خلفية، والباقي رمادي — والمرجّح عمره ما يبقى مؤكد', function () {
@@ -12525,7 +12528,7 @@
         }
         ok(/الاتجاه واضح/.test(DX._.certText(-2.5, 140, 120, -0.15)), 'likely');
         ok(/إشارة أولية/.test(DX._.certText(-1.2, 140, 120, -0.15)), 'notable');
-        ok(/الرقم هذا عادة يتغيّر/.test(DX._.certText(-0.3, 140, 120, -0.12)), 'normal');
+        ok(/القدر من التغيّر عادي/.test(DX._.certText(-0.3, 140, 120, -0.12)), 'normal');
       });
       eq(bad, []);
     });
@@ -12753,7 +12756,7 @@
         withLang('ar', function () { dxRecompute(); });
         ok(dxState.report && dxState.sel.conv && dxState.sel.conv.to === 'SAR', JSON.stringify(dxState.sel.conv));
         ok(Math.abs(dxState.report.cur.spend - DX.analyze(a.input).cur.spend - DX.analyze(b.input).cur.spend * 3.75) < 1e-6, 'dollars converted at 3.75');
-        ok(/بسعر الربط الرسمي بالدولار \(١ \$ = ٣٫٧٥ ر\.س\)/.test(document.getElementById('dxBody').textContent), 'the note says so, with the official rate: ' + document.getElementById('dxBody').textContent.slice(0, 300));
+        ok(/المبالغ بعملة ر\.س \(١ \$ = ٣٫٧٥ ر\.س\)/.test(document.getElementById('dxBody').textContent), 'the note says so, with the official rate: ' + document.getElementById('dxBody').textContent.slice(0, 300));
         // عملة مش مربوطة (الجنيه المصري): منقدرش نجمع، والملخص بيقول اختار منصة
         b.input.currency = 'EGP';
         dxState.sources.google = Object.assign({}, dxState.sources.google, { gen: 3 });
@@ -12875,7 +12878,7 @@
       var inp = dxDays(1, 4.96 * 0.7), target = { target: { roas: 5 } };
       withLang('ar', function () {
         var o = DX.compose(DX.analyze(inp), target);
-        ok(o.basis.indexOf('×٤٫٩٦') > -1 && o.basis.indexOf('الهدف (×٥)') > -1 && o.basis.indexOf('الحساب كله') === -1, o.basis);
+        ok(o.basis.indexOf('×٤٫٩٦') > -1 && o.basis.indexOf('هدفك (×٥)') > -1 && o.basis.indexOf('الحساب كله') === -1, o.basis);
         inp.other = { w: DX.windows(inp.since, inp.until, false).map(function () { return { spend: 50, imp: 0, clicks: 0, atc: 0, ic: 0, pur: 0, rev: 0 }; }), goals: { awareness: 50 } };
         var o2 = DX.compose(DX.analyze(inp), target);
         ok(o2.basis.indexOf('العائد على إنفاق الحساب كله') === 0, o2.basis);
@@ -12885,7 +12888,7 @@
     test('تحت ٥ طلبات: سطر المستهدف بيظهر لو الفرق مؤكد (×٠٫٨ والمستهدف ×٥)، ومبيظهرش لو قريب منه (×٤٫٥)', function () {
       withLang('ar', function () {
         var o = DX.compose(DX.analyze(dxDays(0.04, 0.56)), { target: { roas: 5 } });
-        ok(o.basis && o.basis.indexOf('الهدف (×٥)') > -1, o.basis || 'no line');
+        ok(o.basis && o.basis.indexOf('هدفك (×٥)') > -1, o.basis || 'no line');
         eq(o.tone, 'bad');
         // ٤ طلبات بعائد ×٤٫٥ والمستهدف ×٥: الفرق ١٠٪ في حدود الصدفة بالعدد ده — مفيش سطر (زي قبل كده تحت ٥ طلبات)
         var o2 = DX.compose(DX.analyze(dxDays(0.04, 3.15)), { target: { roas: 5 } });
@@ -12894,7 +12897,7 @@
     });
     // من ٢٥ أكتوبر («كل المنصات» افتراضياً دايماً): التوقيت المختلف بنفس الأيام المكتملة = بيتجمعوا وجملة بتقول إن كل يوم بتوقيت
     // حسابه (كان بيمنع «كل المنصات»)، وأيام مكتملة مختلفة = منقدرش نجمع (Kimball: بُعد تاريخ واحد للكل)
-    test('حسابين بمنطقتين زمنيتين مختلفتين: بيتجمعوا بجملة التوقيت لو الأيام المكتملة نفسها، وإلا «اختر منصة»', function () {
+    test('حسابين بمنطقتين زمنيتين مختلفتين: بيتجمعوا لو الأيام المكتملة نفسها، وإلا «اختر منصة»', function () {
       var a = src('meta', 51), b = src('snapchat', 53);
       a.input.timezone = 'Asia/Riyadh'; b.input.timezone = 'America/Los_Angeles';
       var rd = function (x, id, gen) { return { status: 'ready', key: id, gen: gen, input: x.input, report: DX.analyze(x.input), account: id, accountId: id }; };
@@ -12903,13 +12906,14 @@
         DX_ON = true; platSel = null; activeSources.meta = 'act_1'; activeSources.snapchat = 'sn1';
         dxState.sources = { meta: rd(a, 'meta:1', 1), snapchat: rd(b, 'snapchat:1', 1) };
         withLang('ar', function () { dxRecompute(); });
-        ok(dxState.report && dxState.sel.tzs && dxState.sel.tzs.length === 2, 'combined, with the time zones noted');
-        ok(/بتوقيت حسابه/.test(document.getElementById('dxBody').textContent), 'the time zone note');
+        ok(dxState.report && dxState.sel.multi, 'combined');
+        // جملة التوقيت المختلف اتشالت (الدفعة ٢، ١٣ ديسمبر ٢٠٢٦): منتقي الفترة بيقول «الأيام بتوقيت كل حساب إعلاني»
+        ok(!/بتوقيت حسابه/.test(document.getElementById('dxBody').textContent), 'no time zone note any more');
         b.input.until = shiftKey(b.input.until, -1);
         dxState.sources.snapchat = rd(b, 'snapchat:1', 2);
         withLang('ar', function () { dxRecompute(); });
         eq([dxState.sel.blocked, !!dxState.report], ['period', false]);
-        ok(/الفترة تقع على أيام مختلفة بينها/.test(document.getElementById('dxBody').textContent), 'says why');
+        ok(/لهذه الفترة، لأن توقيت حساباتها مختلف/.test(document.getElementById('dxBody').textContent), 'says why');
       } finally {
         ['meta', 'snapchat'].forEach(function (p) { if (p in act) activeSources[p] = act[p]; else delete activeSources[p]; });
         platSel = null; DX_ON = false; dxReset(); document.getElementById('storeSec').hidden = true;
@@ -12930,7 +12934,7 @@
         withLang('ar', function () { dxRecompute(); });
         var tx = document.getElementById('dxBody').textContent;
         eq([dxState.sel.excluded, dxState.report.status], [[], 'noPurchases']);
-        ok(tx.indexOf('ما تتسجّل مشتريات في الحسابات المختارة') > -1 && tx.indexOf('ما تدخل في أرقام المبيعات') === -1, tx.slice(0, 200));
+        ok(tx.indexOf('ما تتسجّل مشتريات في الحسابات المختارة') > -1 && tx.indexOf('خارج أرقام المبيعات') === -1, tx.slice(0, 200));
         // منصتين، واحدة منهم مفيهاش مشتريات: «كل المنصات» = أرقام اللي بتبيع، وMeta برّه بجملة
         dxState.sources = { meta: rd(m, 'meta:1'), snapchat: rd(s, 'snapchat:1') };
         dxRecompute();
@@ -12942,10 +12946,10 @@
         ok(Math.abs(dxState.report.cur.spend - DX.analyze(g.input).cur.spend - DX.analyze(s.input).cur.spend) < 1e-6, 'meta spend left out: ' + dxState.report.cur.spend);
         withLang('ar', function () {
           dxRecompute();
-          ok(document.getElementById('dxBody').textContent.indexOf('Meta ما تدخل في أرقام المبيعات هنا') > -1, 'note above the numbers');
+          ok(document.getElementById('dxBody').textContent.indexOf('Meta خارج أرقام المبيعات هنا') > -1, 'note above the numbers');
           window.dxCopyText = function (txt) { copied = txt; };
           document.getElementById('dxCopy').click();
-          ok(copied && copied.indexOf('Meta ما تدخل في أرقام المبيعات هنا') > -1, 'in the copied text: ' + (copied || '').slice(0, 80));
+          ok(copied && copied.indexOf('Meta خارج أرقام المبيعات هنا') > -1, 'in the copied text: ' + (copied || '').slice(0, 80));
         });
         // العميل اختار Meta بنفسه: بيفضل عليها
         document.querySelector('#dxBody [data-plat-pick="meta"]').click();
@@ -13012,23 +13016,31 @@
     test('سطر «ليه رقم المنصة أعلى» تحت الملخص: منصة واحدة من المحرك، وكل المنصات من مجموعهم بعد تحويل العملة', function () {
       // حساب حقيقي ١١ أكتوبر: Meta بتنسب ٥١ طلباً بعائد ×٤٫٩ والملخص ٢٣ بعائد ×٢ من غير ولا كلمة — الأرقام نفسها بقت في كل خانة (٧ نوفمبر)
       var saved = { s: dxState.sources, sel: dxState.sel, r: dxState.report };
+      var SAR = function (v) { return withLang('ar', function () { return money(v, 'SAR'); }); };
       try {
         var row = function (d, ppur) { return { date: d, spend: 100, pur: 2, rev: 400, ppur: ppur, prev: ppur * 200 }; };
         dxState.sources = { meta: { input: { since: '2026-10-04', until: '2026-10-05', currency: 'SAR', daily: [row('2026-10-04', 5), row('2026-10-05', 5)] } },
           snapchat: { input: { since: '2026-10-04', until: '2026-10-05', currency: 'USD', daily: [{ date: '2026-10-04', spend: 10, pur: 1, rev: 40 }], plat: { pur: 3, rev: 100 } } } };
-        eq(withLang('ar', function () { return platCompare(['meta']).text; }), withLang('ar', function () { return t('dx.platWhy', { plat: 'Meta' }); }));
+        // من ١٣ ديسمبر ٢٠٢٦ (الدفعة ٢): جملة بالأرقام بدل الشرح، والرابط معاها — ولوحده لو الرقمين واحد
+        eq(withLang('ar', function () { return platCompare(['meta']); }), { text: 'الطلبات اللي ثابت إنها جاءت من إعلاناتك ٤ طلبات بس بقيمة ' + SAR(800) +
+          '، فاستبعدنا ٦ طلبات ثانية بقيمة ' + SAR(1200) + ' من اللي تنسبه لها Meta، عشان تكون أرقامك أدق وأقرب لطلبات متجرك.', more: true });
         dxState.sources.meta.input.daily = [row('2026-10-04', 2), row('2026-10-05', 2)];
-        eq(platCompare(['meta']), null, 'same numbers = no line');
+        eq(platCompare(['meta']), { text: '', more: true }, 'same numbers = the link alone');
         dxState.sources.meta.input.daily = [row('2026-10-04', 5), row('2026-10-05', 5)];
         dxState.sel = { plats: ['meta', 'snapchat'], conv: { to: 'SAR', from: ['USD'] } };
-        dxState.report = { cur: { pur: 5, rev: 0, spend: 0 } };
+        dxState.report = { cur: { pur: 5, rev: 1000, spend: 0 }, currency: 'SAR' };
         var tot = dxPlatTotals();
         eq([tot.pur, Math.round(tot.rev * 100) / 100], [13, 2000 + 100 * DX.pegRate('USD', 'SAR')], 'summed in the report currency');
-        eq(platCompare(['meta', 'snapchat']).text, t('dx.platWhyAll'));
-        dxState.report = { cur: { pur: 13 } };
-        eq(platCompare(['meta', 'snapchat']), null, 'not more = no line');
+        eq(withLang('ar', function () { return platCompare(['meta', 'snapchat']).text; }), 'الطلبات اللي ثابت إنها جاءت من إعلاناتك ٥ طلبات بس بقيمة ' + SAR(1000) +
+          '، فاستبعدنا ٨ طلبات ثانية بقيمة ' + SAR(1375) + ' من اللي تنسبه لها المنصات، عشان تكون أرقامك أدق وأقرب لطلبات متجرك.');
+        dxState.sel = { plats: ['meta'] };
+        ok(/من اللي تنسبه لها Meta،/.test(withLang('ar', function () { return platCompare(['meta', 'snapchat']).text; })), 'one sales platform in the pick: its name, not «المنصات»');
+        dxState.sel = { plats: ['meta', 'snapchat'], conv: { to: 'SAR', from: ['USD'] } };
+        dxState.report = { cur: { pur: 13 }, currency: 'SAR' };
+        eq(platCompare(['meta', 'snapchat']), { text: '', more: true }, 'not more = the link alone');
         delete dxState.sources.snapchat.input.plat;
         eq([dxPlatTotals(), platCompare(['meta', 'snapchat'])], [null, null], 'a platform without its number = no total (a partial total would be wrong)');
+        eq(platCompare(['snapchat']), null, 'one platform without its number = no line and no link (nothing to compare)');
       } finally { dxState.sources = saved.s; dxState.sel = saved.sel; dxState.report = saved.r; }
       // «كل المنصات» (الافتراضي — ومنصة واحدة متصلة دايماً كده): السطر بيظهر برضه. من ٢٥ أكتوبر كان مبيظهرش خالص (a749cbc)
       var keepSel = platSel, keepC = candidates.slice(), keep2 = { s: dxState.sources, sel: dxState.sel };
@@ -13040,7 +13052,7 @@
         candidates.length = 0;
         candidates.push(ad('sl1', { daily: steady(10), res: steady(1) }));
         eq(dxShownPlats(), ['meta'], 'the platforms of the summary itself');
-        ok(storeLines(dxViewPlatforms()).some(function (l) { return l.text === t('dx.platWhy', { plat: 'Meta' }); }), 'the line shows in the default view');
+        ok(storeLines(dxViewPlatforms()).some(function (l) { return l.more && l.text && l.text === DX.platCompare(dxState.sources.meta.input, 'meta'); }), 'the line and its link show in the default view');
       } finally {
         platSel = keepSel; dxState.sources = keep2.s; dxState.sel = keep2.sel;
         candidates.length = 0; keepC.forEach(function (c) { candidates.push(c); });
@@ -13433,13 +13445,31 @@
       ok(!(m && (m.level === 'critical' || m.atRisk)), m ? m.level + ' atRisk=' + m.atRisk : 'no loss');
       ok(!issueOf(r, 'tiny', 'loss'), issuesOf(r, 'tiny'));
     });
+    // مراجعة النصوص الشارحة، الدفعة ٢ (١٣ ديسمبر ٢٠٢٦): السطر تحت أرقام الملخص بقى جملة الكارت المعتمدة بالأرقام بدل شرح «ليه رقم المنصة
+    // أعلى»، وصندوق «لماذا تختلف الأرقام عن لوحة المنصة؟» اتشال (بنوده في الدليل)
+    test('جملة «اللي ثابت… فاستبعدنا…» تحت الملخص: الأعداد مضبوطة نحوياً، والقيمة بس لو بتفرق، ومفيش جملة من غير طلب ثابت — باللغتين', function () {
+      var W = function (kept, kv, all, av, plat) { return withLang('ar', function () { return DX.platWhyText({ pur: kept, rev: kv }, { pur: all, rev: av }, 'SAR', plat); }); };
+      var SAR = function (v) { return withLang('ar', function () { return money(v, 'SAR'); }); };
+      var head = 'الطلبات اللي ثابت إنها جاءت من إعلاناتك ', tail = ' من اللي تنسبه لها Meta، عشان تكون أرقامك أدق وأقرب لطلبات متجرك.';
+      eq(W(1, 200, 2, 400, 'meta'), head + 'طلب واحد بس بقيمة ' + SAR(200) + '، فاستبعدنا طلباً واحداً بقيمة ' + SAR(200) + tail);
+      eq(W(2, 400, 4, 400, 'meta'), head + 'طلبان بس بقيمة ' + SAR(400) + '، فاستبعدنا طلبين' + tail, 'no value when the platform credits no more');
+      eq(W(11, 0, 14.4, 900, 'meta'), head + '١١ طلباً بس، فاستبعدنا ٣ طلبات ثانية بقيمة ' + SAR(900) + tail, 'whole orders, and no «worth 0»');
+      eq(W(2.4, 300, 2.6, 500, 'google'), head + 'طلبان بس بقيمة ' + SAR(300) + '، فاستبعدنا طلباً واحداً بقيمة ' + SAR(200) +
+        ' من اللي تنسبه لها Google Ads، عشان تكون أرقامك أدق وأقرب لطلبات متجرك.', 'Google fractions rounded');
+      eq([W(5, 500, 5, 500, 'meta'), W(6, 600, 5, 500, 'snapchat'), W(0, 0, 4, 400, 'meta')], [null, null, null], 'same, ours higher, or nothing proven = no line');
+      ok(/من اللي تنسبه لها المنصات،/.test(W(3, 300, 5, 500, '')), 'all platforms');
+      eq(withLang('en', function () { return DX.platWhyText({ pur: 30, rev: 8000 }, { pur: 48, rev: 13000 }, 'SAR', 'meta'); }),
+        withLang('en', function () { return 'Only 30 orders worth ' + money(8000, 'SAR') + ' can be confirmed as coming from your ads, so we removed the other 18 orders worth ' + money(5000, 'SAR') + ' that Meta credits to them, to keep your numbers more accurate and closer to your store\'s orders.'; }));
+      ok(!document.querySelector('.numbers-note'), 'the box is gone from the summary');
+    });
     // حساب حقيقي ١٨ أكتوبر: معاينة البريد قالت «٥ طلبات» من غير سطر «للمقارنة: تنسب Meta…» اللي في الأداة (Meta بتنسب ١٦)
     test('رقم المنصة في كل خانة من الملخص وسطر «ليه أعلى» من المحرك نفسه — الأداة والنص المنسوخ ورسالة البريد بنفس الكلام', function () {
       var row = function (d, ppur) { return { date: d, spend: 100, pur: 2, rev: 400, ppur: ppur, prev: ppur == null ? null : ppur * 200 }; };
       var inp = { since: '2026-10-04', until: '2026-10-05', currency: 'SAR', daily: [row('2026-10-03', 9), row('2026-10-04', 5), row('2026-10-05', 5)] };
       eq(DX.platTotals(inp, 'meta'), { pur: 10, rev: 2000 }, 'Meta: the days of the period only');
-      var line = withLang('ar', function () { return DX.platCompare(inp, 'meta'); });
-      eq(line, withLang('ar', function () { return t('dx.platWhy', { plat: 'Meta' }); }));
+      var line = withLang('ar', function () { return DX.platCompare(inp, 'meta'); }), SAR = function (v) { return withLang('ar', function () { return money(v, 'SAR'); }); };
+      eq(line, 'الطلبات اللي ثابت إنها جاءت من إعلاناتك ٤ طلبات بس بقيمة ' + SAR(800) + '، فاستبعدنا ٦ طلبات ثانية بقيمة ' + SAR(1200) +
+        ' من اللي تنسبه لها Meta، عشان تكون أرقامك أدق وأقرب لطلبات متجرك.', 'the numbers of the period only (the day before is outside)');
       var one = { since: '2026-10-04', until: '2026-10-04', daily: [row('2026-10-04', null)] };
       eq([DX.platTotals(one, 'meta'), DX.platCompare(one, 'meta')], [{ pur: 2, rev: 400 }, null], 'a day without windows: its number is the platform number itself');
       // Snapchat وGoogle: الحساب كله من السيرفر (plat)، ولو الملخص نفسه بأرقام المنصة الرقمين واحد
@@ -13447,7 +13477,8 @@
       eq([DX.platTotals(sn, 'snapchat'), DX.platCompare(sn, 'snapchat')], [null, null], 'an old server reply = no number');
       sn.plat = { pur: 8, rev: 1600 };
       eq(DX.platTotals(sn, 'snapchat'), { pur: 8, rev: 1600 });
-      eq(withLang('ar', function () { return DX.platCompare(sn, 'snapchat'); }), withLang('ar', function () { return t('dx.platWhy', { plat: 'Snapchat' }); }));
+      eq(withLang('ar', function () { return DX.platCompare(sn, 'snapchat'); }), 'الطلبات اللي ثابت إنها جاءت من إعلاناتك ٣ طلبات بس بقيمة ' + SAR(300) +
+        '، فاستبعدنا ٥ طلبات ثانية بقيمة ' + SAR(1300) + ' من اللي تنسبه لها Snapchat، عشان تكون أرقامك أدق وأقرب لطلبات متجرك.');
       sn.numbers = 'platform';
       eq([DX.platTotals(sn, 'snapchat'), DX.platCompare(sn, 'snapchat')], [{ pur: 3, rev: 300 }, null], 'the summary is already the platform numbers');
       // كل خانة بنفس الإنفاق

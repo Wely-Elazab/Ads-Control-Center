@@ -469,11 +469,6 @@
   }
   .last-updated { font-size: 12px; color: var(--ink-faint); margin-inline-start: auto; }
   .last-updated:empty { display: none; }
-  .numbers-note { margin: 6px 0 0; font-size: 12.5px; color: var(--ink-soft); }
-  .numbers-note summary { cursor: pointer; color: var(--ink-faint); width: fit-content; }
-  .numbers-note summary:hover { color: var(--ink-soft); }
-  .numbers-note summary:focus-visible { outline: 2px solid var(--verified); outline-offset: 2px; border-radius: 4px; }
-  .numbers-note ul { margin: 8px 0 0; padding-inline-start: 20px; line-height: 1.7; }
   .show-more { grid-column: 1 / -1; justify-self: center; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 22px; font-family: inherit; font-size: 13.5px; font-weight: 600; color: var(--ink); cursor: pointer; }
   .show-more:hover { border-color: var(--ink-faint); }
   .show-more:focus-visible { outline: 2px solid var(--verified); outline-offset: 2px; }
@@ -1171,7 +1166,6 @@
   .hero:not(.hidden) > :nth-child(n+5) { animation-delay: .24s; }
   /* عدد التنبيهات العاجلة على التبويب: نبضتين تلفت النظر أول ما يظهر */
   .tab-count.has-critical { --lv: var(--alert); animation: app-ring 1.8s ease-out .8s 3; }
-  .numbers-note[open] ul { animation: app-rise .3s var(--ease-out) both; }
 
   /* النوافذ: بتظهر بهدوء (وعلى الموبايل بتطلع من تحت)، ودرج الفلاتر بيدخل من الجنب */
   .expand-overlay:not(.hidden) { animation: app-fade .2s ease both; }
@@ -1420,16 +1414,8 @@
       <!-- «ما حققته مع الأداة» (renderWastePanel في ui.js): أول حاجة تحت فترة البيانات وفوق ملخص المتجر، وبتتبع اختيار المنصات
            وفترة البيانات زي باقي الأداة (قرار صاحب المنتج ٢٥ أكتوبر ٢٠٢٦) -->
       <div class="waste-wrap" id="dxWaste"></div>
-      <!-- ليه الأرقام ممكن تختلف عن لوحة المنصة — مقفولة افتراضياً عشان متزحمش الصفحة -->
-      <details class="numbers-note">
-        <summary data-i18n="diff.title">لماذا تختلف الأرقام عن لوحة المنصة؟</summary>
-        <ul>
-          <li data-i18n="diff.today">أرقام اليوم ما زالت تتحدّث، لأن المنصة تحسب الإنفاق والنتائج على مدار اليوم.</li>
-          <li data-i18n="diff.late">بعض النتائج تتسجّل متأخرة (لحد ٧ أيام)، فأرقام الأيام الأخيرة ممكن ترتفع قليلاً مع التحديث.</li>
-          <li data-i18n="diff.source">الأرقام مأخوذة من المنصة نفسها بتوقيت الحساب الإعلاني، وفي Meta وSnapchat وGoogle نستبعد منها اللي ما فيه دليل كافي إن الإعلان هو مصدره، عشان تقترب الأرقام من طلبات متجرك.</li>
-          <li data-i18n="diff.compare">للمقارنة السريعة: افتح أي إعلان واضغط الزر اللي يفتحه في المنصة (مثل «افتح في Google Ads»).</li>
-        </ul>
-      </details>
+      <!-- صندوق «لماذا تختلف الأرقام عن لوحة المنصة؟» اتشال من هنا (مراجعة النصوص الشارحة، الدفعة ٢، ١٣ ديسمبر ٢٠٢٦): بنوده الأربعة
+           في الدليل (help.html#numbers)، وتحت أرقام الملخص جملة الأرقام ورابط «كيف نحسب هذه الأرقام؟» (ui.js platCompare) -->
 
       <!-- ملخص المتجر: قسم واحد من ٧ أكتوبر ٢٠٢٦ (قبلها «ملخص الأداء» و«ملخص المتجر» كانوا قسمين بأرقام مختلفة لنفس الفترة،
            ونفس المشكلة كانت بتظهر فيهم الاتنين): الحكم والأرقام (أيام مكتملة — js/diagnosis.js)، وسطر «اليوم حتى الآن»،

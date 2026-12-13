@@ -2529,7 +2529,7 @@
           return '<button type="button" class="dx-fb-reason' + (on ? ' on' : '') + '" data-dx-reason="' + rs + '" aria-pressed="' + on + '">' + esc(t('dx.fb.r.' + rs)) + '</button>';
         }).join('') + '</div>' +
         '<textarea class="dx-fb-note" rows="2" maxlength="500" dir="auto" placeholder="' + esc(t('dx.fb.notePh')) + '">' + esc(f.note || '') + '</textarea>' +
-        '<p class="dx-fb-hint">' + esc(t(syncableView(dxState.accountId) ? 'dx.fb.hint' : 'dx.fb.hintLocal')) + '</p>' +
+        '<p class="dx-fb-hint">' + esc(t('dx.fb.hint')) + '</p>' +
         '<button type="button" class="ghost-btn" data-dx-fb-save="' + i + '">' + esc(t('dx.fb.save')) + '</button></div>';
     }
     return html;
@@ -2673,10 +2673,10 @@
       input.feedback = fb;
       dxCombos[key] = DX.attachPlatforms(DX.analyze(input), group.map(function (p) { return { platform: p, report: S[p].report }; }));
     }
-    var tzs = group.map(function (p) { return S[p].input.timezone || ''; }).filter(function (z, i, a) { return a.indexOf(z) === i; });
+    // التوقيت المختلف بين الحسابات مالوش جملة هنا (الدفعة ٢، ١٣ ديسمبر ٢٠٢٦): منتقي الفترة بيقول «الأيام بتوقيت كل حساب إعلاني»
     return { report: dxCombos[key], plats: group, excluded: excluded, accountId: accId, multi: true,
       account: group.map(function (p) { return S[p].account; }).filter(Boolean).join(' + '),
-      conv: to ? { to: to, from: curList.filter(function (c) { return c !== to; }) } : null, tzs: tzs.length > 1 ? tzs : null };
+      conv: to ? { to: to, from: curList.filter(function (c) { return c !== to; }) } : null };
   }
   // خانة العملة في صفحة الإعدادات: «تلقائي» + العملات المربوطة بالدولار، بأسمائها بلغة الأداة (Intl.DisplayNames). بتترسم
   // من جديد لو اللغة اتغيّرت بس
@@ -2772,7 +2772,12 @@
     var nums = !!(o && o.kpis && o.kpis.length);
     renderKpis(!nums && !loading, dxViewPlatforms());
     var lines = (nums ? storeLines(dxViewPlatforms()) : []).concat(costVsMax(dxShownPlats()));
-    document.getElementById('dxToday').innerHTML = lines.map(function (l) { return '<p>' + esc(l.text) + '</p>'; }).join('');
+    // جملة الأرقام ورابط «كيف نحسب هذه الأرقام؟» تحتها (l.more — الدفعة ٢، ١٣ ديسمبر ٢٠٢٦، مكان صندوق «لماذا تختلف الأرقام عن لوحة
+    // المنصة؟»)، والرابط لوحده لو الرقمين واحد أو رقمنا أعلى
+    document.getElementById('dxToday').innerHTML = lines.map(function (l) {
+      return (l.text ? '<p>' + esc(l.text) + '</p>' : '') +
+        (l.more ? '<p><a class="attr-more" href="/help#compare" target="_blank" rel="noopener">' + esc(t('cmp.more')) + '</a></p>' : '');
+    }).join('');
     // بين قوسين مش «·» — النقطة جنب الأرقام العربية بتتقري «٠»
     // «أيام مكتملة» بتتقال بس لو الفترتين كده: فترة مقارنة فيها النهارده مش مكتملة
     var full = lines.some(function (l) { return l.today; }) && !(dxState.report && dxState.report.lens && dxState.report.lens.prevOpen);
@@ -2797,8 +2802,7 @@
     body.innerHTML = tabs + more + '<div class="dx-head ' + esc(o.tone) + '"><p class="dx-headline">' + esc(o.title) + '</p>' +
       (o.basis ? '<p class="dx-basis">' + esc(o.basis) + '</p>' : '') +
       (nums ? '<div class="dx-kpis">' + o.kpis.map(function (k) { return dxKpiHtml(k, o.cmpLabel); }).join('') + '</div>' : '') +
-      // شرح الألوان بيظهر بس لو فيه رقم ملوّن (على الهاتف مفيش تلميح بالماوس)
-      (nums && o.kpis.some(function (k) { return k.goodUp != null && (k.sig || k.soft); }) ? '<p class="dx-kpi-legend">' + esc(t('dx.kpi.legend')) + '</p>' : '') +
+      // شرح الألوان اتنقل للدليل (help.html#summary — الدفعة ٢، ١٣ ديسمبر ٢٠٢٦)، والتلميح على كل رقم زي ما هو (dx.kpi.tip.*)
       (nums && o.kpiNote ? '<p class="dx-kpi-legend">' + esc(o.kpiNote) + '</p>' : '') + '</div>';
     renderVerdict(o);
     renderDxMore(o, renderTopAlerts(o));
@@ -2862,8 +2866,8 @@
   // وإلا المتصلة. مراجعة ٨ نوفمبر ٢٠٢٦: من ٢٥ أكتوبر (a749cbc — «كل المنصات» افتراضياً) العرض الافتراضي كان بيبعت null، فسطر رقم المنصة
   // وسطر «التكلفة مقابل الحد» مكانوش بيظهروا خالص لحساب بمنصة واحدة — في البريد بس
   function dxShownPlats() { return platSel ? platSel.slice() : ((dxState.sel && dxState.sel.plats) || connectedPlats()).slice(); }
-  // جمل فوق أرقام الملخص وفي النص المنسوخ: منصة برّه أرقام المبيعات (مفيش مشتريات بتوصلها)، والتحويل بسعر الربط، والتوقيت
-  // المختلف، ومنقدرش نجمع (عملة مش مربوطة أو أيام مختلفة)
+  // جمل فوق أرقام الملخص وفي النص المنسوخ: منصة برّه أرقام المبيعات (مفيش مشتريات بتوصلها)، والتحويل بسعر الربط، ومنقدرش نجمع
+  // (عملة مش مربوطة أو أيام مختلفة)
   function dxMixNotes() {
     var sel = dxState.sel || {}, out = [];
     var names = function (list) { return DX.listText((list || []).map(function (p) { return t('dx.plat.' + p); })); };
@@ -2878,7 +2882,6 @@
         return '1 $ = ' + DX.pegRate('USD', c) + ' ' + (currencyLabel(c) || c);
       })).replace(/[0-9]+(\.[0-9]+)?/g, function (n) { return ar(n.replace('.', decSep())); }) }));
     }
-    if (sel.tzs) out.push(t('dx.view.tz'));
     // حساب من خارج المتجر المفتوح في أرقام الملخص («كل حساب بمتجره» — ٥ ديسمبر ٢٠٢٦: المنتقي بقى حر، والعنوان «ملخص المتجر» لوحده كان
     // هيوحي إن كل الأرقام لمتجرك)
     if (activeStore && dxShownPlats().some(function (p) { var s = sourceOf(p); return !!s && ownerKeyOf(s) !== activeStore.id; })) {
@@ -2960,7 +2963,7 @@
     }
     var pc = platCompare(dxShownPlats());
     if (pc) out.push(pc);
-    dxState.platCmp = pc ? pc.text : null;   // للنص المنسوخ («انسخ الملخص») — زي رسالة البريد
+    dxState.platCmp = (pc && pc.text) || null;   // للنص المنسوخ («انسخ الملخص») — زي رسالة البريد
     var other = {};
     mine.forEach(function (c) {
       var p = periodOf(c), k = c.resultKey || 'generic';
@@ -2975,15 +2978,19 @@
   // طلب الملخص (ppur/prev — مجموع الإعلانات بيزيد طلب لأن Meta بتشيل التكرار بين الإعلانات). غيرها: مجموع رقم المنصة للإعلانات
   // من ٧ نوفمبر ٢٠٢٦ الأرقام نفسها جوه كل خانة (dxPlatTotals) والسطر ده بيقول ليه رقم المنصة أعلى بس. منصة واحدة: من المحرك نفسه
   // (diagnosis.js DX.platCompare — نفس السطر في رسالة البريد والنص المنسوخ)، وأكتر من منصة: مجموعهم قصاد مجموع الملخص
+  // من ١٣ ديسمبر ٢٠٢٦ (الدفعة ٢): { text: جملة الأرقام أو فاضي، more: رابط «كيف نحسب هذه الأرقام؟» } طول ما فيه رقم منصة نقارن بيه —
+  // الجملة بس لو المنصة بتنسب أكتر. منصة مبيعات واحدة في اختيار فيه منصة برّه أرقام المبيعات: الجملة باسمها مش «المنصات»
   function platCompare(platforms) {
     if (!platforms || !platforms.length) return null;
     if (platforms.length === 1) {
       var p = platforms[0], S = dxState.sources[p], inp = S && S.input;
-      var tx = inp ? DX.platCompare(inp, p) : null;
-      return tx ? { text: tx } : null;
+      if (!inp || !DX.platTotals(inp, p)) return null;
+      return { text: DX.platCompare(inp, p) || '', more: true };
     }
-    var pl = dxPlatTotals(), r = dxState.report;
-    return pl && r && r.cur && Math.round(pl.pur) > Math.round(r.cur.pur) ? { text: t('dx.platWhyAll') } : null;
+    var pl = dxPlatTotals(), r = dxState.report, sel = dxState.sel || {};
+    if (!pl || !r || !r.cur) return null;
+    var one = sel.plats && sel.plats.length === 1 ? sel.plats[0] : '';
+    return { text: DX.platWhyText({ pur: r.cur.pur, rev: r.cur.rev }, pl, r.currency, one) || '', more: true };
   }
   // رقم المنصة نفسها لعرض الملخص الظاهر (diagnosis.js platTotals لكل منصة مختارة) بعملة التقرير — نفس تحويل الأرقام (dxSelection).
   // منصة من غير رقم = null: مجموع ناقص هيبقى رقم غلط

@@ -1872,9 +1872,9 @@ var DX = (function () {
     var names = o.campaigns.slice(0, 3).map(function (c) { return segName('campaign', c.key, c.name); });
     var list = o.campaigns.length > 3 ? t('dx.other.more', { list: listText(names) }) : listText(names);
     var vars = { list: list, goals: gl, spend: money(o.spend, r.currency), share: pctText(o.share) };
-    var lines = [t(names.length ? 'dx.other.body' : 'dx.other.bodyNoNames', vars), t('dx.other.how')];
-    if (o.goals && o.goals.messages) lines.push(t('dx.other.messages'));
-    return { kind: 'note', title: t('dx.other.title'), lines: lines };
+    // «فما نحكم على هذه الحملات بعدد الطلبات…» و«طلبات حملات الرسائل في المحادثة…» اتنقلوا للدليل (help.html#summary — مراجعة
+    // النصوص الشارحة، الدفعة ٢، ١٣ ديسمبر ٢٠٢٦: العميل ليه الميزة مش الشرح)
+    return { kind: 'note', title: t('dx.other.title'), lines: [t(names.length ? 'dx.other.body' : 'dx.other.bodyNoNames', vars)] };
   }
   function followBlock(r) {
     var lines = [];
@@ -2311,7 +2311,8 @@ var DX = (function () {
   // على حساب حقيقي كان أغلب التعديلات «غير محسوم» (مجموعات صغيرة) وتفصيلها كلها كان بيطوّل الرسالة من غير فايدة
   function composeActions(list, currency) {
     var M = function (v) { return iso(money(v, currency)); };
-    var b = { kind: 'actions', title: t('dx.act.title'), lines: [t('dx.act.intro')], items: [], after: [] };
+    // من غير سطر «من سجل تعديلات Meta: نقارن كل عنصر…» (الدفعة ٢، ١٣ ديسمبر ٢٠٢٦): العنوان بيقول المصدر، وطريقة المقارنة في الدليل
+    var b = { kind: 'actions', title: t('dx.act.title'), lines: [], items: [], after: [] };
     var major = (list || []).filter(function (a) { return !a.minor; });
     var full = major.filter(function (a) { return ACT_TONE[a.verdict]; }).slice(0, ACT_SHOW);
     var pending = major.filter(function (a) { return /^(unclear|wait|thin|noSpend)$/.test(a.verdict); });
@@ -2346,15 +2347,30 @@ var DX = (function () {
     var pl = input.plat, n = pl ? Number(pl.pur) : NaN, v = pl ? Number(pl.rev) : NaN;
     return isFinite(n) && isFinite(v) ? { pur: n, rev: v } : null;
   }
-  // سطر تحت أرقام الملخص لو المنصة بتنسب طلبات أكتر: ليه رقمها أعلى — الأرقام نفسها بقت جوه كل خانة (platKpis). قبل ٧ نوفمبر ٢٠٢٦
+  // سطر تحت أرقام الملخص لو المنصة بتنسب طلبات أكتر — الأرقام نفسها بقت جوه كل خانة (platKpis). قبل ٧ نوفمبر ٢٠٢٦
   // السطر كان هو مكان رقم المنصة الوحيد في الملخص («للمقارنة: تنسب Meta لهذه الفترة…» — مراجعة المرحلة ٤، ١٨ أكتوبر ٢٠٢٦: البريد
   // كان بيقول «٥ طلبات» ومدير الإعلانات ١٦). من غير «نقر» ولا «مشاهدة» (قاعدة صياغة المقارنة ٦ أكتوبر). تعريف واحد للأداة والنص المنسوخ
-  // ورسالة البريد (runner.ts)
+  // ورسالة البريد (runner.ts). من ١٣ ديسمبر ٢٠٢٦ (مراجعة النصوص الشارحة، الدفعة ٢) جملة قيمة بالأرقام بدل شرح «ليه رقمها أعلى»
   function platCompare(input, platform) {
-    var pl = platTotals(input, platform), store = 0;
+    var pl = platTotals(input, platform), store = { pur: 0, rev: 0 };
     if (!pl) return null;
-    (input.daily || []).forEach(function (r) { if (r && r.date >= input.since && r.date <= input.until) store += r.pur || 0; });
-    return Math.round(pl.pur) > Math.round(store) ? t('dx.platWhy', { plat: t('dx.plat.' + platform) }) : null;
+    (input.daily || []).forEach(function (r) {
+      if (r && r.date >= input.since && r.date <= input.until) { store.pur += r.pur || 0; store.rev += r.rev || 0; }
+    });
+    return platWhyText(store, pl, input.currency, platform);
+  }
+  // نفس جملة الكارت المعتمدة (ui.js compareNote / cmp.note) بأرقام الفترة: اللي ثابت إنه جه من الإعلانات، واللي استبعدناه من اللي
+  // بتنسبه المنصة. store وpl = { pur, rev } بنفس العملة، وplat = المنصة أو فاضي (مجموع المنصات في ui.js: «المنصات»). null لو المنصة مش
+  // بتنسب أكتر، أو مفيش ولا طلب ثابت (سطر «المنصة تنسب لإعلاناتك … بس ما فيه دليل» بيقولها بالأرقام — dx.noPurchases.plat). الطلبات
+  // أعداد صحيحة (Google بيرجّع كسور)، والقيمة بس لو بتفرق (Snapchat: قيمة يوم العرض ممكن تبقى أقل من قيمة يوم الطلب)
+  function platWhyText(store, pl, currency, plat) {
+    var kept = Math.round(store.pur || 0), gone = Math.round(pl.pur || 0) - kept;
+    if (!(kept > 0) || !(gone > 0)) return null;
+    var val = function (m) { return Math.round(m) > 0 ? t('cmp.noteValue', { m: money(m, currency) }) : ''; };
+    // {kept} مرفوع (خبر): «طلب واحد» و«طلبان»، و{gone} منصوب (مفعول): «طلباً واحداً» و«طلبين» — زي الكارت بالظبط
+    var nom = isAr() && kept <= 2 ? t('resN' + kept + '.order') : I18N.countPhrase(kept, 'order', fmtNum);
+    return t(plat ? 'dx.platWhy' : 'dx.platWhyAll', { plat: plat ? t('dx.plat.' + plat) : '', kept: nom, kv: val(store.rev || 0),
+      gone: I18N.countPhrase(gone, 'order', fmtNum), other: gone >= 3 ? t('cmp.other') : '', gv: val((pl.rev || 0) - (store.rev || 0)) });
   }
   // رقم المنصة جنب كل رقم في الملخص (k.plat) — pl = { pur, rev } بعملة التقرير (platTotals، ومجموع المنصات بعد التحويل في ui.js).
   // نفس الإنفاق: العائد وتكلفة الطلب على إنفاق الفترة كله زي أرقامنا بالظبط. الطلبات أعداد صحيحة
@@ -2409,6 +2425,7 @@ var DX = (function () {
     segHas: segHas,
     ordersText: ordersText,
     platCompare: platCompare,
+    platWhyText: platWhyText,
     platTotals: platTotals,
     platKpis: platKpis,
     costVsMax: costVsMax,
