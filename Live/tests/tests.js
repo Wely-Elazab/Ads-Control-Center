@@ -567,7 +567,7 @@
     });
     test('شرح المقارنة من غير أي كلام تقني', function () {
       ['ar', 'en'].forEach(function (lang) {
-        var all = withLang(lang, function () { return ['cmp.note', 'cmp.noteSame', 'cmp.noteZero', 'cmp.noteNone', 'cmp.noteMore', 'cmp.noteMoreNone', 'al.compare', 'diff.source', 'dx.platWhy', 'dx.platWhyAll', 'cmp.noteOwn', 'dx.noPurchases.plat'].map(function (k) { return t(k); }).join(' '); });
+        var all = withLang(lang, function () { return ['cmp.note', 'cmp.noteSame', 'cmp.noteZero', 'cmp.noteMore', 'cmp.noteMoreNone', 'al.compare', 'diff.source', 'dx.platWhy', 'dx.platWhyAll', 'dx.noPurchases.plat'].map(function (k) { return t(k); }).join(' '); });
         ok(!/نقر|سوايب|مشاهدة|نسب الإحالة|\b(click|clicks|swipe|swipes|view|views|attribution)\b/i.test(all), lang + ': ' + all);
       });
     });
@@ -583,16 +583,17 @@
           'التحويلات اللي ثابت إنها جاءت من هذا الإعلان تحويلان بس، فاستبعدنا تحويلاً واحداً من اللي تنسبه له المنصة، عشان تكون أرقامك أدق وأقرب لطلبات متجرك.');
         eq(compareNote(c, { results: 0, sales: 0 }, { results: 4, sales: 0 }),
           'ما فيه دليل إن هذا الإعلان جاب أي طلبات في هذه الفترة، فاستبعدنا ٤ طلبات من اللي تنسبه له المنصة، عشان تكون أرقامك أدق وأقرب لطلبات متجرك.');
+        // الدفعة ١ من مراجعة النصوص الشارحة (١٣ ديسمبر ٢٠٢٦): الجمل أقصر، والمنصة اللي ما نسبت أي نتيجة = من غير جملة (الأصفار في الجدول)
         eq(compareNote(c, { results: 40, sales: 0 }, { results: 40, sales: 0 }),
-          'كل اللي تنسبه المنصة لهذا الإعلان (٤٠ طلباً) ثابت إنه جاء منه، فما استبعدنا أي رقم.');
-        eq(compareNote(c, { results: 0, sales: 0 }, { results: 0, sales: 0 }), t('cmp.noteNone'));
+          'كل اللي تنسبه المنصة لهذا الإعلان (٤٠ طلباً) ثابت إنه جاء منه.');
+        eq(compareNote(c, { results: 0, sales: 0 }, { results: 0, sales: 0 }), '', 'the platform credits nothing: no sentence');
         // Snapchat (المرحلة ٤): رقمنا أكبر من رقم المنصة — مش «لم نستبعد شيئاً» ولا «لم تنسب المنصة أي نتيجة»
         eq(compareNote(c, { results: 2, sales: 0 }, { results: 1, sales: 0 }),
-          'الطلبات اللي ثابت إنها جاءت من هذا الإعلان طلبان، وهي أكثر من اللي تنسبه له المنصة (طلب واحد)، لأن المنصة تحسب الطلب في يوم ظهور الإعلان، ونحن نحسبه في نفس يوم الطلب مثل ما يظهر في متجرك.');
-        eq(compareNote(c, { results: 1, sales: 20 }, { results: 1, sales: 18 }), 'كل اللي تنسبه المنصة لهذا الإعلان (طلب واحد) ثابت إنه جاء منه، فما استبعدنا أي رقم.',
+          'الطلبات اللي ثابت إنها جاءت من هذا الإعلان طلبان، أكثر من رقم المنصة (طلب واحد) لأننا نحسب الطلب في يومه مثل متجرك.');
+        eq(compareNote(c, { results: 1, sales: 20 }, { results: 1, sales: 18 }), 'كل اللي تنسبه المنصة لهذا الإعلان (طلب واحد) ثابت إنه جاء منه.',
           'same count, different value: no value in the sentence');
         eq(compareNote(c, { results: 1, sales: 0 }, { results: 0, sales: 0 }),
-          'الطلبات اللي ثابت إنها جاءت من هذا الإعلان طلب واحد، بينما المنصة ما تنسب له أي نتيجة في هذه الفترة، لأنها تحسب الطلب في يوم ظهور الإعلان، ونحن نحسبه في نفس يوم الطلب مثل ما يظهر في متجرك.');
+          'الطلبات اللي ثابت إنها جاءت من هذا الإعلان طلب واحد، لأننا نحسب الطلب في يومه مثل متجرك.');
       });
     });
 
@@ -1961,6 +1962,11 @@
       ok(/preview-campaign-img/.test(pm) && pm.indexOf("url('https://img.example/pm.jpg')") > -1 && /Performance Max/.test(pm), pm);
       ok(/play-icon/.test(previewMarkup(list[1])), 'a video card shows the play mark');
       ok(/preview-campaign"/.test(previewMarkup({ campaignLevel: true, thumbUrl: null })), 'no picture: as before');
+      // سطر الرابط في الإعلان النصي = الموقع ومساره زي Google، من غير معاملات التتبع (فحص حي ١٣ ديسمبر ٢٠٢٦)
+      var tx = previewMarkup({ format: 'text', landing: 'https://www.shop.example/?utm_source=Google&tg1={campaignid}', headline: 'H', desc: 'D' });
+      ok(tx.indexOf('<span class="text-url">shop.example</span>') > -1 && tx.indexOf('utm_source') < 0, tx);
+      ok(previewMarkup({ format: 'text', landing: 'https://shop.example/products/%D9%86%D8%B8?x=1', headline: 'H', desc: 'D' }).indexOf('<span class="text-url">shop.example/products/نظ</span>') > -1, 'an Arabic path, readable');
+      ok(previewMarkup({ format: 'text', landing: '—', headline: 'H', desc: 'D' }).indexOf('<span class="text-url"></span>') > -1, 'no link: an empty line as before');
     });
     test('الأداة — منتجات Google ومجموعات PMax ومحتوى الإعلان: الأرقام والصور والنصوص، وكل نص من Google متشفّر', function () {
       var c = { currency: 'SAR', resultKey: 'purchase' };
@@ -1979,7 +1985,43 @@
       ok(googleGroupsHtml({ numbers: false, groups: [{ id: '5', name: 'M', spend: 1, results: 1, headlines: [], descriptions: [], images: [], videos: [] }] }, c).indexOf('gx-nums') < 0, 'no numbers when they failed');
       ok(googleGroupsHtml({ numbers: true, groups: [{ id: '5', name: 'M', strength: 'UNKNOWN', headlines: [], descriptions: [], images: [], videos: [] }] }, c).indexOf('gx-tag') < 0, 'an unknown strength: no tag');
       eq([googleGroupsHtml({ groups: [] }, c), googleAdHtml({ headlines: [], descriptions: [], images: [], videos: [] })], ['', ''], 'nothing = no section');
+      // أرقام المجموعات بنفس أساس كارت الحملة (فحص حي ١٣ ديسمبر ٢٠٢٦: الحملة ٨ مشتريات برقم Google، والمجموعات ٦ + ٠ + ٠ «الأقرب للمتجر»)
+      var gr = [{ id: '7', name: 'A', spend: 100, results: 0, sales: 0, platResults: 1, platSales: 112, headlines: [], descriptions: [], images: [], videos: [] }];
+      var gNums = function (cc) { var m = /class="gx-nums">([^<]*)</.exec(googleGroupsHtml({ numbers: true, groups: gr }, cc)); return m ? m[1] : null; };
+      var spent100 = esc(t('x.g.spent', { v: money(100, 'SAR') }));
+      eq(gNums({ currency: 'SAR', resultKey: 'purchase' }), spent100 + ' · ' + esc(gCount(1, 'purchase')) + ' · ' + esc(t('x.g.sales', { v: money(112, 'SAR') })),
+        'the card shows Google\'s own number: so do the groups, and they add up to the campaign');
+      eq(gNums({ currency: 'SAR', resultKey: 'purchase', period: { spend: 100, results: 0, sales: 0, plat: { results: 1, sales: 112 } } }), spent100 + ' · ' + esc(gCount(0, 'purchase')),
+        'the card shows the store-closest number: so do the groups');
+      gr[0].platResults = undefined; gr[0].platSales = undefined; gr[0].results = 2;
+      eq(gNums({ currency: 'SAR', resultKey: 'purchase' }), spent100 + ' · ' + esc(gCount(2, 'purchase')), 'an older reply without Google\'s number: the number it has');
       ok(googleAdHtml({ headlines: ['H1', 'H2'], descriptions: ['D1'], images: [], videos: [] }).indexOf(esc(t('x.g.adContent'))) > -1);
+    });
+    // الدفعة ١ من مراجعة النصوص الشارحة (١٣ ديسمبر ٢٠٢٦): من غير نص ولا رابط، مربع النص وسطر الرابط بيختفوا بدل «(بدون نص)» و«المنصة ما
+    // أعطتنا رابط هذا الإعلان»؛ وسبب غياب الرابط بيفضل للإعلان المبني على منشور (وللكتالوج والتسوّق — الاختبار اللي بعده)
+    test('التفاصيل: مربع النص وسطر الرابط بيختفوا لو مفيش نص ولا رابط، والإعلان المبني على منشور بيقول مكانهم', function () {
+      var keep = candidates;
+      try {
+        var x = Object.assign(ad('nx1', { daily: steady(10) }), { caption: null, landing: '—', landingKind: null, textFromPost: false });
+        candidates = [x];
+        render();
+        openExpand(x);
+        var cap = document.getElementById('expandCaption');
+        eq([cap.hidden, cap.textContent, document.getElementById('expandLanding').innerHTML], [true, '', ''], 'no text, no link: both gone');
+        expandOverlay.classList.add('hidden');
+        x.textFromPost = true;
+        openExpand(x);
+        eq([cap.hidden, cap.textContent, cap.classList.contains('expand-caption-note')], [false, t('x.fromPostText'), true], 'a post ad: where its text is');
+        ok(document.getElementById('expandLanding').textContent.indexOf(t('x.fromPostLink')) > -1, 'and where its link is');
+        expandOverlay.classList.add('hidden');
+        x.textFromPost = false; x.caption = 'Hello';
+        openExpand(x);
+        eq([cap.hidden, cap.textContent, cap.classList.contains('expand-caption-note')], [false, 'Hello', false], 'the ad text itself');
+        expandOverlay.classList.add('hidden');
+        x.campaignLevel = true;
+        openExpand(x);
+        eq([cap.hidden, cap.textContent], [true, ''], 'a whole campaign (PMax): no text box — its asset groups are below');
+      } finally { expandOverlay.classList.add('hidden'); candidates = keep; render(); }
     });
     // نافذة التفاصيل لكارت Google (١٣ ديسمبر ٢٠٢٦): المنتجات مكان الصورة، والمجموعات تحت الأرقام، والرد المتأخر بعد فتح كارت تاني مبيكتبش عليه
     testAsync('الأداة — تفاصيل كارت Google في النافذة: المنتجات مكان الصورة والمجموعات تحت الأرقام، والرد المتأخر مبيكتبش على كارت تاني، وكارت Meta بعده فاضي', function () {
@@ -2964,7 +3006,7 @@
     // كانوا نصوص ميتة (تنبيه waste-view اتدمج في «أسبوع دون نتائج» ٢٥ أكتوبر، ونوع المبلغ wasteClick مبقاش حد بيطلّعه) فاتشالوا — والحراسة
     // دلوقتي على كل نص حي بيقارن: جملة الطلبات المستبعدة في الكارت، وملخص المتجر، و«وتنسب له المنصة» في تنبيه الإعلان اللي مالوش نتائج
     test('صياغة النسب: كل نص حي بيقارن رقمنا برقم المنصة من غير نقر ولا مشاهدة ولا سحب ولا نوافذ النسب، وبالصيغة المعتمدة — باللغتين', function () {
-      var keys = ['cmp.note', 'cmp.noteZero', 'cmp.noteSame', 'cmp.noteMore', 'cmp.noteMoreNone', 'cmp.noteNone', 'cmp.noteOwn', 'cmp.noteValue',
+      var keys = ['cmp.note', 'cmp.noteZero', 'cmp.noteSame', 'cmp.noteMore', 'cmp.noteMoreNone', 'cmp.noteValue',
         'dx.platWhy', 'dx.platWhyAll', 'dx.noPurchases.plat', 'dx.head.noProven', 'al.platView', 'al.platViewStore'];
       var bad = [];
       withLang('ar', function () { keys.forEach(function (k) { var s = t(k); if (s === k || /نقر|مشاهد|سحب|تمرير|نوافذ|نافذة/.test(s)) bad.push('ar ' + k + ': ' + s); }); });
@@ -4408,7 +4450,7 @@
         candidates = [ad('g1'), ad('g2')];
         eq(connectedText([])(), 'متصل — حمّلنا إعلانين من كل المنصات المتصلة.', 'connected, two ads');
         eq(t('s.metaShown', { ads: countNoun(1, 'n.ad') }), 'عرضنا إعلان واحد — نحمّل أرقام الإنفاق…');
-        eq([basisLineOf(candidates[0], { days: 1 }), basisLineOf(candidates[0], { days: 2 }), basisLineOf(candidates[0], { days: 5 })].map(function (s) { return (/\(([^)]*)\)/.exec(s) || [])[1]; }),
+        eq([basisLineOf(candidates[0], { days: 1 }), basisLineOf(candidates[0], { days: 2 }), basisLineOf(candidates[0], { days: 5 })].map(function (s) { return (/^الحكم على: (.*) بعد آخر تعديل$/.exec(s) || [])[1]; }),
           ['يوم واحد', 'يومين', '٥ أيام'], 'the days since the last edit');
       });
       viewMode = 'ads'; render();
@@ -4516,11 +4558,15 @@
         openExpand(c);
         eq(Array.prototype.map.call(document.querySelectorAll('#expandMetrics tbody tr')[1].children, function (x) { return x.textContent.trim(); })[2], '—');
         expandOverlay.classList.add('hidden');
-        // مفيش رقم منصة منفصل: الأقرب للمتجر هو رقم المنصة نفسه، والشرح بيقول كده
+        // مفيش رقم منصة منفصل: الأقرب للمتجر هو رقم المنصة نفسه — الجدول عمودين («رقم Meta» وفترة المقارنة) من غير عنوان الأرقام التلاتة ولا
+        // جملة شرح (كانت cmp.noteOwn — الدفعة ١ من مراجعة النصوص الشارحة، ١٣ ديسمبر ٢٠٢٦)
         delete c.period.plat;
         openExpand(c);
         var row1 = Array.prototype.map.call(document.querySelectorAll('#expandMetrics tbody tr')[1].children, function (x) { return x.textContent.trim(); });
-        eq([row1[3], document.querySelector('#expandMetrics .attr-note').textContent], [fmtNum(82), t('cmp.noteOwn')]);
+        var head1 = Array.prototype.map.call(document.querySelectorAll('#expandMetrics thead th'), function (x) { return x.textContent; });
+        eq([row1.length, row1[1], row1[2]], [3, fmtNum(82), '—'], 'two columns: the platform number, then the comparison period');
+        eq([head1.length, head1[1]], [3, t('cmp.platformOf', { plat: 'Meta' }) + periodLabel()], 'the first column is named after the platform');
+        eq([document.querySelector('#expandMetrics .attr-note'), document.querySelector('#expandMetrics .attr-title')], [null, null], 'no sentence, no title');
         expandOverlay.classList.add('hidden');
       } finally {
         expandOverlay.classList.add('hidden');
@@ -5074,13 +5120,13 @@
       eq(metaPreviewSize('<p>no frame</p>', 'ig'), PREVIEW_SIZES.ig);
       ok(/width:320px;height:525px/.test(metaIframeHtml(body(320, 525), metaPreviewSize(body(320, 525), 'ig'))), 'the frame takes Meta\'s size');
     });
-    // فحص حي ٢٥ أكتوبر: منتجات إعلان كتالوج سناب شات كان مكتوب تحتها «تختار Meta…»
-    test('ملاحظة منتجات الكتالوج باسم منصة الإعلان نفسها', function () {
+    // فحص حي ٢٥ أكتوبر: منتجات إعلان كتالوج سناب شات كان مكتوب تحتها «تختار Meta…»؛ والملاحظة نفسها («تختار المنصة لكل شخص منتجات…»)
+    // اتشالت في الدفعة ١ من مراجعة النصوص الشارحة (١٣ ديسمبر ٢٠٢٦) — الشبكة بعنوانها ومنتجاتها بس
+    test('شبكة منتجات الكتالوج: العنوان والمنتجات من غير ملاحظة تحتها', function () {
       var items = [{ image: 'https://cdn.example/p.jpg', name: 'P', price: '', url: '' }];
-      var snap = catalogGridHtml(items, I18N.t('dx.plat.snapchat')), meta = catalogGridHtml(items, I18N.t('dx.plat.meta'));
-      ok(/Snapchat/.test(snap) && !/Meta/.test(snap), 'Snapchat ad: ' + snap);
-      ok(/Meta/.test(meta) && !/Snapchat/.test(meta), 'Meta ad');
-      ok(!/\{platform\}/.test(snap + meta), 'no raw placeholder');
+      var html = catalogGridHtml(items);
+      ok(/cat-title/.test(html) && /cat-grid/.test(html) && html.indexOf('https://cdn.example/p.jpg') > -1, html);
+      ok(!/pv-hint|Meta|Snapchat|\{/.test(html), 'no note under the grid: ' + html);
     });
     test('Snapchat: تغيير السجل ← تعديل بشكل Meta (الميزانية بالمايكرو، ٢٠٪ على الأقل، والإيقاف مش وسم)، واليوم بتوقيت الحساب', function () {
       var ch = function (level, at, fields) { return { level: level, id: 'x', at: at, fields: fields }; };
@@ -10907,7 +10953,7 @@
           showMedia({ id: 'PV4', platform: 'Meta', format: 'image', catalog: true, igPreview: true, themeClass: 'pv-t0' });
           eq(asked[1], 'INSTAGRAM_STANDARD', 'catalog: Instagram first');
           eq([].map.call(el.querySelectorAll('[data-pv]'), function (b) { return b.getAttribute('data-pv'); }), ['ig', 'reels', 'fb'], 'أزرار الصيغ للكتالوج بس');
-          ok(/الكتالوج/.test(el.textContent), 'catalog note');
+          eq(el.querySelector('.pv-hint').textContent, t('x.pv.hint'), 'the format hint only (the catalog sentence is gone — batch 1, 13 Dec 2026)');
           asked = [];
           showMedia({ id: 'PV3', platform: 'Meta', format: 'image', thumbUrl: 'https://x.fbcdn.net/i.jpg', themeClass: 'pv-t0' });
           eq(asked, []);   // صورة عادية: الملف الأصلي من غير معاينة
@@ -10979,7 +11025,7 @@
         eq(f.parsed.length, 1, 'جرّب مشغّل فيسبوك الأول');
         eq(f.asked.slice(-1)[0], 'INSTAGRAM_REELS', 'وبعد المهلة المعاينة (الريلز الأول للإنستغرام)');
         ok(el.querySelector('.video-embed-wrap iframe'), 'المعاينة ظاهرة');
-        ok(/فيسبوك ما تسمح بتشغيل هذا الفيديو مباشرة/.test(el.textContent), 'ومعاها السبب');
+        ok(el.textContent.indexOf(withLang('ar', function () { return t('x.pv.noDirect'); })) > -1, 'ومعاها سطر إنها معاينة الإعلان (بدون صوت)');
         eq(el.querySelectorAll('[data-pv]').length, 0, 'من غير تبويبات');
         restore();
       }, function (e) { restore(); throw e; });
@@ -16030,7 +16076,7 @@
       var card = document.getElementById('card-hi');
       ok(card.querySelector('.card-stat[class*="mv-"], .card-stat[class*="tone-"]'), 'coloured from the period verdict');
       var dot = card.querySelector('.health-dot').getAttribute('title');
-      ok(dot.indexOf(t('x.basisPeriodPast', { period: periodLabel() })) > -1 && dot.indexOf(t('x.basisPeriodNow')) > -1, dot);
+      ok(dot.indexOf(t('x.basisPeriod', { period: periodLabel() })) > -1 && !/التنبيهات|اكتمل/.test(dot), dot);
       delete hi.pd;
       render();
       card = document.getElementById('card-hi');
@@ -16052,8 +16098,9 @@
       var pl = function () { return { period: periodLabel() }; };
       eq(line(setup({ preset: 'last7' })), t('x.basisPeriod', pl()), 'last 7 days');
       eq(line(setup({ preset: 'last30' })), t('x.basisPeriod', pl()), 'last 30 days: the «now» rules are on too');
-      eq(line(setup({ preset: 'yesterday' })), t('x.basisPeriod', pl()) + ' ' + t('x.basisPeriodNow'), 'yesterday: under 7 days');
-      eq(line(setup({ preset: 'lastMonth' })), t('x.basisPeriodPast', pl()) + ' ' + t('x.basisPeriodNow'), 'last month');
+      // الدفعة ١ من مراجعة النصوص الشارحة (١٣ ديسمبر ٢٠٢٦): من غير «وما نحسب اليوم…» ولا «تنبيهات الوضع الحالي في صفحة التنبيهات»
+      eq(line(setup({ preset: 'yesterday' })), t('x.basisPeriod', pl()), 'yesterday: under 7 days');
+      eq(line(setup({ preset: 'lastMonth' })), t('x.basisPeriod', pl()), 'last month: the same line');
       eq(line(setup({ preset: 'today' })), t('x.basisOpenDay'), 'today alone: the verdict stays on the last 7 complete days');
       var c = setup({ preset: 'custom', since: shiftKey(TODAY, -3), until: TODAY });
       eq(line(c), t('x.basisPeriodToday', pl()), 'a custom range up to today');
@@ -16614,15 +16661,17 @@
       }, function (e) { f.restore(); throw e; });
     });
 
-    test('التفاصيل: سطر الأساس مبيقولش «في صفحة التنبيهات» والتنبيه ظاهر تحته', function () {
+    // كان المؤشر «تنبيهات الوضع الحالي في صفحة التنبيهات» بيختفي لو التنبيه ظاهر تحته؛ الدفعة ١ من مراجعة النصوص الشارحة (١٣ ديسمبر ٢٠٢٦)
+    // شالته خالص — سطر الأساس بيقول الفترة بس
+    test('التفاصيل: سطر الأساس بيقول الفترة بس — من غير «في صفحة التنبيهات» سواء التنبيه ظاهر تحته أو لأ', function () {
       period = { preset: 'lastMonth' };
       var r = resolvePeriodFor(BROWSER_TZ);
       var good = function (id) { return withPd(w8(id, { daily: [100, 100, 100, 100, 100, 100, 100, 40], res: week(5) }), r.since, r.until, flat(100, 5)); };
       var x = withPd(w8('x', { daily: [100, 100, 100, 100, 100, 100, 100, 40] }), r.since, r.until, flat(100, 5));
       candidates = [good('a'), good('b'), x];
       render();
-      eq(basisLineOf(x, adAnalysis(x)), t('x.basisPeriodPast', { period: periodLabel() }), 'the alert is right below');
-      eq(basisLineOf(candidates[0], adAnalysis(candidates[0])), t('x.basisPeriodPast', { period: periodLabel() }) + ' ' + t('x.basisPeriodNow'), 'no alert here: the pointer stays');
+      eq(basisLineOf(x, adAnalysis(x)), t('x.basisPeriod', { period: periodLabel() }), 'the alert is right below');
+      eq(basisLineOf(candidates[0], adAnalysis(candidates[0])), t('x.basisPeriod', { period: periodLabel() }), 'no alert here: no pointer either');
     });
 
     testAsync('Meta: لو Meta رفضت الفلتر نفسه الأرقام بتيجي زي الأول من غير تصفية — التحسين ميضيّعش رقم', function () {

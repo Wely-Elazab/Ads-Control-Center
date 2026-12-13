@@ -1367,16 +1367,14 @@
   function pdJudged(c) { return !!(c.pd && c.pd.dates && c.pd.dates.length) && !openDayOnly(c); }
   // عدد أيام بالعربي السليم: «يوم واحد» و«يومين» من غير رقم، والباقي بالرقم («٧ أيام»، «٣٠ يوماً»)
   function dayCountText(n) { return n === 1 ? t('dx.act.d1') : (n === 2 ? t('dx.act.d2') : ar(n) + ' ' + noun(n, 'n.day')); }
-  // سطر أساس الحكم (تحت الحالة في التفاصيل وفي تلميح نقطة الكارت): على أنهي أيام اتحكم على الإعلان. قبل ٣ نوفمبر ٢٠٢٦ كان
-  // «آخر ٧ أيام مكتملة» مهما كانت الفترة
+  // سطر أساس الحكم (تحت الحالة في التفاصيل وفي تلميح نقطة الكارت): على أنهي أيام اتحكم على الإعلان، من غير شرح (الدفعة ١ من مراجعة
+  // النصوص الشارحة، ١٣ ديسمبر ٢٠٢٦: «وما نحسب اليوم لأنه ما اكتمل» و«تنبيهات الوضع الحالي تلقاها في صفحة التنبيهات» اتشالوا، والفترة
+  // اللي خلصت قبل أمس بقت بنفس سطر الفترة). قبل ٣ نوفمبر ٢٠٢٦ كان «آخر ٧ أيام مكتملة» مهما كانت الفترة
   function basisLineOf(c, a) {
     if (a.days) return t('x.basisPeriodEdit', { n: dayCountText(a.days) });
     if (!judgedOnPeriod(c)) return t(openDayOnly(c) ? 'x.basisOpenDay' : 'x.basisNow');
-    var r = resolvePeriodFor(BROWSER_TZ), today = todayKeyInTz(BROWSER_TZ), pl = { period: periodLabel() };
-    if (r.until === today) return t('x.basisPeriodToday', pl);
-    // قواعد «الآن» (أمس وآخر ٣ أيام) مقفولة في حكم الفترة اللي مبتخلصش أمس أو أقل من ٧ أيام (periodEngineOpts) — بنقول فين تلاقيها
-    return t(r.until === shiftKey(today, -1) ? 'x.basisPeriod' : 'x.basisPeriodPast', pl) +
-      (period.preset === 'last7' || periodEngineOpts().recent || nowOnlyIssues(c, a).length ? '' : ' ' + t('x.basisPeriodNow'));
+    var r = resolvePeriodFor(BROWSER_TZ);
+    return t(r.until === todayKeyInTz(BROWSER_TZ) ? 'x.basisPeriodToday' : 'x.basisPeriod', { period: periodLabel() });
   }
   // عبارة الفترة في نصوص التقييم ({wd}) وقواعد «الآن»: شغّالة بس لو الفترة بتخلص أمس وفيها ٧ أيام مكتملة على الأقل
   function periodEngineOpts() {
@@ -1416,7 +1414,9 @@
       if (thumb) { return '<div class="preview"' + bgStyle + '></div>'; }
       return '<div class="preview preview-image ' + c.themeClass + '"><span class="format-badge">' + t(c.badgeKey || 'card.staticDesign') + '</span></div>';
     }
-    return '<div class="preview preview-text"><span class="text-url">' + esc(c.landing !== '—' ? c.landing : '') + '</span><span class="text-headline">' + esc(c.headline) + '</span><span class="text-desc">' + esc(c.desc) + '</span></div>';
+    // سطر الرابط في الإعلان النصي = الموقع ومساره زي ما Google بتعرضه للمشتري، مش الرابط الكامل بمعاملات التتبع (فحص حي ١٣ ديسمبر ٢٠٢٦:
+    // إعلان بحث كان كارته بيعرض «?utm_source=…&tg1={campaignid}…» في سطرين)
+    return '<div class="preview preview-text"><span class="text-url">' + esc(c.landing !== '—' ? landingText(c.landing) : '') + '</span><span class="text-headline">' + esc(c.headline) + '</span><span class="text-desc">' + esc(c.desc) + '</span></div>';
   }
 
   // سبب إن الإعلان مش شغّال — موحّد لكل المنصات
@@ -1841,8 +1841,7 @@
     var hidden = candidates.some(function (c) { return !c.active && adAnalysis(c).health !== 'review'; });
     var pending = Object.keys(stoppedLoaders).some(function (p) { return typeof stoppedLoaders[p] === 'function'; });
     if (!hidden && !pending) return '';
-    return '<div class="stopped-more"><button type="button" class="show-more" data-show-stopped>' + esc(t('more.stopped')) + '</button>' +
-      '<p class="stopped-note">' + esc(t('more.stoppedNote')) + '</p></div>';
+    return '<div class="stopped-more"><button type="button" class="show-more" data-show-stopped>' + esc(t('more.stopped')) + '</button></div>';
   }
 
   // ---------- حركة الكروت ----------
@@ -4204,24 +4203,28 @@
     var cur = c.currency, cs = cmpOf(c), ok = cs.state === 'ok';
     var one = esc(t('res1.' + (c.resultKey || 'generic')));
     var range = cmpRangeText(c.source);
+    // مفيش رقم منصة منفصل (TikTok، أو المنصة مرجّعتش ما يثبت مصدر النتيجة، أو الإعلان مش مبيعات): الأقرب للمتجر هو رقم المنصة نفسه، فالجدول
+    // عمودين — «رقم {المنصة}» وفترة المقارنة — من غير عنوان الأرقام التلاتة ولا جملة شرح (كانت cmp.noteOwn — الدفعة ١، ١٣ ديسمبر ٢٠٢٦)
+    var own = !platOf(c);
     var row = function (label, key, mark) {
       var prev = ok ? NUM_FMT[key](cs.p, cur) : (cs.state === 'failed' ? '—' : '…');
       return '<tr><th scope="row">' + label + '</th>' +
         '<td class="cmp-store' + (mark || '') + '"><span class="cmp-n">' + NUM_FMT[key](p, cur) + '</span>' + (ok ? chgText(p[key], cs.p[key]) : '') + '</td>' +
         '<td' + (cs.state === 'failed' ? ' title="' + esc(t('card.cmpFailed')) + '"' : '') + '><span class="cmp-n">' + prev + '</span></td>' +
-        '<td><span class="cmp-n">' + NUM_FMT[key](pp, cur) + '</span></td></tr>';
+        (own ? '' : '<td><span class="cmp-n">' + NUM_FMT[key](pp, cur) + '</span></td>') + '</tr>';
     };
     var rows = row(t('x.spend'), 'spend', hl('spend') || hl('delivery')) +
       row(esc(p.results != null ? resultLabelOf(c) : t('x.results')), 'results', hl('results')) +
       row(t('cmp.cpr', { r: one }), 'cpr', hl('cpr'));
     if (pp.sales > 0 || p.sales > 0 || (ok && cs.p.sales > 0)) rows += row(t('x.sales'), 'sales') + row(t('cmp.roas'), 'roas', hl('roas'));
-    // الشرح: رقم المنصة غير رقمنا = جملة الفايدة المعتمدة (compareNote). مفيش رقم منصة منفصل = الأقرب للمتجر هو رقم المنصة نفسه
-    var note = p.results == null ? '' : (platOf(c) ? compareNote(c, p, pp) : t('cmp.noteOwn'));
+    // الشرح: رقم المنصة غير رقمنا = جملة الفايدة المعتمدة (compareNote)
+    var note = p.results == null || own ? '' : compareNote(c, p, pp);
     var head = function (txt, sub, cls) { return '<th scope="col"' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(txt) + (sub ? '<span class="cmp-sub">' + esc(sub) + '</span>' : '') + '</th>'; };
+    var platHead = t('cmp.platformOf', { plat: c.platform });
     return '<div class="attr-compare">' +
-      '<div class="attr-title">' + t('cmp.title') + '</div>' +
+      (own ? '' : '<div class="attr-title">' + t('cmp.title') + '</div>') +
       '<div class="attr-table-wrap"><table class="attr-table"><thead><tr><th></th>' +
-      head(t('cmp.store'), periodLabel(), 'cmp-store') + head(cmpName() || t('cmp.prev'), range) + head(t('cmp.platformOf', { plat: c.platform }), periodLabel()) + '</tr></thead>' +
+      head(own ? platHead : t('cmp.store'), periodLabel(), 'cmp-store') + head(cmpName() || t('cmp.prev'), range) + (own ? '' : head(platHead, periodLabel())) + '</tr></thead>' +
       '<tbody>' + rows + '</tbody></table></div>' +
       (note ? '<p class="attr-note">' + esc(note) + '</p>' : '') +
       // شرح الجدول بالتفصيل في صفحة الدليل (ملاحظة صاحب المنتج ١٠ أكتوبر ٢٠٢٦) — في تاب جديد عشان الإعلانات المحمّلة متضيعش
@@ -4248,7 +4251,8 @@
       return pp.results > 0 ? t('cmp.noteMore', { head: t('cmp.head.' + (CMP_HEADS[head] ? head : 'generic')), kept: nom(p.results), kv: val(p.sales), plat: nom(pp.results) })
         : t('cmp.noteMoreNone', { head: t('cmp.head.' + (CMP_HEADS[head] ? head : 'generic')), kept: nom(p.results), kv: val(p.sales) });
     }
-    if (!(pp.results > 0)) return t('cmp.noteNone');
+    // المنصة ما نسبت له أي نتيجة: الأصفار في الجدول بتقولها (كانت cmp.noteNone — الدفعة ١، ١٣ ديسمبر ٢٠٢٦)
+    if (!(pp.results > 0)) return '';
     // العدد نفسه والقيمة مختلفة (Snapchat: طلبات يوم العرض غير طلبات يوم الطلب) — الجملة عن اللي المنصة بتنسبه، فمن غير قيمة
     var sameValue = Math.abs((p.sales || 0) - (pp.sales || 0)) <= Math.max(0.01 * (pp.sales || 0), 0.01);
     if (!gone) return t('cmp.noteSame', { kept: nom(p.results || 0), kv: sameValue ? val(p.sales) : '' });
@@ -4356,11 +4360,10 @@
       (a.basis ? '<p class="health-basis">' + esc(a.basis) + '</p>' : (a.trendTag ? '<p class="health-basis">' + esc(a.trendTag.note) + '</p>' : '')) +
       // الإعلان المتعدَّل بيتحكم عليه بالأيام اللي بعد التعديل بس (alerts.js days) — كان مكتوب «آخر ٧ أيام» تحت سطر بيقول «آخر ٣ أيام»
       (c.active ? '<p class="health-period">' + esc(basisLineOf(c, a)) + '</p>' : '');
-    // سطر "حالة الظهور": التقييم بتاعنا + سبب المنصة نفسه لو موجود + الحالة الخام —
-    // ده اللي بيخلّيك تقارن بسطر واحد مع عمود Delivery في لوحة المنصة
+    // سطر "حالة الظهور": التقييم بتاعنا + سبب المنصة نفسه لو موجود. الحالة الخام («حالة المنصة: ENABLED») اتشالت — كانت لمقارنة عمود
+    // Delivery عند المسوّق (الدفعة ١ من مراجعة النصوص الشارحة، ١٣ ديسمبر ٢٠٢٦)
     var statusBits = [statusLabelOf(c)];
     if (c.deliveryReason) statusBits.push(c.deliveryReason);
-    if (c.platformStatus) statusBits.push(t('x.platformStatus', { s: c.platformStatus }));
     document.getElementById('expandStatus').innerHTML =
       '<span class="status-line-label">' + t('x.delivery') + '</span><span class="status-line-value">' + esc(statusBits.join(' — ')) + '</span>';
     var nowIssues = nowOnlyIssues(c, a);
@@ -4368,26 +4371,28 @@
       ? a.issues.map(issueMarkup).join('')
       : (c.active && !nowIssues.length ? '<div class="issue-none">' + t('x.noIssues') + '</div>' : '')) +
       (nowIssues.length ? '<div class="chart-section-label issues-now">' + esc(t('x.nowIssues')) + '</div>' + nowIssues.map(issueMarkup).join('') : '');
-    // النص: لو مفيش، بنقول السبب بدل «(بدون نص)» الصامتة — الإعلان المبني على منشور موجود نصه جوه المنشور
-    // وقراءته محتاجة صلاحية على الصفحة (حساب حقيقي ٢ نوفمبر ٢٠٢٦)
+    // النص: نص الإعلان، أو مكانه لو الإعلان مبني على منشور موجود (نصه جوه المنشور وقراءته محتاجة صلاحية على الصفحة — حساب حقيقي
+    // ٢ نوفمبر ٢٠٢٦). ومن غير نص (حملة PMax ومجموعات مواد العرض بتاعتها تحت، وإعلان التسوّق، وغيرهم) المربع بيختفي — كان «(بدون نص)»
+    // وشرح PMax (الدفعة ١ من مراجعة النصوص الشارحة، ١٣ ديسمبر ٢٠٢٦)
     var capEl = document.getElementById('expandCaption');
-    var capText = c.campaignLevel ? t('x.pmaxNote') : (c.caption || (c.textFromPost ? t('x.fromPostText') : t('x.noText')));
+    var capText = c.campaignLevel ? '' : (c.caption || (c.textFromPost ? t('x.fromPostText') : ''));
     capEl.textContent = capText;
-    capEl.classList.toggle('expand-caption-note', !c.campaignLevel && !c.caption);
+    capEl.hidden = !capText;
+    capEl.classList.toggle('expand-caption-note', !c.caption);
 
     var destLabel = DEST_LABELS[c.landingKind] || t('dest.default');
     // الرابط بيبقى قابل للضغط بس لو http/https — غير كده بيتعرض كنص عادي
     var landingHref = safeUrl(c.landing);
     // النص: النطاق والمسار مقروءين («store.com/products/نظارة-…» بدل %D9%86…) من غير باراميترات التتبّع — الرابط
     // الكامل في الرابط نفسه وفي التلميح
-    // ولا وجهة: نفس المبدأ — السبب مكتوب بدل شَرطة صامتة
-    // إعلان كتالوج Snapchat: لكل منتج صفحته، فمفيش صفحة واحدة — ده مش نقص بيانات
-    // وإعلان التسوّق في Google نفس الكلام: كل منتج بيفتح صفحته (١٣ ديسمبر ٢٠٢٦)
-    var noLinkWhy = (c.snapDynamic || c.gType === 'SHOPPING_PRODUCT_AD') ? 'x.snapCatalogDest' : (c.textFromPost ? 'x.fromPostLink' : 'x.noLink');
+    // ولا وجهة: إعلان كتالوج Snapchat لكل منتج صفحته، فمفيش صفحة واحدة — ده مش نقص بيانات؛ وإعلان التسوّق في Google نفس الكلام
+    // (١٣ ديسمبر ٢٠٢٦)؛ والإعلان المبني على منشور رابطه جوه المنشور. غير كده السطر كله بيختفي — كان «المنصة ما أعطتنا رابط هذا الإعلان»
+    // (الدفعة ١ من مراجعة النصوص الشارحة، ١٣ ديسمبر ٢٠٢٦)
+    var noLinkWhy = (c.snapDynamic || c.gType === 'SHOPPING_PRODUCT_AD') ? 'x.snapCatalogDest' : (c.textFromPost ? 'x.fromPostLink' : '');
     var landingInner = landingHref
       ? '<a href="' + esc(landingHref) + '" target="_blank" rel="noopener noreferrer" class="expand-landing-value mono" dir="ltr" title="' + esc(c.landing) + '">' + esc(landingText(landingHref)) + '</a>'
-      : '<span class="expand-landing-value expand-caption-note">' + esc(t(noLinkWhy)) + '</span>';
-    document.getElementById('expandLanding').innerHTML = '<div class="expand-landing"><span class="expand-landing-label">' + destLabel + '</span>' + landingInner + '</div>';
+      : (noLinkWhy ? '<span class="expand-landing-value expand-caption-note">' + esc(t(noLinkWhy)) + '</span>' : '');
+    document.getElementById('expandLanding').innerHTML = landingInner ? '<div class="expand-landing"><span class="expand-landing-label">' + destLabel + '</span>' + landingInner + '</div>' : '';
 
     var cur = c.currency;
     // مربعات الأرقام للفترة المختارة، وتلوينها من الحكم لو الحكم على نفس الأرقام (judgedOnPeriod)
@@ -4635,7 +4640,7 @@
     if (c.videoId && !c.catalog) { metaVideoView(c, el, openSeq); return; }
     // الكتالوج: أزرار صيغ (إنستغرام الأول لو ليه حساب إنستغرام)
     var order = c.igPreview ? ['ig', 'reels', 'fb'] : ['fb', 'ig', 'reels'], poster = el.innerHTML;
-    var hint = '<p class="pv-hint">' + esc(t('x.pv.hint') + (c.catalog ? ' ' + t('x.pv.catalog') : '')) + '</p>';
+    var hint = '<p class="pv-hint">' + esc(t('x.pv.hint')) + '</p>';
     var load = function (k, first) {
       var mine = ++previewSeq, key = c.id + '|' + k;
       // التبويبات بتتبني من جديد: لو التركيز كان على واحد منهم بيرجع للمختار — كان بيضيع مع الزرار القديم (١١٥)
@@ -4718,7 +4723,7 @@
         }
         el.innerHTML = catalogGridHtml(items.map(function (p) {
           return { image: p.image, name: p.name, price: p.price && p.price.value > 0 ? money(p.price.value, p.price.currency || c.currency) : '', url: p.url };
-        }), t('dx.plat.snapchat')) + '<div class="snap-page"></div>';
+        })) + '<div class="snap-page"></div>';
         if (!c.snapDynamic && c.snapCreativeId) ask().then(function () { if (openSeq === expandSeq) pageBtn(); });
       };
       el.innerHTML = previewMarkup(c) + '<div class="snap-page"></div>';
@@ -4741,7 +4746,7 @@
       return;
     }
     el.innerHTML = '<div class="snap-video-wrap"><video class="real-video" controls playsinline preload="auto"' + (poster ? ' poster="' + esc(poster) + '"' : '') + '></video></div>' +
-      '<p class="pv-hint">' + esc(t('x.pv.snapVideo')) + '</p><div class="snap-page"></div>';
+      '<div class="snap-page"></div>';
     var v = el.querySelector('video'), usedPreview = false;
     var play = function () {
       var p = v.play();
@@ -4769,15 +4774,15 @@
     var m = /^([A-Z]{3})\s?([\d,]+(?:\.\d+)?)$/.exec(String(p || '').trim());
     return m ? money(parseFloat(m[2].replace(/,/g, '')), m[1]) : String(p || '');
   }
-  // شبكة منتجات الكتالوج (Meta: catalogGrid، وSnapchat: snapMediaView) — items = [{ image, name, price (نص جاهز), url }]
-  // platform = اسم المنصة اللي بتختار المنتجات في الملاحظة (فحص حي ٢٥ أكتوبر: إعلان سناب شات كان مكتوب تحته «تختار Meta»)
-  function catalogGridHtml(items, platform) {
+  // شبكة منتجات الكتالوج (Meta: catalogGrid، وSnapchat: snapMediaView) — items = [{ image, name, price (نص جاهز), url }]، من غير ملاحظة
+  // «تختار المنصة لكل شخص منتجات…» تحتها (الدفعة ١ من مراجعة النصوص الشارحة، ١٣ ديسمبر ٢٠٢٦)
+  function catalogGridHtml(items) {
     return '<p class="cat-title">' + esc(t('x.cat.title')) + '</p><div class="cat-grid">' + items.map(function (p) {
       var img = safeUrl(p.image), href = safeUrl(p.url);
       var inner = (img ? '<img class="cat-img" src="' + esc(img) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '<span class="cat-img"></span>') +
         '<span class="cat-name" dir="auto">' + esc(p.name || '') + '</span>' + (p.price ? '<span class="cat-price">' + esc(p.price) + '</span>' : '');
       return href ? '<a class="cat-item" href="' + esc(href) + '" target="_blank" rel="noopener noreferrer">' + inner + '</a>' : '<div class="cat-item">' + inner + '</div>';
-    }).join('') + '</div><p class="pv-hint">' + esc(t('x.cat.note', { n: ar(items.length), platform: platform })) + '</p>';
+    }).join('') + '</div>';
   }
   // Google في التفاصيل (طلب صاحب المنتج ٥ ديسمبر ٢٠٢٦ — اتبنى ١٣ ديسمبر): فوق الصورة أو صورة الفيديو وزرار YouTube، ومنتجات إعلان التسوّق وحملة
   // PMax (الأعلى صرفاً في الفترة) مكان الصورة؛ وتحت الأرقام (expandMore) محتوى الإعلان كله أو مجموعات مواد العرض في الحملة. التفاصيل من
@@ -4836,12 +4841,17 @@
   function googleGroupsHtml(d, c) {
     var groups = d.groups || [], cur = c.currency;
     if (!groups.length) return '';
+    // أرقام المجموعات بنفس أساس كارت الحملة: لو الكارت بيعرض رقم Google نفسه (مفيش رقم منصة منفصل — platOf فاضي) المجموعات كمان برقم
+    // Google، عشان مجموعها يطلع رقم الحملة (فحص حي ١٣ ديسمبر ٢٠٢٦: الحملة ٨ مشتريات برقم Google، والمجموعات ٦ + ٠ + ٠ «الأقرب للمتجر»
+    // لأن Google صنّف تحويلات مجموعتين ومصنّفش التالتة)
+    var own = !platOf(c);
     return '<div class="gx"><div class="chart-section-label">' + esc(t('x.g.groups')) + '</div>' + groups.map(function (g) {
       var url = safeUrl(g.url);
       var tags = (g.status === 'PAUSED' ? '<span class="gx-tag">' + esc(t('x.g.paused')) + '</span>' : '') +
         (G_STRENGTH[g.strength] ? '<span class="gx-tag">' + esc(t('x.g.strength', { v: t('x.g.st.' + g.strength) })) + '</span>' : '');
-      var nums = d.numbers ? '<div class="gx-nums">' + esc(t('x.g.spent', { v: money(g.spend || 0, cur) })) + ' · ' + esc(gCount(g.results || 0, c.resultKey)) +
-        (g.sales > 0 ? ' · ' + esc(t('x.g.sales', { v: money(g.sales, cur) })) : '') + '</div>' : '';
+      var res = own && g.platResults != null ? g.platResults : g.results, sales = own && g.platSales != null ? g.platSales : g.sales;
+      var nums = d.numbers ? '<div class="gx-nums">' + esc(t('x.g.spent', { v: money(g.spend || 0, cur) })) + ' · ' + esc(gCount(res || 0, c.resultKey)) +
+        (sales > 0 ? ' · ' + esc(t('x.g.sales', { v: money(sales, cur) })) : '') + '</div>' : '';
       return '<div class="gx-group"><div class="gx-head"><b dir="auto">' + esc(g.name || '—') + '</b>' + tags + '</div>' + nums +
         googleThumbs(g.images || []) + googleVideos(g.videos || []) +
         googleTexts(t('x.g.headlines'), g.headlines || []) + googleTexts(t('x.g.descriptions'), g.descriptions || []) +
@@ -4860,7 +4870,7 @@
       if (openSeq !== expandSeq) return;
       var items = (resp && !resp.error && resp.data) || [];
       if (!items.length) { onFail(); return; }
-      el.innerHTML = catalogGridHtml(items.map(function (p) { return { image: p.image_url, name: p.name, price: p.price ? catalogPrice(p.price) : '', url: p.url }; }), t('dx.plat.meta'));
+      el.innerHTML = catalogGridHtml(items.map(function (p) { return { image: p.image_url, name: p.name, price: p.price ? catalogPrice(p.price) : '', url: p.url }; }));
     });
   }
   function videoFallback(c, el, openSeq) {
