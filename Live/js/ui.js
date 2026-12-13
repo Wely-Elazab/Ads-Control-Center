@@ -4261,7 +4261,8 @@
     // المشتريات بتتعدّ بكلمة «طلب» في الجملة دي (عنوانها «الطلبات») — باقي الأنواع باسمها
     var head = c.resultKey || 'generic', key = head === 'purchase' ? 'order' : head, cur = c.currency;
     var gone = Math.max(0, (pp.results || 0) - (p.results || 0));
-    var goneSales = Math.max(0, (pp.sales || 0) - (p.sales || 0));
+    // الفرق من المبلغين زي ما ظاهرين في الجدول (DX.shownAmount — فحص حي ١٣ ديسمبر ٢٠٢٦: الفرق قبل التقريب كان بيقل ١ عن طرح الخانتين)
+    var goneSales = Math.max(0, DX.shownAmount(pp.sales || 0) - DX.shownAmount(p.sales || 0));
     var val = function (m) { return m > 0 ? t('cmp.noteValue', { m: money(m, cur) }) : ''; };
     // العدد مرفوعاً: «عمليتا شراء» و«تحويل واحد» (countPhrase بيرجّع المنصوب للواحد والاتنين)
     var nom = function (n) {

@@ -594,6 +594,10 @@
           'same count, different value: no value in the sentence');
         eq(compareNote(c, { results: 1, sales: 0 }, { results: 0, sales: 0 }),
           'الطلبات اللي ثابت إنها جاءت من هذا الإعلان طلب واحد، لأننا نحسب الطلب في يومه مثل متجرك.');
+        // فحص حي ١٣ ديسمبر ٢٠٢٦: المستبعد = فرق المبلغين الظاهرين في الجدول (٥٠١ − ٣٠٠ = ٢٠١)، مش الفرق قبل التقريب (٢٠٠٫٢ ← «٢٠٠»)
+        eq(compareNote({ resultKey: 'purchase', currency: 'SAR' }, { results: 3, sales: 300.4 }, { results: 5, sales: 500.6 }),
+          'الطلبات اللي ثابت إنها جاءت من هذا الإعلان ٣ طلبات بس بقيمة ' + money(300, 'SAR') + '، فاستبعدنا طلبين بقيمة ' + money(201, 'SAR') +
+          ' من اللي تنسبه له المنصة، عشان تكون أرقامك أدق وأقرب لطلبات متجرك.');
       });
     });
 
@@ -13458,6 +13462,11 @@
         ' من اللي تنسبه لها Google Ads، عشان تكون أرقامك أدق وأقرب لطلبات متجرك.', 'Google fractions rounded');
       eq([W(5, 500, 5, 500, 'meta'), W(6, 600, 5, 500, 'snapchat'), W(0, 0, 4, 400, 'meta')], [null, null, null], 'same, ours higher, or nothing proven = no line');
       ok(/من اللي تنسبه لها المنصات،/.test(W(3, 300, 5, 500, '')), 'all platforms');
+      // فحص حي ١٣ ديسمبر ٢٠٢٦: خانة المنصة ١٣٬٢٣٤ والأقرب ٨٬١٦٦ والجملة قالت «٥٬٠٦٧» — المستبعد = فرق المبلغين الظاهرين
+      eq(W(3, 300.4, 5, 500.6, 'meta'), head + '٣ طلبات بس بقيمة ' + SAR(300) + '، فاستبعدنا طلبين بقيمة ' + SAR(201) + tail, 'the gap of the shown amounts');
+      eq(withLang('ar', function () { return DX.platWhyText({ pur: 1, rev: 2.46 }, { pur: 2, rev: 5.04 }, 'USD', 'meta'); }),
+        head + 'طلب واحد بس بقيمة ' + withLang('ar', function () { return money(2.5, 'USD'); }) + '، فاستبعدنا طلباً واحداً بقيمة ' +
+        withLang('ar', function () { return money(2.5, 'USD'); }) + tail, 'small amounts too: ٥ − ٢٫٥ as shown');
       eq(withLang('en', function () { return DX.platWhyText({ pur: 30, rev: 8000 }, { pur: 48, rev: 13000 }, 'SAR', 'meta'); }),
         withLang('en', function () { return 'Only 30 orders worth ' + money(8000, 'SAR') + ' can be confirmed as coming from your ads, so we removed the other 18 orders worth ' + money(5000, 'SAR') + ' that Meta credits to them, to keep your numbers more accurate and closer to your store\'s orders.'; }));
       ok(!document.querySelector('.numbers-note'), 'the box is gone from the summary');

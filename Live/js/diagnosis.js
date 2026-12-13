@@ -2370,7 +2370,16 @@ var DX = (function () {
     // {kept} مرفوع (خبر): «طلب واحد» و«طلبان»، و{gone} منصوب (مفعول): «طلباً واحداً» و«طلبين» — زي الكارت بالظبط
     var nom = isAr() && kept <= 2 ? t('resN' + kept + '.order') : I18N.countPhrase(kept, 'order', fmtNum);
     return t(plat ? 'dx.platWhy' : 'dx.platWhyAll', { plat: plat ? t('dx.plat.' + plat) : '', kept: nom, kv: val(store.rev || 0),
-      gone: I18N.countPhrase(gone, 'order', fmtNum), other: gone >= 3 ? t('cmp.other') : '', gv: val((pl.rev || 0) - (store.rev || 0)) });
+      gone: I18N.countPhrase(gone, 'order', fmtNum), other: gone >= 3 ? t('cmp.other') : '', gv: val(shownAmount(pl.rev || 0) - shownAmount(store.rev || 0)) });
+  }
+  // المبلغ زي ما بيظهر (core.js fmtNum(n, true) — money): ١٠ وطالع رقم صحيح، وتحتها بخانة عشرية أو أكتر. الفرق بين مبلغين ظاهرين
+  // جنب بعض لازم يطلع من الأرقام الظاهرة نفسها — فحص حي ١٣ ديسمبر ٢٠٢٦: خانة المبيعات «١٣٬٢٣٤» للمنصة و«٨٬١٦٦» للأقرب، والجملة قالت
+  // «استبعدنا … بقيمة ٥٬٠٦٧» (الفرق قبل التقريب). نفس الحساب في جملة الكارت (ui.js compareNote)
+  function shownAmount(n) {
+    var v = Number(n) || 0, a = Math.abs(v);
+    if (a >= 10 || Math.round(v) === v) return Math.round(v);
+    var f = Math.pow(10, a < 0.1 ? 3 : (a < 1 ? 2 : 1));
+    return Math.round(v * f) / f;
   }
   // رقم المنصة جنب كل رقم في الملخص (k.plat) — pl = { pur, rev } بعملة التقرير (platTotals، ومجموع المنصات بعد التحويل في ui.js).
   // نفس الإنفاق: العائد وتكلفة الطلب على إنفاق الفترة كله زي أرقامنا بالظبط. الطلبات أعداد صحيحة
@@ -2426,6 +2435,7 @@ var DX = (function () {
     ordersText: ordersText,
     platCompare: platCompare,
     platWhyText: platWhyText,
+    shownAmount: shownAmount,
     platTotals: platTotals,
     platKpis: platKpis,
     costVsMax: costVsMax,
