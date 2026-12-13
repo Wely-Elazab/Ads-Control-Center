@@ -3905,8 +3905,8 @@
     if (inPeriod && per && !x.legacy && (m(per.lost) !== m(lost) || m(per.saving) !== m(saving))) {
       html += note(t('val.row.period', { list: dotted([t('val.row.lostOld', { v: m(per.lost) })].concat(saving > 0 ? [t('val.row.saving', { v: m(per.saving) })] : [])) }));
     }
-    if (x.legacy) html += note(t('val.row.legacy'));
-    else if (none) html += note(t('val.row.belowTarget'));
+    // المحسوبة بالطريقة القديمة (legacy) من غير ملاحظة: تفصيلة داخلية مالهاش لازمة عند صاحب المتجر (مراجعة النصوص الشارحة، الدفعة ٣، ١٣ ديسمبر ٢٠٢٦)
+    if (none) html += note(t('val.row.belowTarget'));
     if (own) html += note(t('val.row.own'));
     if (x.missing > 0) html += note(t('val.row.missing', { n: ar(x.missing) }));
     var days = valueView.days[key], busy = valueView.busy[key];
@@ -3999,8 +3999,10 @@
   }
   function valuePanelHtml(d) {
     if (!d.sources && !d.pending.n) return '';
+    // من غير سطر تحت الرقم لو العنوان كفاية («ضاع قبل التصرّف» — الدفعة ٣ من مراجعة النصوص الشارحة)
     var tile = function (k, v, s, cls, more) {
-      return '<div class="value-tile' + (cls ? ' ' + cls : '') + '"><span class="value-k">' + esc(k) + '</span><b class="value-v">' + esc(v) + '</b><span class="value-s">' + esc(s) + '</span>' + (more || '') + '</div>';
+      return '<div class="value-tile' + (cls ? ' ' + cls : '') + '"><span class="value-k">' + esc(k) + '</span><b class="value-v">' + esc(v) + '</b>' +
+        (s ? '<span class="value-s">' + esc(s) + '</span>' : '') + (more || '') + '</div>';
     };
     var html = '<div class="value-panel"><p class="value-title">' + esc(t('val.title')) +
       (d.range ? ' <span class="value-period">' + esc(fmtRange(d.range.since, d.range.until)) + '</span>' : '') + '</p>';
@@ -4024,7 +4026,7 @@
         tile(t('val.found.k'), ar(d.period.n), t('val.found.states', { h: ar(d.period.handled), o: ar(d.period.open), e: ar(d.period.ended) }), '',
           '<button type="button" class="value-read value-open" data-value-open>' + esc(t('val.found.open')) + '</button>') +
         tile(t('val.saving.k'), moneyByCur(d.period.saving, vCur), t('val.saving.s')) +
-        tile(t('val.lost.k'), moneyByCur(d.period.lost, vCur), t('val.lost.s'), 'value-tile-lost') + '</div>';
+        tile(t('val.lost.k'), moneyByCur(d.period.lost, vCur), '', 'value-tile-lost') + '</div>';
     }
     if (d.pending.n) {
       // من غير عدد: التنبيهات المعرّضة للهدر «الآن» غير «تحتاج تدخّلك» اللي في المربع (مشكلات الفترة المختارة) — رقمين مختلفين لنفس المعنى جنب بعض كانوا
@@ -4042,21 +4044,19 @@
     html += track.lost;
     if (d.items.length) html += valueListHtml(d);
     html += track.rec;
-    if (d.sources) {
-      html += '<details class="value-how"><summary>' + esc(t('val.how')) + '</summary><ul>' +
-        ['val.how.problem', 'val.how.bad', 'val.how.handled', 'val.how.lost', 'val.how.saving', 'val.how.period', 'val.how.scope'].map(function (k) { return '<li>' + esc(t(k)) + '</li>'; }).join('') +
-        '</ul></details>';
-    }
+    // «كيف نحسبها؟» رابط لقسمها في الدليل (help.html#value): بنودها السبعة كانت صندوق مطوي هنا — العميل له الميزة مش الشرح
+    // (قرار صاحب المنتج ١٣ ديسمبر ٢٠٢٦، الدفعة ٣ من مراجعة النصوص الشارحة)
+    if (d.sources) html += '<p class="value-how"><a class="attr-more" href="/help#value" target="_blank" rel="noopener">' + esc(t('val.how')) + '</a></p>';
     return html + '</div>';
   }
   var valueLast = null;
-  // «كيف نحسبها؟» و«التسجيل والقراءة اليومية» بيفضلوا مفتوحين لو كانوا مفتوحين (الأرقام بتوصل في الخلفية وبترسم اللوحة تاني)، والقائمة التفصيلية
+  // «التسجيل والقراءة اليومية» بيفضل مفتوح لو كان مفتوح (الأرقام بتوصل في الخلفية وبترسم اللوحة تاني)، والقائمة التفصيلية
   // كمان. والتركيز بيرجع لنفس الزرار بعد الرسم (لوحة المفاتيح وقارئ الشاشة — WCAG 2.4.3: كان بيضيع مع كل ضغطة على فلتر أو «عرض الأيام») — وزرار
   // اختفى مع ضغطته (وقّف التسجيل أو شغّله من جديد): على اللي بيعكسه
   function paintValue() {
     var el = document.getElementById('dxWaste');
     if (!el || !valueLast) return;
-    var open = ['value-how', 'value-rec'].filter(function (c) { return !!el.querySelector('.' + c + '[open]'); }), list = el.querySelector('.value-list');
+    var open = ['value-rec'].filter(function (c) { return !!el.querySelector('.' + c + '[open]'); }), list = el.querySelector('.value-list');
     if (list) valueView.open = list.open;
     var f = el.contains(document.activeElement) ? document.activeElement : null;
     var attr = f && ['data-value-read', 'data-value-stop', 'data-value-ack', 'data-value-status', 'data-value-days', 'data-value-scope', 'data-value-acct', 'data-value-open', 'data-value-more', 'data-kpi'].filter(function (a) { return f.hasAttribute(a); })[0];

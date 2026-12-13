@@ -5440,6 +5440,23 @@
         ok(data && data.querySelector('a[href="/privacy"]') && /Limited Use/.test(data.textContent), 'data-use statement + privacy link');
       });
     });
+    // روابط «كيف نحسب…» في Ads Center بتفتح أقسام في الدليل (مراجعة النصوص الشارحة، الدفعات ١–٣، ١٣ ديسمبر ٢٠٢٦): القسم لازم يكون موجود
+    // باللغتين، و«ما حققته» فيه البنود السبعة اللي كانت صندوق مطوي في اللوحة — وسطر Google بيقول القراءة اليومية بعد الموافقة على التحديث
+    testAsync('أقسام الدليل اللي Ads Center بيربط بيها موجودة، و«ما حققته: كيف نحسبه؟» ببنوده السبعة باللغتين', function () {
+      return getText('/help.html').then(function (html) {
+        var doc = parse(html);
+        ['compare', 'summary', 'value'].forEach(function (id) {
+          var h = doc.getElementById(id);
+          ok(h && h.querySelector('.only-ar') && h.querySelector('.only-en'), '#' + id + ': a heading in both languages');
+        });
+        var lists = [], n = doc.getElementById('value').nextElementSibling;
+        while (n && n.tagName !== 'H3') { if (n.tagName === 'UL') lists.push(n); n = n.nextElementSibling; }
+        eq(lists.map(function (u) { return [u.className, u.querySelectorAll('li').length]; }), [['only-ar', 7], ['only-en', 7]]);
+        ok(lists[0].textContent.indexOf('وحساب Google كذلك بعد موافقتك على تحديث سياسة الخصوصية') > -1 &&
+          lists[1].textContent.indexOf('and a Google account too once you agree to the updated privacy policy') > -1, 'Google is read daily after the updated policy');
+      });
+    });
+
     testAsync('كل صفحات الموقع فيها زرار الوضع الداكن، واسم الأداة بيودّي للرئيسية', function () {
       return Promise.all(['/home.html', '/help.html', '/join.html', '/privacy.html', '/terms.html', '/data-deletion.html', '/404.html'].map(function (u) {
         return getText(u).then(function (html) {
@@ -10283,14 +10300,15 @@
         // ملاحظة التسجيل الجديد من غير زرار (٨ ديسمبر ٢٠٢٦ — «الغاء فكرة ان يضغطوا حسناً»)، ومعاها سياسة الخصوصية
         userSetState = 'ready'; userSet = { prefs: {} }; localStorage.removeItem(VALUE_NOTICE_KEY);
         var h = html('ar');
-        ok(/<p class="value-notice" data-new>طوّرنا/.test(h) && !/data-value-ack/.test(h) && h.indexOf('href="/privacy"') > -1, 'the notice, with no button: ' + h.slice(0, 400));
+        ok(/<p class="value-notice" data-new>يسجّل «ما حققته» لوحده: /.test(h) && !/data-value-ack/.test(h) && h.indexOf('href="/privacy"') > -1, 'the notice, with no button: ' + h.slice(0, 400));
+        ok(html('en').indexOf('now records on its own') > -1, 'and in English');
         ok(h.indexOf('حسناً') < 0 && html('en').indexOf('>OK<') < 0, 'no «OK» to press');
         userSet = { prefs: { valueSeen3: true } };
         h = html('ar');
         ok(h.indexOf('value-notice') < 0, 'shown before on another device: no notice here');
         // القراءة اليومية و«أوقف التسجيل كله» في قسم مطوي، والحساب اللي صلاحيته انتهت ظاهر برّه (محتاج تصرّف)
         var rec = function (x) { return (/<details class="value-rec">[\s\S]*?<\/details>/.exec(x) || [''])[0]; };
-        ok(rec(h).indexOf('نقرأ Meta — متجر النخبة كل يوم') > -1 && rec(h).indexOf('data-value-stop') > -1, 'daily reads and stopping it all are folded away: ' + rec(h));
+        ok(rec(h).indexOf('Meta — متجر النخبة: آخر قراءة ') > -1 && rec(h).indexOf('data-value-stop') > -1, 'daily reads and stopping it all are folded away: ' + rec(h));
         valueRec[src].tracked = { status: 'lost', readOn: r.until, own: 'lost', others: false };
         var gone = html('ar');
         ok(gone.indexOf('توقفت القراءة اليومية لـ Meta — متجر النخبة لأن صلاحية القراءة انتهت. اربط Meta من جديد عشان ترجع.</li>') > -1 && rec(gone).indexOf('توقفت القراءة اليومية') < 0,
@@ -10299,6 +10317,9 @@
         ok(h.indexOf('١ عولجت · ١ تحتاج تدخّلك · ١ انتهت بدون تصرّف') > -1, 'the three states: ' + h.slice(0, 700));
         ok(/value-tile value-tile-lost"><span class="value-k">ضاع قبل التصرّف<\/span><b class="value-v">٣٢٠ ر\.س<\/b>/.test(h), 'lost in the period');
         ok(/<span class="value-k">توفير تقديري<\/span><b class="value-v">١٢٠ ر\.س<\/b>/.test(h), 'estimated savings in the period');
+        // الدفعة ٣ من مراجعة النصوص الشارحة: تحت «ضاع قبل التصرّف» مفيش سطر (العنوان كفاية)، وتحت «توفير تقديري» مدته بس
+        ok(/value-tile value-tile-lost"><span class="value-k">ضاع قبل التصرّف<\/span><b class="value-v">[^<]*<\/b><\/div>/.test(h), 'no line under «lost before you acted»');
+        ok(h.indexOf('<b class="value-v">١٢٠ ر.س</b><span class="value-s">في ٣ أيام بعد تصرّفك</span>') > -1, 'savings: in the 3 days after you acted');
         // عملة واحدة في المربع كله (فحص حي ١٣ ديسمبر ٢٠٢٦): توفير مشاكله كلها من Snapchat كان هيطلع بالدولار جنب «ضاع» بالريال
         // — وكمان سطر الهدر اليومي («تحتاج نظرتك الآن») وسطر «من بدايتك»
         var mixed = valueData(null, []);
@@ -10314,14 +10335,14 @@
         ok(mh.indexOf('<span class="value-k">توفير تقديري</span><b class="value-v">' + inSar + '</b>') > -1, 'savings in riyals: ' + mh.slice(mh.indexOf('value-tiles'), mh.indexOf('value-tiles') + 400));
         ok(mh.indexOf('<span class="value-k">ضاع قبل التصرّف</span><b class="value-v">' + withLang('ar', function () { return money(75, 'SAR'); }) + '</b>') > -1, 'losses in riyals too');
         ok(h.indexOf('اكتشفنا ٤ مشكلات') > -1, 'since you started');
-        ok(h.indexOf('نقرأ Meta — متجر النخبة كل يوم') > -1, 'the daily read line');
+        ok(h.indexOf('Meta — متجر النخبة: آخر قراءة ') > -1, 'the daily read line');
         ok(h.indexOf('المشكلات بالتفصيل (٤)') > -1 && (h.match(/class="value-row /g) || []).length === 4, 'the detailed list: four rows');
         ok(h.indexOf('ضاع قبل تنبيهنا ١٠٠ ر.س · بعد تنبيهنا وقبل تصرّفك ٢٠٠ ر.س · توفير تقديري ١٢٠ ر.س') > -1, 'before and after our alert, and the savings');
         ok(h.indexOf('ضاع قبل تنبيهنا ٠ ر.س · بعد تنبيهنا لحد الآن ٨٠ ر.س') > -1, 'still open: after our alert so far, not «before you acted»');
         ok(h.indexOf('value-row-money">ضاع ٩٠ ر.س</p>') > -1, 'detected by our server only: one amount, no alert to split at');
         eq((h.match(/value-row-money/g) || []).length, 3, 'below target with no loss: no line of zeros, the note says why');
         ok(h.indexOf('بالبريد') > -1 && h.indexOf('إيقاف (الإعلان)') > -1, 'alerted by email, the action and its level');
-        ok(h.indexOf('ما قدرنا نقرأ أرقام ٢ من أيامها') > -1, 'missing days said plainly');
+        ok(h.indexOf('ما وصلتنا أرقام ٢ من أيامها.') > -1, 'missing days said plainly');
         // بدأت يوم تسجيل الحساب (الخادم مبيحسبش أيام قبله — ٨ ديسمبر ٢٠٢٦): «محسوبة من يوم انضمامك» بدل «بدأت»
         ok(h.indexOf('محسوبة من يوم انضمامك') < 0, 'no joining day from the server: as before');
         valueRec[src].joined = shiftKey(before, -9) + 'T05:00:00.000Z';
@@ -10329,9 +10350,13 @@
         eq([(j.match(/محسوبة من يوم انضمامك \(/g) || []).length, j.indexOf('محسوبة من يوم انضمامك (' + jd + ')') > -1], [1, true], 'only the one that starts on the joining day');
         ok(html('en').indexOf('Counted from the day you joined (') > -1, 'and in English');
         delete valueRec[src].joined;
-        ok(h.indexOf('الإعلان باع أكثر مما صرف لكن عائده تحت هدفك') > -1, 'below target with zero loss: said');
+        ok(h.indexOf('باع أكثر مما صرف، بس عائده تحت هدفك.') > -1, 'below target with zero loss: said');
         ok(h.indexOf('اكتشفناها ' + withLang('ar', function () { return whenText(before + 'T08:00:00.000Z', 'UTC'); })) > -1, 'found by our server and never reached the user: said as found');
-        ok(!/%|٪/.test(h.replace(/<details class="value-how"[\s\S]*<\/details>/, '')), 'no ratio on the user');
+        ok(!/%|٪/.test(h), 'no ratio on the user');
+        // «كيف نحسبها؟» رابط لقسمها في الدليل بدل الصندوق المطوي ببنوده السبعة (الدفعة ٣ من مراجعة النصوص الشارحة، ١٣ ديسمبر ٢٠٢٦)
+        ok(h.indexOf('<p class="value-how"><a class="attr-more" href="/help#value" target="_blank" rel="noopener">كيف نحسبها؟ ←</a></p>') > -1 &&
+          h.indexOf('<details class="value-how"') < 0, 'how we count: a link to its help section');
+        ok(html('en').indexOf('href="/help#value" target="_blank" rel="noopener">How we count these →</a>') > -1, 'and in English');
         // الفلتر بالحالة
         valueView.status = 'handled';
         eq((html('ar').match(/class="value-row /g) || []).length, 1, 'handled only');
@@ -10376,7 +10401,7 @@
         ok(h.indexOf('value-track') < 0 && h.indexOf('قريباً') < 0, 'recording, daily read not agreed yet: still no line');
         valueRec[src].consent = false; userSet = { prefs: { valueOff: true } };
         h = html('ar');
-        ok(h.indexOf('value-track') < 0 && h.indexOf('أوقفت التسجيل') > -1, 'stopped: the stopped notice only');
+        ok(h.indexOf('value-track') < 0 && h.indexOf('التسجيل متوقف.') > -1, 'stopped: the stopped notice only');
       } finally {
         if (old.act === undefined) delete activeSources.google; else activeSources.google = old.act;
         if (old.meta !== undefined) activeSources.meta = old.meta;
@@ -10397,7 +10422,8 @@
           startedOn: at, detectedAt: at + 'T10:00:00.000Z', alertedAt: at + 'T10:00:00.000Z', source: 'app', handledAt: at + 'T12:00:00.000Z', actionKind: 'budget',
           actionLevel: null, endedOn: null, lost: 500, lostBefore: 0, saving: 210, missing: 0, final: false, legacy: true }] };
         var h = withLang('ar', function () { return valuePanelHtml(valueData(null, [])); }).split(String.fromCharCode(160)).join(' ');
-        ok(h.indexOf('محسوبة بطريقتنا القديمة') > -1, 'marked as counted the old way');
+        // الدفعة ٣ من مراجعة النصوص الشارحة: «محسوبة بطريقتنا القديمة» تفصيلة داخلية — من غير ملاحظة
+        ok(h.indexOf('محسوبة بطريقتنا القديمة') < 0 && h.indexOf('value-row-note') < 0, 'counted the old way: no note');
         ok(h.indexOf('ضاع ٥٠٠ ر.س · وفّرت ٢١٠ ر.س') > -1 && h.indexOf('ضاع قبل تنبيهنا') < 0, 'its old amounts, without the before/after split: ' + h.slice(0, 900));
         ok(h.indexOf('خفض الميزانية (الإعلان)') > -1, 'the old action (its level was not kept: the ad by default)');
       } finally {
@@ -10438,7 +10464,7 @@
         ok(text().indexOf('ومعها مشكلات اكتشفناها قبل هذه الفترة ولها مبالغ فيها: ١.') > -1, 'the older one is said');
         ok(text().indexOf('في هذه الفترة: ضاع ٢٠٠ ر.س · توفير تقديري ٣٠ ر.س') > -1 && text().split('في هذه الفترة:').length === 2, 'its part in the period, and only where it differs');
         ok(text().indexOf('توفير تقديري لحد الآن ٣٠ ر.س') > -1, 'savings days still running: so far');
-        ok(text().indexOf('إعلان رقم 3') > -1 && text().indexOf('عالجتها قبل ما يوصلك تنبيهنا، فما حسبنا لها توفير.') > -1, 'no name: the number is said as a number; handled before our alert: said');
+        ok(text().indexOf('إعلان رقم 3') > -1 && text().indexOf('عالجتها قبل تنبيهنا.') > -1, 'no name: the number is said as a number; handled before our alert: said');
         pick('[data-value-scope]', 'all');
         ok(text().indexOf('المشكلات بالتفصيل (٣٨)') > -1 && text().indexOf('في هذه الفترة:') < 0, 'the whole record');
         eq([rows(), box.querySelector('[data-value-more]').textContent], [20, 'اعرض المزيد (١٨)'], 'in steps of 20');
@@ -10504,6 +10530,7 @@
         eq([calls.length, calls[0].action, calls[0].problem, calls[0].accountId], [1, 'value.list', 9, 'act_7']);
         var t0 = document.getElementById('dxWaste').innerHTML;
         ok(/<table>/.test(t0) && t0.indexOf('value-unsettled') > -1, 'the days table, with the unsettled day marked');
+        ok(/<p class="value-row-note">\* (ممكن تتغيّر خلال ٧ أيام\.|May change within 7 days\.)<\/p>/.test(t0), 'and the short note under it');
         document.querySelector('#dxWaste [data-value-days="' + key + '"]').click();
         ok(!/<table>/.test(document.getElementById('dxWaste').innerHTML) && calls.length === 1, 'the second click hides them, no new request');
         restore();
@@ -10558,7 +10585,7 @@
       return sleep(30).then(function () {
         eq(calls, [{ action: 'value.untrack', platform: 'meta', accountId: 'act_7' }], 'no platform token needed to stop');
         eq(state(), ['استأنفها', 'resume', true]);
-        ok(box.textContent.indexOf('أوقفت القراءة اليومية لـ Meta — متجر النخبة') > -1, box.textContent.slice(0, 400));
+        ok(box.textContent.indexOf('Meta — متجر النخبة: أوقفت القراءة اليومية.') > -1, box.textContent.slice(0, 400));
         fail = true;
         btn().click();
         return sleep(30);
@@ -10642,7 +10669,7 @@
         return sleep(30);
       }).then(function () {
         eq([calls.length, valueStopped(), userSet.prefs, ownerSets.me.prefs.valueOff], [2, true, { currency: 'SAR', valueAck3: true, valueSeen3: true, valueOff: true }, true]);
-        ok(box.textContent.indexOf('أوقفت التسجيل: ما نسجّل لك مشكلات جديدة') > -1 && box.textContent.indexOf('طوّرنا') < 0, 'the notice says it is stopped: ' + box.textContent.slice(0, 300));
+        ok(box.textContent.indexOf('التسجيل متوقف.') > -1 && box.textContent.indexOf('يسجّل «ما حققته» لوحده') < 0, 'the notice says it is stopped: ' + box.textContent.slice(0, 300));
         ok(box.textContent.indexOf('Ad five') > -1 && !box.querySelector('.value-rec'), 'what was recorded is still shown, and nothing is read daily');
         eq([ack().textContent, document.activeElement === ack()], ['شغّله من جديد', true], 'focus moves to the button that undoes it');
         ack().click();
@@ -10854,7 +10881,7 @@
       }).then(function () {
         var c = calls();
         eq([c.length, c[1] && c[1].sealed], [2, 'v2.google-sealed-copy'], 'agreed to the daily read: the copy goes with it');
-        ok(text().indexOf('قريباً') < 0 && text().indexOf('ما نقرأ') > -1, 'after the agreement: like the other platforms — ' + text());
+        ok(text().indexOf('قريباً') < 0 && /Google Ads — [^:]+: يتحدّث لما تفتحه\./.test(text()), 'after the agreement: like the other platforms — ' + text());
         eq(writes, [], 'no settings written');
         restore();
       }, function (e) { restore(); throw e; });
