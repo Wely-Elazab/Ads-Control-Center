@@ -1393,14 +1393,21 @@
   function mv(c, metric) { var lv = adAnalysis(c).metricLevels[metric]; return lv ? ' mv-' + lv : ''; }
 
   // ---------- Rendering ----------
+  // الرابط بيتحط جوه url('...') جوه style="..." — فلازم نشفّر ' و ( و ) عشان ميخرجش من CSS
+  function previewBg(thumb) {
+    return thumb ? (' style="background-image:url(\'' + esc(thumb.replace(/'/g, '%27').replace(/\(/g, '%28').replace(/\)/g, '%29')) + '\');background-size:contain;background-repeat:no-repeat;background-position:center;"') : '';
+  }
   function previewMarkup(c) {
-    // حملة Performance Max: مفيش إعلان واحد نعرضه — بنوضّح إن الكارت ده حملة كاملة
+    // حملة Performance Max: صورة مجموعتها أو الفيديو أو أعلى منتج فيها (google.js loadGoogleMedia — ١٣ ديسمبر ٢٠٢٦) وعليها اسم النوع، ومن غير
+    // صورة بنوضّح إن الكارت ده حملة كاملة
     if (c.campaignLevel) {
+      var pt = safeUrl(c.thumbUrl);
+      if (pt) return '<div class="preview preview-campaign-img"' + previewBg(pt) + '><span class="format-badge">Performance Max</span>' +
+        (c.ytId ? '<span class="play-icon-wrap"><span class="play-icon"></span></span>' : '') + '</div>';
       return '<div class="preview preview-text preview-campaign"><span class="format-badge">Performance Max</span><span class="text-desc">' + t('card.pmaxSub') + '</span></div>';
     }
-    // الرابط بيتحط جوه url('...') جوه style="..." — فلازم نشفّر ' و ( و ) عشان ميخرجش من CSS
     var thumb = safeUrl(c.thumbUrl);
-    var bgStyle = thumb ? (' style="background-image:url(\'' + esc(thumb.replace(/'/g, '%27').replace(/\(/g, '%28').replace(/\)/g, '%29')) + '\');background-size:contain;background-repeat:no-repeat;background-position:center;"') : '';
+    var bgStyle = previewBg(thumb);
     if (c.format === 'video') {
       var cls = thumb ? '' : (' ' + c.themeClass);
       return '<div class="preview preview-video' + cls + '"' + bgStyle + '><span class="play-icon-wrap"><span class="play-icon"></span></span></div>';
@@ -4375,7 +4382,8 @@
     // الكامل في الرابط نفسه وفي التلميح
     // ولا وجهة: نفس المبدأ — السبب مكتوب بدل شَرطة صامتة
     // إعلان كتالوج Snapchat: لكل منتج صفحته، فمفيش صفحة واحدة — ده مش نقص بيانات
-    var noLinkWhy = c.snapDynamic ? 'x.snapCatalogDest' : (c.textFromPost ? 'x.fromPostLink' : 'x.noLink');
+    // وإعلان التسوّق في Google نفس الكلام: كل منتج بيفتح صفحته (١٣ ديسمبر ٢٠٢٦)
+    var noLinkWhy = (c.snapDynamic || c.gType === 'SHOPPING_PRODUCT_AD') ? 'x.snapCatalogDest' : (c.textFromPost ? 'x.fromPostLink' : 'x.noLink');
     var landingInner = landingHref
       ? '<a href="' + esc(landingHref) + '" target="_blank" rel="noopener noreferrer" class="expand-landing-value mono" dir="ltr" title="' + esc(c.landing) + '">' + esc(landingText(landingHref)) + '</a>'
       : '<span class="expand-landing-value expand-caption-note">' + esc(t(noLinkWhy)) + '</span>';
@@ -4429,6 +4437,8 @@
     var wrapEl = document.querySelector('#expandChart .daily-table-wrap');
     if (wrapEl.scrollWidth > wrapEl.clientWidth) wrapEl.scrollLeft = (getComputedStyle(wrapEl).direction === 'rtl' ? -1 : 1) * wrapEl.scrollWidth;
 
+    // تحت الأرقام: محتوى إعلان Google كله أو مجموعات حملة PMax (googleMediaView بيملاه لما التفاصيل توصل) — فاضي لباقي المنصات
+    document.getElementById('expandMore').innerHTML = '';
     showMedia(c);
   }
 
@@ -4619,6 +4629,7 @@
     el.onclick = null;
     el.onkeydown = null;
     if (c.platform === 'Snapchat' && (c.videoSrc || c.snapCreativeId)) { snapMediaView(c, el, openSeq); return; }
+    if (c.platform === 'Google Ads') { googleMediaView(c, el, openSeq); return; }
     if (c.platform !== 'Meta' || !(c.videoId || c.catalog)) return;
     // فيديو Meta (مش كتالوج): عرض واحد بالصوت بيشتغل لوحده، من غير تبويبات (metaVideoView — ٣ نوفمبر ٢٠٢٦)
     if (c.videoId && !c.catalog) { metaVideoView(c, el, openSeq); return; }
@@ -4767,6 +4778,82 @@
         '<span class="cat-name" dir="auto">' + esc(p.name || '') + '</span>' + (p.price ? '<span class="cat-price">' + esc(p.price) + '</span>' : '');
       return href ? '<a class="cat-item" href="' + esc(href) + '" target="_blank" rel="noopener noreferrer">' + inner + '</a>' : '<div class="cat-item">' + inner + '</div>';
     }).join('') + '</div><p class="pv-hint">' + esc(t('x.cat.note', { n: ar(items.length), platform: platform })) + '</p>';
+  }
+  // Google في التفاصيل (طلب صاحب المنتج ٥ ديسمبر ٢٠٢٦ — اتبنى ١٣ ديسمبر): فوق الصورة أو صورة الفيديو وزرار YouTube، ومنتجات إعلان التسوّق وحملة
+  // PMax (الأعلى صرفاً في الفترة) مكان الصورة؛ وتحت الأرقام (expandMore) محتوى الإعلان كله أو مجموعات مواد العرض في الحملة. التفاصيل من
+  // api/google-ads-fetch.js action=details (google.js loadGoogleDetails) — فشلها = اللي على الكارت بس زي الأول
+  function googleMediaView(c, el, openSeq) {
+    var more = document.getElementById('expandMore'), watch = ytWatch(c.ytId);
+    var watchBtn = watch ? '<div class="snap-page"><a class="open-platform" href="' + esc(watch) + '" target="_blank" rel="noopener noreferrer">' + esc(t('x.g.watch')) + ' ↗</a></div>' : '';
+    el.innerHTML = previewMarkup(c) + watchBtn;
+    if (!c.campaignId) return;
+    loadGoogleDetails(c).then(function (d) {
+      if (openSeq !== expandSeq || !d) return;
+      if (d.products && d.products.length) el.innerHTML = googleProductsHtml(d.products, c) + watchBtn;
+      more.innerHTML = d.kind === 'pmax' ? googleGroupsHtml(d, c) : (d.kind === 'ad' ? googleAdHtml(d) : '');
+    });
+  }
+  // العدد لوحده (مش جوه جملة) مرفوع: «عمليتا شراء» و«تحويل واحد» — زي compareNote
+  function gCount(n, key) {
+    var k = (I18N.lang === 'ar' && (n === 1 || n === 2)) ? 'resN' + n + '.' + key : null;
+    return k && t(k) !== k ? t(k) : I18N.countPhrase(n, key, fmtNum);
+  }
+  // منتجات Google: الصورة والاسم والسعر، وصرف المنتج وطلباته ومبيعاته في الفترة بأرقام Google (وثائق shopping_performance_view v24: مفيش مدة
+  // التحويل على مستوى المنتج). من غير رابط لصفحة المنتج — shopping_product مفيهوش
+  function googleProductsHtml(list, c) {
+    var cur = c.currency;
+    return '<p class="cat-title">' + esc(t('x.g.products')) + '</p><div class="cat-grid">' + list.map(function (p) {
+      var img = safeUrl(p.img);
+      return '<div class="cat-item">' + (img ? '<img class="cat-img" src="' + esc(img) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '<span class="cat-img"></span>') +
+        '<span class="cat-name" dir="auto">' + esc(p.title || p.id || '') + '</span>' +
+        (p.price > 0 ? '<span class="cat-price">' + esc(money(p.price, p.currency || cur)) + '</span>' : '') +
+        '<span class="cat-nums">' + esc(t('x.g.spent', { v: money(p.spend || 0, cur) })) + '</span>' +
+        '<span class="cat-nums">' + esc(gCount(p.results || 0, c.resultKey)) + (p.sales > 0 ? ' · ' + esc(money(p.sales, cur)) : '') + '</span>' +
+      '</div>';
+    }).join('') + '</div>';
+  }
+  // صور مصغّرة (الضغطة بتفتح الصورة كاملة) وفيديوهات YouTube (الضغطة بتفتحه على YouTube) ونصوص — مكوّن واحد للإعلان ولمجموعة PMax
+  function googleThumbs(images) {
+    var cells = images.map(function (u) {
+      var s = safeUrl(u);
+      return s ? '<a href="' + esc(s) + '" target="_blank" rel="noopener noreferrer"><img src="' + esc(s) + '" alt="" loading="lazy" referrerpolicy="no-referrer"></a>' : '';
+    }).join('');
+    return cells ? '<div class="gx-thumbs">' + cells + '</div>' : '';
+  }
+  function googleVideos(videos) {
+    var cells = videos.map(function (v) {
+      var th = ytThumb(v.yt), w = ytWatch(v.yt);
+      return th && w ? '<a class="gx-video" href="' + esc(w) + '" target="_blank" rel="noopener noreferrer"' + (v.title ? ' title="' + esc(v.title) + '"' : '') + '>' +
+        '<img src="' + esc(th) + '" alt="" loading="lazy" referrerpolicy="no-referrer"><span class="play-icon-wrap"><span class="play-icon"></span></span></a>' : '';
+    }).join('');
+    return cells ? '<div class="gx-thumbs">' + cells + '</div>' : '';
+  }
+  function googleTexts(label, list) {
+    return list.length ? '<div class="gx-label">' + esc(label) + '</div><ul class="gx-texts">' + list.map(function (s) { return '<li><span dir="auto">' + esc(s) + '</span></li>'; }).join('') + '</ul>' : '';
+  }
+  var G_STRENGTH = { EXCELLENT: 1, GOOD: 1, AVERAGE: 1, POOR: 1 };
+  // مجموعات مواد العرض في حملة PMax: اسمها وحالتها وقوة الإعلان، وصرفها وطلباتها («الأقرب للمتجر» بنفس تعريف الكارت) ومبيعاتها، ومحتواها ورابطها
+  function googleGroupsHtml(d, c) {
+    var groups = d.groups || [], cur = c.currency;
+    if (!groups.length) return '';
+    return '<div class="gx"><div class="chart-section-label">' + esc(t('x.g.groups')) + '</div>' + groups.map(function (g) {
+      var url = safeUrl(g.url);
+      var tags = (g.status === 'PAUSED' ? '<span class="gx-tag">' + esc(t('x.g.paused')) + '</span>' : '') +
+        (G_STRENGTH[g.strength] ? '<span class="gx-tag">' + esc(t('x.g.strength', { v: t('x.g.st.' + g.strength) })) + '</span>' : '');
+      var nums = d.numbers ? '<div class="gx-nums">' + esc(t('x.g.spent', { v: money(g.spend || 0, cur) })) + ' · ' + esc(gCount(g.results || 0, c.resultKey)) +
+        (g.sales > 0 ? ' · ' + esc(t('x.g.sales', { v: money(g.sales, cur) })) : '') + '</div>' : '';
+      return '<div class="gx-group"><div class="gx-head"><b dir="auto">' + esc(g.name || '—') + '</b>' + tags + '</div>' + nums +
+        googleThumbs(g.images || []) + googleVideos(g.videos || []) +
+        googleTexts(t('x.g.headlines'), g.headlines || []) + googleTexts(t('x.g.descriptions'), g.descriptions || []) +
+        (url ? '<a class="gx-url mono" dir="ltr" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer" title="' + esc(url) + '">' + esc(landingText(url)) + '</a>' : '') +
+      '</div>';
+    }).join('') + '</div>';
+  }
+  // محتوى إعلان Google كله: الصور والفيديوهات والعناوين والأوصاف (الكارت بيعرض أول عنوان وأول وصف بس)
+  function googleAdHtml(d) {
+    var body = googleThumbs(d.images || []) + googleVideos(d.videos || []) +
+      googleTexts(t('x.g.headlines'), d.headlines || []) + googleTexts(t('x.g.descriptions'), d.descriptions || []);
+    return body ? '<div class="gx"><div class="chart-section-label">' + esc(t('x.g.adContent')) + '</div><div class="gx-group">' + body + '</div></div>' : '';
   }
   function catalogGrid(c, el, openSeq, onFail) {
     metaApi('/' + c.productSetId + '/products', { fields: 'id,name,image_url,price,url', limit: CATALOG_MAX }, function (resp) {

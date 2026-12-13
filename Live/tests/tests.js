@@ -1744,6 +1744,366 @@
     });
   });
 
+  // صور كروت Google وتفاصيلها (طلب صاحب المنتج ٥ ديسمبر ٢٠٢٦ — اتبنى ١٣ ديسمبر): مواد العرض والمجموعات والمنتجات بحقول وثائق v24
+  describe('Google — صور الكروت والتفاصيل', function () {
+    var M = 1000000;
+    var json = function (obj) { return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve(obj); } }); };
+    var bad = function () { return Promise.resolve({ ok: false, status: 400, json: function () { return Promise.resolve({ error: { message: 'bad query' } }); } }); };
+    var A = function (id) { return 'customers/1234567890/assets/' + id; };
+    testAsync('السيرفر — مواد عرض الإعلان: الفيديو أول لإعلان الفيديو، والصورة الأفقية أول، وصورة كارت الكاروسيل، وأرقام مواد العرض أرقام بس', function () {
+      return import('/api/_google.js').then(function (g) {
+        eq(g.assetIdOf(A(55)), '55');
+        eq([g.assetIdOf('customers/1/assets/5) OR (1=1'), g.assetIdOf('customers/x/assets/5'), g.assetIdOf(null)], [null, null, null], 'anything else is dropped (the ids go into a query)');
+        var r = g.adAssetRefs({ responsiveDisplayAd: { marketingImages: [{ asset: A(1) }], squareMarketingImages: [{ asset: A(2) }, { asset: A(1) }], youtubeVideos: [{ asset: A(3) }] } });
+        eq([r.images, r.videos, r.cards, r.videoFirst], [['1', '2'], ['3'], [], false], 'no duplicates, the side video is not the ad');
+        eq(g.adAssetRefs({ videoAd: { video: { asset: A(9) } } }).videoFirst, true);
+        eq(g.adAssetRefs({ demandGenVideoResponsiveAd: { videos: [{ asset: A(8) }] } }).videoFirst, true);
+        eq(g.adAssetRefs(null), { videos: [], images: [], cards: [], videoFirst: false });
+        var media = g.assetMedia([
+          { asset: { id: '1', imageAsset: { fullSize: { url: 'https://tpc.googlesyndication.com/simgad/1' } } } },
+          { asset: { id: '3', youtubeVideoAsset: { youtubeVideoId: 'dQw4w9WgXcQ', youtubeVideoTitle: 'Promo' } } },
+          { asset: { id: '4', imageAsset: { fullSize: { url: 'javascript:alert(1)' } } } },
+          { asset: { id: '5', youtubeVideoAsset: { youtubeVideoId: 'bad id"><' } } },
+          { asset: { id: '6', demandGenCarouselCardAsset: { marketingImageAsset: A(7) } } }
+        ]);
+        eq([media['1'], media['3']], [{ img: 'https://tpc.googlesyndication.com/simgad/1' }, { yt: 'dQw4w9WgXcQ', title: 'Promo' }]);
+        eq([media['4'], media['5']], [{}, {}], 'only https pictures and real YouTube ids');
+        eq(g.cardImageIds(media), ['7'], 'the card picture is another asset, asked next');
+        eq(g.adThumb(r, media), { img: 'https://tpc.googlesyndication.com/simgad/1' }, 'a display ad: its landscape picture, not the side video');
+        eq(g.adThumb(g.adAssetRefs({ videoResponsiveAd: { videos: [{ asset: A(3) }] } }), media), { yt: 'dQw4w9WgXcQ' }, 'a video ad: the video');
+        media['7'] = { img: 'https://tpc.googlesyndication.com/simgad/7' };
+        eq(g.adThumb(g.adAssetRefs({ demandGenCarouselAd: { carouselCards: [{ asset: A(6) }] } }), media), { img: 'https://tpc.googlesyndication.com/simgad/7' }, 'a carousel: its first card picture');
+        eq(g.adThumb(g.adAssetRefs({ responsiveSearchAd: { headlines: [{ text: 'x' }] } }), media), null, 'a search ad has no picture');
+        eq([g.httpsUrl('https://a.b/c.jpg'), g.httpsUrl('http://a.b/c.jpg'), g.httpsUrl('https://a.b/"onerror'), g.httpsUrl(5)], ['https://a.b/c.jpg', null, null, null]);
+        eq(g.adMediaList(g.adAssetRefs({ demandGenCarouselAd: { carouselCards: [{ asset: A(6) }] }, appAd: { youtubeVideos: [{ asset: A(3) }, { asset: A(5) }] } }), media),
+          { images: ['https://tpc.googlesyndication.com/simgad/7'], videos: [{ yt: 'dQw4w9WgXcQ', title: 'Promo' }] }, 'the details: card pictures with the pictures, real videos only');
+        eq(g.adCopy({ responsiveSearchAd: { headlines: [{ text: ' A ' }, { text: 'B' }, { text: 'A' }], descriptions: [{ text: 'D' }] }, demandGenCarouselAd: { headline: { text: 'C' } } }),
+          { headlines: ['A', 'B', 'C'], descriptions: ['D'] }, 'all the texts, trimmed, no duplicates');
+      });
+    });
+    testAsync('السيرفر — PMax: صورة المجموعة الشغّالة الأقدم ورابطها، والفيديو لو مفيش صورة، والحملة من غير صور برابطها بس', function () {
+      return import('/api/_google.js').then(function (g) {
+        var grp = function (camp, id, status, url) { return { campaign: { id: camp }, assetGroup: { id: id, status: status, finalUrls: url ? [url] : [] } }; };
+        var med = function (camp, id, type, img, yt) {
+          return { campaign: { id: camp }, assetGroup: { id: id }, assetGroupAsset: { fieldType: type }, asset: img ? { imageAsset: { fullSize: { url: img } } } : { youtubeVideoAsset: { youtubeVideoId: yt } } };
+        };
+        var out = g.pmaxCampMedia([grp('1', '30', 'ENABLED', 'https://shop.example/a'), grp('1', '20', 'PAUSED', 'https://shop.example/old'), grp('1', '40', 'ENABLED', 'https://shop.example/b'),
+          grp('2', '50', 'ENABLED', 'https://shop.example/v'), grp('3', '60', 'ENABLED', 'https://shop.example/feed')],
+          [med('1', '20', 'MARKETING_IMAGE', 'https://img.example/old.jpg'), med('1', '30', 'SQUARE_MARKETING_IMAGE', 'https://img.example/sq.jpg'),
+            med('1', '30', 'MARKETING_IMAGE', 'https://img.example/land.jpg'), med('1', '40', 'MARKETING_IMAGE', 'https://img.example/b.jpg'),
+            med('2', '50', 'YOUTUBE_VIDEO', null, 'dQw4w9WgXcQ')]);
+        eq(out['1'], { url: 'https://shop.example/a', img: 'https://img.example/land.jpg' }, 'the oldest enabled group, its landscape picture first');
+        eq(out['2'], { url: 'https://shop.example/v', yt: 'dQw4w9WgXcQ' });
+        eq(out['3'], { url: 'https://shop.example/feed' }, 'a products-only campaign: its link (the picture comes from its top product)');
+      });
+    });
+    testAsync('السيرفر — منتجات التسوّق: أعلى منتج ظهوراً ليه صورة لكل مجموعة، ورقم المنتج من غير حالة الحروف، والأعداد الصحيحة', function () {
+      return import('/api/_google.js').then(function (g) {
+        var top = [{ adGroup: { id: '11' }, segments: { productItemId: 'sku-a', productTitle: 'A' } }, { adGroup: { id: '11' }, segments: { productItemId: 'sku-b' } },
+          { adGroup: { id: '12' }, segments: { productItemId: 'sku-x' } }, { adGroup: { id: '12' }, segments: { productItemId: 'sku-b' } }];
+        var imgs = [{ shoppingProduct: { itemId: 'SKU-A', title: 'Shirt', productImageUri: 'https://img.example/a.jpg' } },
+          { shoppingProduct: { itemId: 'SKU-B', title: 'Shoes', productImageUri: 'https://img.example/b.jpg' } },
+          { shoppingProduct: { itemId: 'sku-x', title: 'X', productImageUri: 'http://img.example/x.jpg' } }];
+        eq(g.topProducts(top, imgs, function (r) { return r.adGroup.id; }), { '11': { img: 'https://img.example/a.jpg', title: 'Shirt' }, '12': { img: 'https://img.example/b.jpg', title: 'Shoes' } },
+          'case-insensitive; a product with no https picture is skipped for the next one');
+        eq(g.wholeSplit([1.4, 1.4, 0.2]), [2, 1, 0], 'whole numbers, the total kept');
+        eq([g.wholeSplit([0, 0]), g.wholeSplit([])], [[0, 0], []]);
+      });
+    });
+    var mockGoogle = function (handler) {
+      var realFetch = window.fetch, hadProcess = 'process' in window, prevProcess = window.process, queries = [];
+      window.process = { env: { GOOGLE_CLIENT_ID: 'cid' } };
+      window.fetch = function (url, opts) {
+        if (String(url).indexOf('tokeninfo') > -1) return json({ aud: 'cid', scope: 'https://www.googleapis.com/auth/adwords' });
+        var q = JSON.parse(opts.body).query;
+        queries.push(q);
+        var rows = handler(q);
+        return rows === 'bad' ? bad() : json([{ results: rows || [] }]);
+      };
+      return {
+        queries: queries,
+        restore: function () { window.fetch = realFetch; if (hadProcess) window.process = prevProcess; else delete window.process; },
+        call: function (body) {
+          var out = null, code = 200;
+          queries.length = 0;
+          var res = { setHeader: function () {}, status: function (c) { code = c; return this; }, json: function (b) { out = b; return this; }, end: function () {} };
+          return import('/api/google-ads-fetch.js').then(function (m) {
+            return m.default({ method: 'POST', headers: {}, body: Object.assign({ accessToken: 'tok-gx', customerId: '1234567890', timeZone: 'Asia/Riyadh' }, body) }, res);
+          }).then(function () { return { code: code, out: out }; });
+        }
+      };
+    };
+    testAsync('السيرفر — action=media: صور الإعلانات وPMax والتسوّق، ومواد العرض برقمها بس، وكل جزء فشله من غير صوره', function () {
+      var failPmax = false;
+      var g = mockGoogle(function (q) {
+        if (/FROM ad_group_ad/.test(q)) return [
+          { adGroup: { id: '7' }, adGroupAd: { ad: { id: '9', responsiveDisplayAd: { marketingImages: [{ asset: A(101) }] } } } },
+          { adGroup: { id: '7' }, adGroupAd: { ad: { id: '10', videoResponsiveAd: { videos: [{ asset: A(102) }] } } } },
+          { adGroup: { id: '7' }, adGroupAd: { ad: { id: '11', responsiveSearchAd: { headlines: [{ text: 'h' }] } } } }];
+        if (/FROM asset WHERE/.test(q)) return [{ asset: { id: '101', imageAsset: { fullSize: { url: 'https://tpc.googlesyndication.com/simgad/101' } } } },
+          { asset: { id: '102', youtubeVideoAsset: { youtubeVideoId: 'dQw4w9WgXcQ' } } }];
+        if (/FROM asset_group_asset/.test(q)) return failPmax ? 'bad' : [{ campaign: { id: '55' }, assetGroup: { id: '5' }, assetGroupAsset: { fieldType: 'MARKETING_IMAGE' },
+          asset: { imageAsset: { fullSize: { url: 'https://img.example/pm.jpg' } } } }];
+        if (/FROM asset_group /.test(q)) return failPmax ? 'bad' : [{ campaign: { id: '55' }, assetGroup: { id: '5', status: 'ENABLED', finalUrls: ['https://shop.example/'] } }];
+        if (/FROM shopping_performance_view/.test(q)) return /ad_group\.id/.test(q) ? [{ campaign: { id: '60' }, adGroup: { id: '61' }, segments: { productItemId: 'a1' } }] : [{ campaign: { id: '56' }, segments: { productItemId: 'a1' } }];
+        if (/FROM shopping_product/.test(q)) return [{ shoppingProduct: { itemId: 'A1', title: 'Bag', productImageUri: 'https://img.example/bag.jpg' } }];
+        return [];
+      });
+      return g.call({ action: 'media' }).then(function (r) {
+        eq(r.code, 200);
+        eq(r.out.ads, { '7-9': { img: 'https://tpc.googlesyndication.com/simgad/101' }, '7-10': { yt: 'dQw4w9WgXcQ' } });
+        eq(r.out.camps, { '55': { url: 'https://shop.example/', img: 'https://img.example/pm.jpg' } });
+        eq([r.out.groups, r.out.campProducts], [{ '61': { img: 'https://img.example/bag.jpg', title: 'Bag' } }, { '56': { img: 'https://img.example/bag.jpg', title: 'Bag' } }]);
+        var assetQ = g.queries.filter(function (q) { return /FROM asset WHERE/.test(q); });
+        eq(assetQ.length, 1, 'one batch, and no card pictures to ask');
+        ok(/asset\.id IN \(101, 102\)$/.test(assetQ[0]), assetQ[0]);
+        var adQ = g.queries.filter(function (q) { return /FROM ad_group_ad/.test(q); })[0];
+        ok(adQ.indexOf('ad_group_ad.ad.video_ad.video.asset') > -1 && adQ.indexOf('ad_group_ad.ad.demand_gen_carousel_ad.carousel_cards') > -1 && /status != 'REMOVED'/.test(adQ), adQ);
+        // آخر ٣٠ يوم بتوقيت الحساب للمنتجات
+        var shopQ = g.queries.filter(function (q) { return /FROM shopping_product/.test(q); })[0];
+        var today = todayKeyInTz('Asia/Riyadh');
+        ok(shopQ.indexOf("BETWEEN '" + shiftKey(today, -29) + "' AND '" + today + "'") > -1, shopQ);
+        failPmax = true;
+        return g.call({ action: 'media' });
+      }).then(function (r) {
+        g.restore();
+        eq([r.code, r.out.camps, Object.keys(r.out.ads).length], [200, {}, 2], 'PMax failed: the rest still comes');
+      }, function (e) { g.restore(); throw e; });
+    });
+    testAsync('السيرفر — action=details: مجموعات PMax بمحتواها وأرقامها («الأقرب للمتجر»، والمجموعة اللي Google مصنّفهاش برقمه)، والمنتجات بالشراء، والأرقام بس في الاستعلام', function () {
+      var noStore = false;
+      var g = mockGoogle(function (q) {
+        if (/FROM asset_group_asset/.test(q)) return [
+          { assetGroup: { id: '5' }, assetGroupAsset: { fieldType: 'HEADLINE' }, asset: { textAsset: { text: 'Big sale' } } },
+          { assetGroup: { id: '5' }, assetGroupAsset: { fieldType: 'HEADLINE' }, asset: { textAsset: { text: 'Big sale' } } },
+          { assetGroup: { id: '5' }, assetGroupAsset: { fieldType: 'DESCRIPTION' }, asset: { textAsset: { text: 'Free shipping' } } },
+          { assetGroup: { id: '5' }, assetGroupAsset: { fieldType: 'MARKETING_IMAGE' }, asset: { imageAsset: { fullSize: { url: 'https://img.example/m.jpg' } } } },
+          { assetGroup: { id: '5' }, assetGroupAsset: { fieldType: 'LOGO' }, asset: { imageAsset: { fullSize: { url: 'https://img.example/logo.png' } } } },
+          { assetGroup: { id: '5' }, assetGroupAsset: { fieldType: 'YOUTUBE_VIDEO' }, asset: { youtubeVideoAsset: { youtubeVideoId: 'dQw4w9WgXcQ', youtubeVideoTitle: 'Ad' } } }];
+        if (/FROM asset_group WHERE/.test(q) && /conversion_attribution_event_type/.test(q)) return noStore ? 'bad' : [
+          { assetGroup: { id: '5' }, segments: { conversionActionCategory: 'PURCHASE', conversionAttributionEventType: 'INTERACTION', conversionLagBucket: 'LESS_THAN_ONE_DAY' }, metrics: { conversions: 3, conversionsValue: 300, allConversions: 3, allConversionsValue: 300 } },
+          { assetGroup: { id: '5' }, segments: { conversionActionCategory: 'PURCHASE', conversionAttributionEventType: 'IMPRESSION', conversionLagBucket: 'ONE_TO_TWO_DAYS' }, metrics: { conversions: 2, conversionsValue: 200, allConversions: 2, allConversionsValue: 200 } }];
+        if (/FROM asset_group WHERE/.test(q) && /conversion_action_category/.test(q)) return [
+          { assetGroup: { id: '5' }, segments: { date: '2026-11-05', conversionActionCategory: 'PURCHASE' }, metrics: { conversions: 5, conversionsValue: 500, allConversions: 6, allConversionsValue: 600 } },
+          { assetGroup: { id: '6' }, segments: { date: '2026-11-05', conversionActionCategory: 'PURCHASE' }, metrics: { conversions: 2, conversionsValue: 200, allConversions: 2, allConversionsValue: 200 } }];
+        if (/FROM asset_group WHERE/.test(q) && /metrics\.cost_micros/.test(q)) return [{ assetGroup: { id: '5' }, metrics: { costMicros: String(300 * M), conversions: 9 } }, { assetGroup: { id: '6' }, metrics: { costMicros: String(100 * M) } }];
+        if (/FROM asset_group WHERE/.test(q)) return [{ assetGroup: { id: '6', name: 'Old', status: 'PAUSED', adStrength: 'POOR' } },
+          { assetGroup: { id: '5', name: 'Main', status: 'ENABLED', primaryStatus: 'ELIGIBLE', adStrength: 'GOOD', finalUrls: ['https://shop.example/'] } }];
+        if (/FROM shopping_product/.test(q)) return [{ shoppingProduct: { itemId: 'A1', title: 'Bag', productImageUri: 'https://img.example/bag.jpg', priceMicros: String(150 * M), currencyCode: 'SAR' },
+          metrics: { costMicros: String(80 * M), clicks: '12', conversions: 1.6, conversionsValue: 240 } }];
+        if (/FROM shopping_performance_view/.test(q)) return [{ segments: { productItemId: 'a1', conversionActionCategory: 'PURCHASE' }, metrics: { conversions: 2, conversionsValue: 300, allConversions: 2, allConversionsValue: 300 } }];
+        if (/FROM ad_group_ad/.test(q)) return [{ adGroup: { id: '7' }, adGroupAd: { ad: { id: '9', type: 'RESPONSIVE_DISPLAY_AD',
+          responsiveDisplayAd: { headlines: [{ text: 'H1' }, { text: 'H2' }], longHeadline: { text: 'Long one' }, descriptions: [{ text: 'D1' }], marketingImages: [{ asset: A(101) }] } } } }];
+        if (/FROM asset WHERE/.test(q)) return [{ asset: { id: '101', imageAsset: { fullSize: { url: 'https://tpc.googlesyndication.com/simgad/101' } } } }];
+        return [];
+      });
+      var range = { since: '2026-11-01', until: '2026-11-07' };
+      return g.call(Object.assign({ action: 'details', kind: 'pmax', campaignId: '55', orders: 'purchase-primary' }, range)).then(function (r) {
+        eq([r.code, r.out.kind, r.out.numbers], [200, 'pmax', true]);
+        eq(r.out.groups, [
+          { id: '5', name: 'Main', status: 'ENABLED', primaryStatus: 'ELIGIBLE', strength: 'GOOD', url: 'https://shop.example/', spend: 300, sales: 300, platSales: 500, compared: true,
+            headlines: ['Big sale'], descriptions: ['Free shipping'], images: ['https://img.example/m.jpg'], logos: ['https://img.example/logo.png'], videos: [{ yt: 'dQw4w9WgXcQ', title: 'Ad' }],
+            results: 3, platResults: 5 },
+          { id: '6', name: 'Old', status: 'PAUSED', primaryStatus: null, strength: 'POOR', url: null, spend: 100, sales: 200, platSales: 200, compared: false,
+            headlines: [], descriptions: [], images: [], logos: [], videos: [], results: 2, platResults: 2 }
+        ], 'the click within 7 days for the main group, the platform number for the group Google did not classify, the bigger spender first');
+        eq(r.out.products, [{ id: 'A1', title: 'Bag', img: 'https://img.example/bag.jpg', price: 150, currency: 'SAR', spend: 80, clicks: 12, results: 2, sales: 300 }], 'orders = purchases, matched case-insensitively');
+        ok(g.queries.every(function (q) { return !/campaign\.id = /.test(q) || /campaign\.id = 55( |$)/.test(q); }), 'the campaign id as a number');
+        ok(g.queries.some(function (q) { return /FROM shopping_performance_view/.test(q) && /conversion_action_category = 'PURCHASE'/.test(q); }), 'product purchases asked');
+        noStore = true;
+        return g.call(Object.assign({ action: 'details', kind: 'pmax', campaignId: '55', orders: 'purchase-primary' }, range));
+      }).then(function (r) {
+        eq(r.out.groups.map(function (x) { return [x.id, x.results, x.compared]; }), [['5', 5, false], ['6', 2, false]], 'the store query failed: platform numbers');
+        return g.call(Object.assign({ action: 'details', kind: 'ad', campaignId: '3', adGroupId: '7', adId: '9' }, range));
+      }).then(function (r) {
+        eq(r.out, { kind: 'ad', headlines: ['H1', 'H2', 'Long one'], descriptions: ['D1'], images: ['https://tpc.googlesyndication.com/simgad/101'], videos: [] });
+        return g.call(Object.assign({ action: 'details', kind: 'shopping', campaignId: '60', adGroupId: '61', orders: 'conversion' }, range));
+      }).then(function (r) {
+        eq(r.out.products.map(function (p) { return [p.id, p.results, p.sales]; }), [['A1', 2, 240]], 'an account with no purchases: Google conversions');
+        ok(g.queries.some(function (q) { return /FROM shopping_product/.test(q) && /campaign\.id = 60 AND ad_group\.id = 61 /.test(q); }), 'the shopping ad group');
+        ok(!g.queries.some(function (q) { return /FROM shopping_performance_view/.test(q); }), 'no purchase query when the order is a conversion');
+        return Promise.all([
+          g.call(Object.assign({ action: 'details', kind: 'pmax', campaignId: '55 OR 1=1' }, range)),
+          g.call(Object.assign({ action: 'details', kind: 'ad', campaignId: '3', adGroupId: '7' }, range)),
+          g.call({ action: 'details', kind: 'pmax', campaignId: '55', since: '2026-01-01', until: '2026-06-01' }),
+          g.call(Object.assign({ action: 'details', kind: 'other', campaignId: '55' }, range)),
+          g.call(Object.assign({ action: 'details', kind: 'shopping', campaignId: '60', adGroupId: 61 }, range))
+        ]);
+      }).then(function (list) {
+        g.restore();
+        eq(list.map(function (r) { return r.code; }), [400, 400, 400, 400, 400], 'not a number, no ad, more than 93 days, an unknown kind, a number that is not text');
+      }, function (e) { g.restore(); throw e; });
+    });
+    test('الأداة — صورة الكارت من مواد العرض: الإعلان، وحملة PMax برابطها (وإلا أعلى منتج)، وإعلان التسوّق بأعلى منتج في مجموعته، والفيديو صورة YouTube', function () {
+      var list = [
+        { platform: 'Google Ads', id: 'g-7-9', format: 'text', thumbUrl: null },
+        { platform: 'Google Ads', id: 'g-7-10', format: 'text', thumbUrl: null },
+        { platform: 'Google Ads', id: 'gp-55', campaignLevel: true, campaignId: '55', format: 'pmax', thumbUrl: null, landing: '—', landingKind: null },
+        { platform: 'Google Ads', id: 'gp-56', campaignLevel: true, campaignId: '56', format: 'pmax', thumbUrl: null, landing: '—', landingKind: null },
+        { platform: 'Google Ads', id: 'g-61-1', gType: 'SHOPPING_PRODUCT_AD', adGroupId: '61', format: 'text', thumbUrl: null },
+        { platform: 'Meta', id: 'g-7-9', format: 'text', thumbUrl: null }
+      ];
+      var m = { ads: { '7-9': { img: 'https://tpc.googlesyndication.com/simgad/101' }, '7-10': { yt: 'dQw4w9WgXcQ' } },
+        camps: { '55': { url: 'https://shop.example/', img: 'https://img.example/pm.jpg' }, '56': { url: 'https://shop.example/b' } },
+        groups: { '61': { img: 'https://img.example/bag.jpg' } }, campProducts: { '56': { img: 'https://img.example/top.jpg' } } };
+      eq(applyGoogleMedia(list, m), true);
+      eq([list[0].format, list[0].thumbUrl], ['image', 'https://tpc.googlesyndication.com/simgad/101']);
+      eq([list[1].format, list[1].thumbUrl, list[1].ytId], ['video', 'https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg', 'dQw4w9WgXcQ']);
+      eq([list[2].format, list[2].thumbUrl, list[2].landing, list[2].landingKind], ['pmax', 'https://img.example/pm.jpg', 'https://shop.example/', 'website']);
+      eq([list[3].thumbUrl, list[3].landing], ['https://img.example/top.jpg', 'https://shop.example/b'], 'a products-only campaign: its top product');
+      eq([list[4].format, list[4].thumbUrl], ['image', 'https://img.example/bag.jpg']);
+      eq(list[5].thumbUrl, null, 'other platforms untouched');
+      eq(applyGoogleMedia(list, m), false, 'nothing new = no redraw');
+      eq(applyGoogleMedia([{ platform: 'Google Ads', id: 'g-1-2', format: 'text' }], { ads: { '1-2': { img: 'javascript:alert(1)' } } }), false, 'only https pictures');
+      eq(applyGoogleMedia([{ platform: 'Google Ads', id: 'g-1-2', format: 'text' }], { ads: { '1-2': { yt: 'x"><img' } } }), false, 'only real YouTube ids');
+      eq(applyGoogleMedia(list, null), false);
+      var pm = previewMarkup(list[2]);
+      ok(/preview-campaign-img/.test(pm) && pm.indexOf("url('https://img.example/pm.jpg')") > -1 && /Performance Max/.test(pm), pm);
+      ok(/play-icon/.test(previewMarkup(list[1])), 'a video card shows the play mark');
+      ok(/preview-campaign"/.test(previewMarkup({ campaignLevel: true, thumbUrl: null })), 'no picture: as before');
+    });
+    test('الأداة — منتجات Google ومجموعات PMax ومحتوى الإعلان: الأرقام والصور والنصوص، وكل نص من Google متشفّر', function () {
+      var c = { currency: 'SAR', resultKey: 'purchase' };
+      var prod = googleProductsHtml([{ id: 'A1', title: '<img src=x onerror=alert(1)>', img: 'https://img.example/bag.jpg', price: 150, currency: 'SAR', spend: 80, results: 2, sales: 300 }], c);
+      ok(prod.indexOf('<img src=x') < 0 && prod.indexOf('&lt;img src=x') > -1, 'escaped');
+      ok(prod.indexOf('src="https://img.example/bag.jpg"') > -1 && prod.indexOf(esc(t('x.g.spent', { v: money(80, 'SAR') }))) > -1, prod);
+      withLang('ar', function () {
+        ok(googleProductsHtml([{ id: 'A1', title: 'Bag', spend: 1, results: 2 }], c).indexOf('عمليتا شراء') > -1, 'a count on its own: nominative');
+      });
+      var grp = googleGroupsHtml({ numbers: true, groups: [{ id: '5', name: 'Main"><script>', status: 'PAUSED', strength: 'GOOD', url: 'https://shop.example/', spend: 300, results: 3, sales: 300,
+        headlines: ['Big <b>sale</b>'], descriptions: ['Free'], images: ['https://img.example/a.jpg', 'javascript:alert(1)'], videos: [{ yt: 'dQw4w9WgXcQ', title: 'T"x' }, { yt: 'bad"id' }] }] }, c);
+      ok(grp.indexOf('<script>') < 0 && grp.indexOf('<b>sale') < 0, 'escaped');
+      ok(grp.indexOf('javascript:') < 0, 'no script links');
+      ok(grp.indexOf('https://www.youtube.com/watch?v=dQw4w9WgXcQ') > -1 && grp.indexOf('bad"id') < 0, 'real YouTube ids only');
+      ok(grp.indexOf(esc(t('x.g.paused'))) > -1 && grp.indexOf(esc(t('x.g.strength', { v: t('x.g.st.GOOD') }))) > -1 && grp.indexOf('gx-nums') > -1, grp);
+      ok(googleGroupsHtml({ numbers: false, groups: [{ id: '5', name: 'M', spend: 1, results: 1, headlines: [], descriptions: [], images: [], videos: [] }] }, c).indexOf('gx-nums') < 0, 'no numbers when they failed');
+      ok(googleGroupsHtml({ numbers: true, groups: [{ id: '5', name: 'M', strength: 'UNKNOWN', headlines: [], descriptions: [], images: [], videos: [] }] }, c).indexOf('gx-tag') < 0, 'an unknown strength: no tag');
+      eq([googleGroupsHtml({ groups: [] }, c), googleAdHtml({ headlines: [], descriptions: [], images: [], videos: [] })], ['', ''], 'nothing = no section');
+      ok(googleAdHtml({ headlines: ['H1', 'H2'], descriptions: ['D1'], images: [], videos: [] }).indexOf(esc(t('x.g.adContent'))) > -1);
+    });
+    // نافذة التفاصيل لكارت Google (١٣ ديسمبر ٢٠٢٦): المنتجات مكان الصورة، والمجموعات تحت الأرقام، والرد المتأخر بعد فتح كارت تاني مبيكتبش عليه
+    testAsync('الأداة — تفاصيل كارت Google في النافذة: المنتجات مكان الصورة والمجموعات تحت الأرقام، والرد المتأخر مبيكتبش على كارت تاني، وكارت Meta بعده فاضي', function () {
+      var src = 'google:1234567890';
+      var keep = { post: window.apiPost, tok: googleAccessToken, info: accountInfo[src], cands: candidates };
+      var waiting = [];
+      var restore = function () {
+        window.apiPost = keep.post; googleAccessToken = keep.tok; candidates = keep.cands;
+        if (keep.info === undefined) delete accountInfo[src]; else accountInfo[src] = keep.info;
+        expandOverlay.classList.add('hidden');
+      };
+      // كل طلب بيستنى لحد ما الاختبار يرد عليه — عشان نجرّب الرد المتأخر
+      window.apiPost = function (path, body) { return new Promise(function (r) { waiting.push({ body: body, answer: r }); }); };
+      var sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+      googleAccessToken = 'G-TOKEN';
+      accountInfo[src] = { timeZone: 'Asia/Riyadh' };
+      var g = function (id, extra) { return Object.assign(ad(id, { platform: 'Google Ads', source: src, cid: '55', daily: steady(10) }), { landing: '—', landingKind: null }, extra); };
+      var pm = g('gp-55x', { campaignLevel: true, format: 'pmax', thumbUrl: 'https://img.example/pm.jpg' });
+      var shop = g('g-61-1x', { gType: 'SHOPPING_PRODUCT_AD', adGroupId: '61', format: 'image', thumbUrl: 'https://img.example/bag.jpg' });
+      var meta = ad('m-1x', { daily: steady(10) });
+      var more = function () { return document.getElementById('expandMore'); };
+      try {
+        candidates = [pm, shop, meta];
+        render();
+        openExpand(pm);
+        ok(document.querySelector('#expandPreview .preview-campaign-img'), 'the campaign picture first');
+        eq(more().innerHTML, '', 'nothing under the numbers yet');
+      } catch (e) { restore(); throw e; }
+      return sleep(0).then(function () {
+        eq(waiting.map(function (w) { return [w.body.action, w.body.kind, w.body.campaignId]; }), [['details', 'pmax', '55']]);
+        waiting[0].answer({ ok: true, data: { kind: 'pmax', numbers: true,
+          groups: [{ id: '5', name: 'Main', status: 'ENABLED', strength: 'GOOD', spend: 300, results: 3, sales: 300, headlines: ['Big sale'], descriptions: [], images: [], videos: [] }],
+          products: [{ id: 'A1', title: 'Bag', img: 'https://img.example/bag.jpg', price: 150, currency: 'SAR', spend: 80, results: 2, sales: 300 }] } });
+        return sleep(0);
+      }).then(function () {
+        ok(document.querySelector('#expandPreview .cat-grid .cat-item'), 'the products in place of the picture');
+        ok(more().textContent.indexOf('Big sale') > -1, 'the groups under the numbers');
+        openExpand(shop);
+        eq(more().innerHTML, '', 'a new card starts empty');
+        ok(document.getElementById('expandLanding').textContent.indexOf(t('x.snapCatalogDest')) > -1, 'a shopping ad: each product opens its own page');
+        return sleep(0);
+      }).then(function () {
+        var late = waiting[1];
+        eq([late.body.kind, late.body.adGroupId, late.body.adId], ['shopping', '61', undefined]);
+        openExpand(meta);
+        late.answer({ ok: true, data: { kind: 'shopping', products: [{ id: 'B1', title: 'Late', img: 'https://img.example/late.jpg', spend: 1, results: 0, sales: 0 }] } });
+        return sleep(0);
+      }).then(function () {
+        ok(document.getElementById('expandPreview').textContent.indexOf('Late') < 0, 'the late reply did not land on the Meta card');
+        eq([more().innerHTML, waiting.length], ['', 2], 'nothing under the Meta numbers, and no Google request for it');
+        restore();
+      }, function (e) { restore(); throw e; });
+    });
+    testAsync('الأداة — صور Google: طلب واحد للحساب وبعده من الذاكرة نص ساعة، والرد بعد ما تحميل تاني بدأ مبيتحطش على الكروت', function () {
+      var src = 'google:1234567890';
+      var keep = { post: window.apiPost, tok: googleAccessToken, cands: candidates, media: googleMedia['1234567890'], seq: loadSeq.google };
+      var posts = [];
+      var restore = function () {
+        window.apiPost = keep.post; googleAccessToken = keep.tok; candidates = keep.cands; loadSeq.google = keep.seq;
+        if (keep.media === undefined) delete googleMedia['1234567890']; else googleMedia['1234567890'] = keep.media;
+      };
+      var sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+      var reply = { ok: true, data: { ads: { '7-9': { img: 'https://tpc.googlesyndication.com/simgad/101' } }, camps: {}, groups: {}, campProducts: {} } };
+      window.apiPost = function (path, body) { posts.push({ path: path, body: body }); return Promise.resolve(reply); };
+      googleAccessToken = 'G-TOKEN';
+      delete googleMedia['1234567890'];
+      var info = { timeZone: 'Asia/Riyadh', loginCustomerId: '9999999999' };
+      var card = Object.assign(ad('g-7-9', { platform: 'Google Ads', source: src }), { format: 'text' });
+      var t2;
+      try {
+        candidates = [card];
+        loadGoogleMedia('1234567890', info, beginLoad('google'));
+        t2 = beginLoad('google');
+      } catch (e) { restore(); throw e; }
+      return sleep(0).then(function () {
+        var b = posts[0].body;
+        eq([posts.length, posts[0].path, b.action, b.customerId, b.loginCustomerId, b.timeZone], [1, '/api/google-ads-fetch', 'media', '1234567890', '9999999999', 'Asia/Riyadh']);
+        eq(card.thumbUrl, null, 'another load started: the late pictures are not put on the cards');
+        loadGoogleMedia('1234567890', info, t2);
+        eq([posts.length, card.thumbUrl, card.format], [1, 'https://tpc.googlesyndication.com/simgad/101', 'image'], 'from memory, right away');
+        googleMedia['1234567890'].at = Date.now() - 31 * 60 * 1000;
+        loadGoogleMedia('1234567890', info, t2);
+        return sleep(0);
+      }).then(function () {
+        restore();
+        eq(posts.length, 2, 'after half an hour: asked again');
+      }, function (e) { restore(); throw e; });
+    });
+    testAsync('الأداة — تفاصيل Google بتتطلب مرة للكارت والفترة بنوع الطلب، والفشل مبيتحفظش', function () {
+      var src = 'google:1234567890';
+      var keep = { post: window.apiPost, tok: googleAccessToken, info: accountInfo[src], orders: googleOrders['1234567890'] };
+      var posts = [], reply = null;
+      var restore = function () {
+        window.apiPost = keep.post; googleAccessToken = keep.tok;
+        if (keep.info === undefined) delete accountInfo[src]; else accountInfo[src] = keep.info;
+        if (keep.orders === undefined) delete googleOrders['1234567890']; else googleOrders['1234567890'] = keep.orders;
+      };
+      window.apiPost = function (path, body) { posts.push({ path: path, body: body }); return Promise.resolve(reply); };
+      googleAccessToken = 'G-TOKEN';
+      accountInfo[src] = { timeZone: 'Asia/Riyadh', loginCustomerId: '9999999999' };
+      googleOrders['1234567890'] = 'purchase-all';
+      var card = { id: 'gp-55-details-test', source: src, platform: 'Google Ads', campaignLevel: true, campaignId: '55' };
+      reply = { ok: false, status: 500, data: { error: 'x' } };
+      return loadGoogleDetails(card).then(function (d) {
+        eq(d, null, 'failed');
+        reply = { ok: true, data: { kind: 'shopping', products: [] } };
+        return loadGoogleDetails(card);
+      }).then(function (d) {
+        eq(d, null, 'a reply of another kind is not used');
+        reply = { ok: true, data: { kind: 'pmax', groups: [], products: null, numbers: true } };
+        return loadGoogleDetails(card);
+      }).then(function (d) {
+        eq(d.kind, 'pmax', 'asked again after the failure');
+        return loadGoogleDetails(card);
+      }).then(function () {
+        restore();
+        eq(posts.length, 3, 'the fourth open is from memory');
+        var b = posts[2].body, r = resolvePeriodFor('Asia/Riyadh');
+        eq([posts[2].path, b.action, b.kind, b.campaignId, b.adGroupId, b.adId, b.orders, b.since, b.until, b.loginCustomerId],
+          ['/api/google-ads-fetch', 'details', 'pmax', '55', undefined, undefined, 'purchase-all', r.since, r.until, '9999999999']);
+      }, function (e) { restore(); throw e; });
+    });
+  });
+
   describe('حالة الإعلان — Google Ads', function () {
     function level(row, a, g, c, appr) { var d = googleDelivery(row, a || 'ENABLED', g || 'ENABLED', c || 'ENABLED', appr || 'APPROVED'); return d.active ? 'active' : d.level; }
     test('مؤهل = شغّال', function () { eq(level({ adGroupAd: { primaryStatus: 'ELIGIBLE' } }), 'active'); });

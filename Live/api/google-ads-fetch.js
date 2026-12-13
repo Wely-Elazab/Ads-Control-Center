@@ -3,7 +3,10 @@
 // اللي طلع منه مفتاح الدخول، والـ developer token لو اتبعت بيتجاهل (بنسيبه لو موجود للتوافق)
 
 import { gaql, adKey, missingSpendKeys, STORE_SEGMENTS, storeRow, storeGaps, AD_TEXT_FIELDS, adText, changeActions, CHANGE_LIMIT,
-  BUY_METRICS, PURCHASE_ONLY, PURCHASE_ACTION_QUERY, orderKindOf, buyQuery, purchaseKind, withPurchases, buyRows, adDayKey, campKey, campDayKey } from './_google.js';
+  BUY_METRICS, PURCHASE_ONLY, PURCHASE_ACTION_QUERY, orderKindOf, buyQuery, purchaseKind, withPurchases, buyRows, adDayKey, campKey, campDayKey,
+  AD_MEDIA_FIELDS, ASSETS_QUERY, ASSET_BATCH, adAssetRefs, assetMedia, cardImageIds, adThumb, PMAX_GROUPS_QUERY, PMAX_MEDIA_QUERY, pmaxCampMedia,
+  shopTopQuery, shopImagesQuery, topProducts, adCopy, adDetailQuery, adMediaList, groupsQuery, groupAssetsQuery, groupCostQuery, groupStoreQuery,
+  assetGroupsDetail, productsQuery, productBuysQuery, productsDetail } from './_google.js';
 import { last7DaysRange, resolvePeriod, isDateKey, daysBetweenKeys, todayKeyInTz, shiftDateKey, tzOffsetString } from './_dates.js';
 import { guardRequest } from './_cors.js';
 import { verifyGoogleToken, sendVerifyFailure } from './_verify.js';
@@ -38,6 +41,9 @@ export default async function handler(req, res) {
   // استعلامات الإعلانات الكبيرة تحت
   if (body.action === 'changes') { await sendChanges(res, opts, timeZone || clientTz, body.since); return; }
   if (body.action === 'daily') { await sendDaily(res, opts, body); return; }
+  // صور الكروت (بعد ما الكروت تظهر — زي صور Snapchat) والتفاصيل لما كارت يتفتح (١٣ ديسمبر ٢٠٢٦)
+  if (body.action === 'media') { await sendMedia(res, opts, timeZone || clientTz); return; }
+  if (body.action === 'details') { await sendDetails(res, opts, body); return; }
 
   // استعلامين منفصلين عن قصد:
   // 1) كل الإعلانات (غير المحذوفة) بحالتها — من غير segments.date، لأن أي استعلام فيه تاريخ
@@ -345,5 +351,97 @@ async function sendDaily(res, opts, body) {
         .map(function (g) { return g.k; });
     }
     res.status(200).json({ daily: daily, store: store, gaps: gaps });
+  } catch (err) { sendError(res, err); }
+}
+
+// صور الكروت للحساب كله (١٣ ديسمبر ٢٠٢٦ — طلب لوحده بعد ما الكروت تظهر، زي صور Snapchat، فمبيأخرهاش): مواد عرض الإعلانات (عرض وDemand Gen
+// وفيديو وتطبيقات)، ومجموعات حملات PMax (صورتها أو الفيديو ورابطها)، وأعلى منتج ظهوراً في آخر ٣٠ يوم لكل مجموعة تسوّق ولكل حملة PMax (للحملة
+// اللي مجموعاتها من غير صور). كل جزء فشله = من غير صوره بس ← { ads: { «المجموعة-الإعلان»: { img } | { yt } }, camps: { الحملة: { url?, img? | yt? } },
+// groups: { مجموعة التسوّق: { img, title } }, campProducts: { الحملة: { img, title } } }
+async function sendMedia(res, opts, tz) {
+  const until = todayKeyInTz(tz), since = shiftDateKey(until, -29);
+  const soft = function (p) { return p.catch(function () { return null; }); };
+  const ACTIVE = "ad_group_ad.status != 'REMOVED' AND ad_group.status != 'REMOVED' AND campaign.status != 'REMOVED'";
+  try {
+    const parts = await Promise.all([
+      soft(gaql(opts, 'SELECT ad_group.id, ad_group_ad.ad.id, ' + AD_MEDIA_FIELDS.join(', ') + ' FROM ad_group_ad WHERE ' + ACTIVE)),
+      soft(gaql(opts, PMAX_GROUPS_QUERY)), soft(gaql(opts, PMAX_MEDIA_QUERY)),
+      soft(gaql(opts, shopTopQuery(since, until, true))), soft(gaql(opts, shopTopQuery(since, until, false))), soft(gaql(opts, shopImagesQuery(since, until)))
+    ]);
+    // أول فيديو وأول صورة وأول كارت لكل إعلان بس — صورة واحدة للكارت
+    const refs = {}, ids = [];
+    (parts[0] || []).forEach(function (row) {
+      const k = adKey(row), r = adAssetRefs(row.adGroupAd && row.adGroupAd.ad);
+      if (!k || !(r.videos.length || r.images.length || r.cards.length)) return;
+      refs[k] = r;
+      [r.videos[0], r.images[0], r.cards[0]].forEach(function (id) { if (id && ids.indexOf(id) < 0) ids.push(id); });
+    });
+    const media = await assetsById(opts, ids);
+    const more = cardImageIds(media);
+    if (more.length) Object.assign(media, await assetsById(opts, more));
+    const ads = {};
+    Object.keys(refs).forEach(function (k) { const th = adThumb(refs[k], media); if (th) ads[k] = th; });
+    const groupOf = function (r) { return r.adGroup && r.adGroup.id ? String(r.adGroup.id) : null; };
+    res.status(200).json({
+      ads: ads,
+      camps: Array.isArray(parts[1]) ? pmaxCampMedia(parts[1], parts[2]) : {},
+      groups: topProducts(parts[3], parts[5], groupOf),
+      campProducts: topProducts(parts[4], parts[5], campKey)
+    });
+  } catch (err) { sendError(res, err); }
+}
+// مواد عرض برقمها (أرقام بس — assetIdOf) على دفعات. فشل دفعة = من غير صورها
+async function assetsById(opts, ids) {
+  const out = {};
+  for (let i = 0; i < ids.length; i += ASSET_BATCH) {
+    const rows = await gaql(opts, ASSETS_QUERY + '(' + ids.slice(i, i + ASSET_BATCH).join(', ') + ')').catch(function () { return []; });
+    Object.assign(out, assetMedia(rows));
+  }
+  return out;
+}
+
+// تفاصيل كارت لما يتفتح (١٣ ديسمبر ٢٠٢٦) — kind:
+// - ad: نصوص الإعلان كلها (العناوين والأوصاف) وصوره وفيديوهاته
+// - shopping: منتجات مجموعة التسوّق في الفترة (الأعلى صرفاً) بصورها وأسعارها وأرقامها
+// - pmax: مجموعات مواد العرض في الحملة (محتواها ورابطها وقوتها وأرقامها في الفترة — «الأقرب للمتجر» بنفس تعريف الكارت) ومنتجات الحملة
+// الأرقام كلها متحقق منها قبل ما تدخل الاستعلام، والفترة ٩٣ يوم بالكتير. orders = نوع الطلب من الكروت (الملاحظة ١٣٣)
+const NUM_ID = /^\d{1,20}$/;
+async function sendDetails(res, opts, body) {
+  const idOf = function (v) { return typeof v === 'string' && NUM_ID.test(v) ? v : null; };
+  const camp = idOf(body.campaignId), group = idOf(body.adGroupId), ad = idOf(body.adId);
+  const kind = ['ad', 'shopping', 'pmax'].indexOf(body.kind) > -1 ? body.kind : null;
+  const since = body.since, until = body.until;
+  if (!kind || !camp || (kind !== 'pmax' && !group) || (kind === 'ad' && !ad) ||
+      !isDateKey(since) || !isDateKey(until) || since > until || daysBetweenKeys(since, until) > 92) {
+    badRequest(res, 'الإعلان أو الفترة غير صالحة.');
+    return;
+  }
+  const orders = orderKindOf(body.orders), buy = !!orders && orders !== 'conversion';
+  const soft = function (p) { return p.catch(function () { return null; }); };
+  try {
+    if (kind === 'ad') {
+      const rows = await gaql(opts, adDetailQuery(group, ad));
+      const a = rows[0] && rows[0].adGroupAd && rows[0].adGroupAd.ad;
+      const refs = adAssetRefs(a), media = await assetsById(opts, refs.videos.concat(refs.images, refs.cards).slice(0, 60));
+      const more = cardImageIds(media);
+      if (more.length) Object.assign(media, await assetsById(opts, more));
+      res.status(200).json(Object.assign({ kind: 'ad' }, adCopy(a), adMediaList(refs, media)));
+      return;
+    }
+    // المنتجات: مجموعة التسوّق نفسها، أو الحملة كلها في PMax (مفيهاش مجموعات إعلانية). فشلها = null (من غير قسم المنتجات)
+    const prodGroup = kind === 'shopping' ? group : null;
+    const prods = Promise.all([soft(gaql(opts, productsQuery(camp, prodGroup, since, until))), buy ? soft(gaql(opts, productBuysQuery(camp, prodGroup, since, until))) : null])
+      .then(function (p) { return Array.isArray(p[0]) && (!buy || Array.isArray(p[1])) ? productsDetail(p[0], p[1], orders) : null; });
+    if (kind === 'shopping') { res.status(200).json({ kind: 'shopping', products: await prods }); return; }
+    const parts = await Promise.all([gaql(opts, groupsQuery(camp)), soft(gaql(opts, groupAssetsQuery(camp))), soft(gaql(opts, groupCostQuery(camp, since, until))),
+      buy ? soft(gaql(opts, buyQuery('asset_group', 'asset_group.id', since, until, ' AND campaign.id = ' + camp))) : null,
+      soft(gaql(opts, groupStoreQuery(camp, since, until, buy))), prods]);
+    // أرقام المجموعات بتظهر بس لو الصرف (والشراء لو الطلب شراء) رجعوا — «الأقرب للمتجر» فشله = أرقام المنصة للمجموعات
+    const numbers = Array.isArray(parts[2]) && (!buy || Array.isArray(parts[3]));
+    res.status(200).json({
+      kind: 'pmax', numbers: numbers,
+      groups: assetGroupsDetail(parts[0], parts[1], numbers ? parts[2] : [], buy ? (numbers ? parts[3] : []) : null, numbers ? parts[4] : null, orders),
+      products: parts[5]
+    });
   } catch (err) { sendError(res, err); }
 }

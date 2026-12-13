@@ -274,6 +274,8 @@
       }
       var googleCandidates = googleWholeOrders(transformGoogleRows(payload.ads || [], payload.metrics || [], days, info.currency, payload.periodMetrics,
         payload.storeMetrics, payload.storePeriodMetrics, payload.periodDaily, payload.storePeriodDaily, payload.period, extra).concat(pmaxCandidates));
+      // صور الكروت المحفوظة للحساب (loadGoogleMedia) بتتحط من الأول — الكروت بتتبني من جديد مع كل تحميل
+      if (googleMedia[customerId]) applyGoogleMedia(googleCandidates, googleMedia[customerId].data);
       mergeCandidates(googleCandidates, 'google:' + customerId);
       cacheSource('google:' + customerId, googleCandidates);
       setPlatformState('google', null);
@@ -287,6 +289,7 @@
       // الحساب في ملخص المستخدم بالبريد؟ نسخته المحفوظة على الخادم بتتجدد (٦٠ يوم من النهارده) — ui.js digestAutoRefresh (زي Snapchat)
       if (typeof digestAutoRefresh === 'function') digestAutoRefresh(customerId, 'google');
       loadGoogleDiagnosis(customerId, info, token);
+      loadGoogleMedia(customerId, info, token);
       loadGoogleValueActions(customerId, info, token);
       dxReloaders.google = function () { if (isCurrentLoad('google', token)) loadGoogleDiagnosis(customerId, info, token); };
       loadGoogleCompare(customerId, info, token);
@@ -370,6 +373,75 @@
       dxDone('google', key, { since: p.since, until: p.until, unit: p.unit, cmp: p.cmp, today: p.today, currency: info.currency || null, timezone: tz,
         daily: res.data.daily || [], dims: res.data.dims || [], plat: res.data.plat || null, numbers: res.data.numbers || null });
     }).catch(function (err) { dxFail('google', key, err); });
+  }
+
+  // ---------- صور الكروت والتفاصيل (١٣ ديسمبر ٢٠٢٦) ----------
+  // طلب صاحب المنتج ٥ ديسمبر: كروت Google من غير صورة، وحملات Performance Max وإعلانات التسوّق من غير محتوى ولا منتجات ولا رابط. الصور في طلب
+  // لوحده بعد ما الكروت تظهر (api/google-ads-fetch.js action=media) ومتحفظة للحساب نص ساعة — تغيير الفترة بيبني الكروت من جديد ومبيطلبهاش تاني
+  var googleMedia = {}, GOOGLE_MEDIA_TTL = 30 * 60 * 1000;
+  var YT_ID_RE = /^[A-Za-z0-9_-]{6,20}$/;
+  // صورة فيديو YouTube (١٦:٩ من غير شرايط) ورابطه — من رقمه بس بعد التحقق منه
+  function ytThumb(id) { return YT_ID_RE.test(String(id || '')) ? 'https://i.ytimg.com/vi/' + id + '/mqdefault.jpg' : null; }
+  function ytWatch(id) { return YT_ID_RE.test(String(id || '')) ? 'https://www.youtube.com/watch?v=' + id : null; }
+  // الصورة على الكارت: الإعلان بمواد عرضه، وحملة PMax بمجموعتها ورابطها (وإلا أعلى منتج فيها)، وإعلان التسوّق بأعلى منتج في مجموعته.
+  // بترجع true لو كارت اتغيّر
+  function applyGoogleMedia(list, m) {
+    if (!m) return false;
+    var changed = false;
+    var set = function (c, k, v) { if (v != null && c[k] !== v) { c[k] = v; changed = true; } };
+    list.forEach(function (c) {
+      if (c.platform !== 'Google Ads') return;
+      var e;
+      if (c.campaignLevel) {
+        var cm = (m.camps || {})[c.campaignId] || {}, prod = (m.campProducts || {})[c.campaignId];
+        if (safeUrl(cm.url)) { set(c, 'landing', safeUrl(cm.url)); set(c, 'landingKind', 'website'); }
+        e = cm.img || cm.yt ? cm : (prod ? { img: prod.img } : null);
+      } else if (c.gType === 'SHOPPING_PRODUCT_AD') {
+        var gp = (m.groups || {})[c.adGroupId];
+        e = gp ? { img: gp.img } : null;
+      } else e = (m.ads || {})[String(c.id).replace(/^g-/, '')];
+      if (!e) return;
+      var yt = YT_ID_RE.test(String(e.yt || '')) ? e.yt : null, img = safeUrl(e.img);
+      if (yt) { set(c, 'ytId', yt); set(c, 'thumbUrl', ytThumb(yt)); if (!c.campaignLevel) set(c, 'format', 'video'); }
+      else if (img && /^https:/.test(img)) { set(c, 'thumbUrl', img); if (!c.campaignLevel && c.format === 'text') set(c, 'format', 'image'); }
+    });
+    return changed;
+  }
+  function loadGoogleMedia(customerId, info, token) {
+    var source = 'google:' + customerId, have = googleMedia[customerId];
+    var done = function (m) {
+      if (!isCurrentLoad('google', token)) return;
+      if (applyGoogleMedia(candidates.filter(function (c) { return c.source === source; }), m)) render();
+    };
+    if (have && Date.now() - have.at < GOOGLE_MEDIA_TTL) { done(have.data); return; }
+    platformPost('google', '/api/google-ads-fetch', { accessToken: googleAccessToken, customerId: customerId, loginCustomerId: info.loginCustomerId,
+      timeZone: info.timeZone, clientTz: BROWSER_TZ, action: 'media' }).then(function (res) {
+      var d = res && res.ok && res.data;
+      if (!d || typeof d !== 'object' || d.error) return;
+      googleMedia[customerId] = { at: Date.now(), data: d };
+      done(d);
+    }, function () { /* من غير صور — زي الأول */ });
+  }
+  // تفاصيل الكارت لما يتفتح (action=details): محتوى الإعلان كله، أو منتجات مجموعة التسوّق، أو مجموعات حملة PMax ومنتجاتها — للفترة المختارة
+  // بتوقيت الحساب (نفس فترة أرقام الكارت). متحفظة بالكارت والفترة ونوع الطلب، والفشل مبيتحفظش (الفتح الجاي بيطلب تاني)
+  var googleDetailCache = {};
+  function googleDetailKind(c) { return c.campaignLevel ? 'pmax' : (c.gType === 'SHOPPING_PRODUCT_AD' ? 'shopping' : 'ad'); }
+  function loadGoogleDetails(c) {
+    var src = c.source || '', customerId = src.slice(src.indexOf(':') + 1), info = accountInfo[src] || {};
+    var r = resolvePeriodFor(info.timeZone || BROWSER_TZ), kind = googleDetailKind(c), orders = googleOrders[customerId] || null;
+    var key = [c.id, r.since, r.until, orders].join('|');
+    if (!googleDetailCache[key]) {
+      googleDetailCache[key] = platformPost('google', '/api/google-ads-fetch', { accessToken: googleAccessToken, customerId: customerId,
+        loginCustomerId: info.loginCustomerId, timeZone: info.timeZone, clientTz: BROWSER_TZ, action: 'details', kind: kind,
+        campaignId: c.campaignId ? String(c.campaignId) : '', adGroupId: c.adGroupId ? String(c.adGroupId) : undefined,
+        adId: kind === 'ad' && c.nativeId ? String(c.nativeId) : undefined, since: r.since, until: r.until, orders: orders || undefined }).then(function (res) {
+        var d = res && res.ok && res.data;
+        if (d && d.kind === kind) return d;
+        delete googleDetailCache[key];
+        return null;
+      }, function () { delete googleDetailCache[key]; return null; });
+    }
+    return googleDetailCache[key];
   }
 
   function ggPick(obj, path) {
@@ -791,6 +863,8 @@
         adGroupId: ggPick(row, 'adGroup.id') || null,
         adsetId: ggPick(row, 'adGroup.id') || null,
         nativeId: ad.id || null,
+        // نوع الإعلان عند Google (إعلان التسوّق صورته أعلى منتج في مجموعته ومنتجاته في التفاصيل — loadGoogleMedia وloadGoogleDetails)
+        gType: ad.type || null,
         format: (ad.type && /VIDEO/i.test(ad.type)) ? 'video' : ((ad.type && /IMAGE/i.test(ad.type)) ? 'image' : 'text'),
         thumbUrl: ggPick(ad, 'imageAd.imageUrl') || null,
         headline: headline, desc: desc, offer: headline, caption: desc || headline,
