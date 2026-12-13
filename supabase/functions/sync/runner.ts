@@ -25,7 +25,7 @@ import { seal, unseal, sealedAad, stopUrl, accountName, daysText, hourText } fro
 import { joinReminders } from './join.ts';
 import { adOf, alertAdIds, daysOf, dropTrack, goneBefore, liveProblems, logDone, neededTo, notifyProblems, ownerOf, recordAccount, valueOn, type Hot, type Owner, type VAction, type VAd, type VDay, type VRow } from './value.ts';
 
-const ENGINE_COMMIT = '7b274dfd40ca893121cc68a804115a126284b440';
+const ENGINE_COMMIT = '38c24f3ef0d31dbbd4b55c230a2cf294fa9079e7';
 // google.js من المرحلة ٤ب (٢٩ نوفمبر ٢٠٢٦): تحويل أرقام Google لكروت (transformGoogleRows/Pmax) — نفس الأداة، فالبريد يطابقها
 // value.js من ٦ ديسمبر ٢٠٢٦: حساب «ما حققته» المشترك (value.ts — القراءة اليومية وتسجيل البريد) — بعد alerts.js زي ترتيب الأداة
 const ENGINE_FILES = ['i18n.js', 'alerts.js', 'value.js', 'core.js', 'diagnosis.js', 'meta.js', 'snapchat.js', 'google.js'];
