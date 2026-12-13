@@ -2232,7 +2232,7 @@
           '<button type="button" class="ghost-btn" data-digest-off>' + esc(t('dx.auto.off')) + '</button></div>';
       return html + msg;
     }
-    // من غير ملخص: التفعيل محتاج حساب مفتوح من منصة بيقراها الملخص (Meta أو Snapchat)
+    // من غير ملخص: التفعيل محتاج حساب مفتوح من منصة بيقراها الملخص (Meta أو Snapchat أو Google — digestOpen)
     if (!u.editing && !first) return '<p>' + esc(t('set.page.digestNoMeta')) + '</p>' + msg;
     // النموذج: تفعيل جديد أو تعديل. المسودة بتحفظ اللي العميل كتبه لو ظهرت رسالة خطأ
     var curv = u.draft || (u.editing && s ? { email: s.email, days: s.days, hour: s.hour } : { email: '', days: [0, 3], hour: 9 });

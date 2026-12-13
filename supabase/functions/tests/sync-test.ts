@@ -3547,6 +3547,22 @@ Deno.test('join: Google من غير Test users ولا «فعّلنا البري�
   assertMatch(admin.html, /Tester/, 'Meta still needs the tester invitation');
 });
 
+// تصحيح ١٣ ديسمبر ٢٠٢٦: نص الإعدادات كان بيقول «لحد ٢٠ حساباً من Meta و١٠ من Snapchat» والملخص بيقبل Google من ١٢ ديسمبر —
+// النص لازم يطابق MAX_PER_PLATFORM بالظبط، وسطر «الملخص التلقائي يبدأ بحساب…» يذكر كل منصاته، باللغتين. منصة جديدة في الحد = الاختبار يقع لحد ما النص يتحدّث
+Deno.test('نص حدود الملخص في الإعدادات = MAX_PER_PLATFORM، وكل منصاته في سطر البداية — باللغتين', async () => {
+  const src = await repoText('Live/js/i18n.js');
+  const forV = [...src.matchAll(/^\s*'set\.page\.digestFor': '((?:[^'\\\n]|\\.)*)',/gm)].map((m) => m[1]);
+  const noV = [...src.matchAll(/^\s*'set\.page\.digestNoMeta': '((?:[^'\\\n]|\\.)*)',/gm)].map((m) => m[1]);
+  assertEquals([forV.length, noV.length], [2, 2]);
+  const AR = (n: number) => String(n).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
+  const NAME: Record<string, string> = { meta: 'Meta', snapchat: 'Snapchat', google: 'Google Ads' };
+  assertEquals(Object.keys(MAX_PER_PLATFORM).sort(), Object.keys(NAME).sort());
+  for (const [p, n] of Object.entries(MAX_PER_PLATFORM)) {
+    assertMatch(forV[0], new RegExp(AR(n) + ' (حساباً )?من ' + NAME[p] + '(?![A-Za-z])'));
+    assertMatch(forV[1], new RegExp('\\b' + n + ' from ' + NAME[p] + '\\b'));
+    for (const v of noV) assert(v.includes(NAME[p]), p + ': ' + v);
+  }
+});
 // ---------- المحرك الحقيقي في المُشغّل — التدقيق الشامل ٢٥ نوفمبر ٢٠٢٦ (١١٦). في آخر الملف عشان بيتقيّم في النطاق العام بعد كل الاختبارات اللي
 // بتستخدم محرك وهمي ----------
 // المُشغّل بيحمّل ملفات المحرك من GitHub (ENGINE_COMMIT) ويقيّمها، وبيتأكد بنفسه من ٩ أسماء بس — وهو بيستخدم أكتر (last7Days وLIVE_STATUSES
