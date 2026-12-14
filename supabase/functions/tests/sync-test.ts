@@ -3096,10 +3096,12 @@ function fakeQueueDb(st: { outbox: QRow[]; accounts: QRow[]; digest: QRow }) {
       }
     }
     if (url.indexOf('/rest/v1/user_digests') > -1 && method === 'PATCH') {
-      const pend = eqv(p, 'summary_pending');
+      // الحجز للملخص أو الشهري (الشهري من الدفعة ٦، ١٤ ديسمبر ٢٠٢٦ — أول اختبار بيبعته من الطابور)
+      const col = eqv(p, 'summary_pending') != null ? 'summary_pending' : 'monthly_pending';
+      const pend = eqv(p, col);
       if (pend != null) {   // حجز الإرسال: نفس الفترة، ومفيش تشغيل تاني بيبعتها دلوقتي
         const free = !st.digest.sending_until || Date.parse(st.digest.sending_until) < Date.now();
-        if (st.digest.summary_pending !== pend || !free) return json([]);
+        if (st.digest[col] !== pend || !free) return json([]);
         Object.assign(st.digest, body);
         return json([st.digest]);
       }
@@ -3143,8 +3145,8 @@ Deno.test('الطابور — العاجل: رسالة واحدة بحسابات
     assertEquals(out.mails.length, 1);
     const m = out.mails[0];
     assertEquals(m.subject, 'عاجل: أمران يحتاجان تدخّلك — في حسابين');
-    // الصياغة اللي وافق عليها صاحب المنتج ١٣ نوفمبر ٢٠٢٦ (القديمة كانت بتنفي وبعدين توعد بتذكير)
-    assert(String(m.text).indexOf('ما توصلك رسالة ثانية عن هذا التنبيه لوحده إلا تذكير واحد إذا استمر يومين') > -1, 'the approved wording');
+    // الدفعة ٦ (١٤ ديسمبر ٢٠٢٦): جملة «ما توصلك رسالة ثانية…» (صياغة ١٣ نوفمبر) اتنقلت للدليل — مش في الرسالة ولا في نسختها النصية
+    assert(String(m.text).indexOf('ما توصلك رسالة ثانية') < 0 && String(m.html).indexOf('ما توصلك رسالة ثانية') < 0, 'the sending mechanics moved to the help page');
     // إلغاء الاشتراك بنقرة (٦٩): الترويستان برابط الإيقاف نفسه اللي في آخر الرسالة
     const stopLine = String(m.text).split('\n').pop() as string;
     assertEquals(stopLine.indexOf('https://adscenter.online/stop?u=' + QA + '&s='), 0);
@@ -3481,9 +3483,10 @@ Deno.test('الطابور — ملخص بحسابات كتير: سطر لكل ح
     assert(html.indexOf('PERIOD-Acct1') < 0 && html.indexOf('PERIOD-Acct2') < 0 && html.indexOf('PERIOD-Acct4') < 0, 'no details for the good ones');
     assert(new TextEncoder().encode(html).length < 102 * 1024, 'under the Gmail clipping size');
     assertEquals(out.mails[0].subject.indexOf('ملخص حساباتك'), 0);
-    // النسخة النصية: سطر المواعيد وسطر الإيقاف زي HTML — كانت بتنتهي برابط من غير ما تقول إنه للإيقاف (التدقيق الشامل ١٣ نوفمبر ٢٠٢٦)
+    // النسخة النصية: سطر التفاصيل وسطر الإيقاف زي HTML — كانت بتنتهي برابط من غير ما تقول إنه للإيقاف (التدقيق الشامل ١٣ نوفمبر ٢٠٢٦).
+    // ومن الدفعة ٦ (١٤ ديسمبر ٢٠٢٦) من غير سطر المواعيد
     const text = String(out.mails[0].text);
-    assert(text.indexOf('يوصلك هذا الملخص') > -1, 'the plain text says when it comes');
+    assert(text.indexOf('يوصلك هذا الملخص') < 0 && html.indexOf('يوصلك هذا الملخص') < 0, 'no schedule sentence');
     assert(/عشان توقف الملخص والتنبيهات: إيقاف\nhttps?:\/\//.test(text), 'and names the stop link');
     const sumStop = text.split('\n').pop() as string;
     assertEquals(sumStop.indexOf('https://adscenter.online/stop?u=' + QA + '&s='), 0);
@@ -3564,6 +3567,66 @@ Deno.test('join: Google من غير Test users ولا «فعّلنا البري�
   assert(!/Test users|auth\/audience/.test(admin.html + admin.text), 'the owner is not asked to add test users');
   assertMatch(admin.html, /لا يحتاج إضافة/);
   assertMatch(admin.html, /Tester/, 'Meta still needs the tester invitation');
+});
+
+// الدفعة ٦ (١٤ ديسمبر ٢٠٢٦ — Live/audit/2026-12-14-texts-batch6.md، قرار صاحب المنتج «العملاء لهم الميزة وليس لهم الشرح»): العبارات الشارحة اللي
+// اتشالت من رسائل البريد متتردش، باللغتين. الفحص الأول على الكود من غير سطور التعليقات (التعليقات بتحكي التاريخ)، والتاني على رسايل حقيقية
+// للمنصات التلاتة: سبب التوقف ومدة الـ٦٠ يوم اتشالوا، والتاريخ وسطر الإجراء فاضلين
+Deno.test('الدفعة ٦: رسائل البريد من غير الشرح اللي اتشال، والتاريخ والإجراء فاضلين — باللغتين وللمنصات التلاتة', async () => {
+  const code = async (f: string) => (await repoText('supabase/functions/sync/' + f)).split(/\r?\n/).filter((l) => !/^\s*\/\//.test(l)).join('\n');
+  const BANNED: Record<string, string[]> = {
+    'runner.ts': ['ما توصلك رسالة ثانية', 'get another email about this alert', 'غالباً لأن', 'most likely because', 'ونجدد الصلاحية', 'renew the access automatically',
+      'تحددها بحوالي', 'about 60 days', 'نحتفظ بها ٦٠', 'keep it for 60 days', 'يوصلك هذا الملخص', 'You receive this'],
+    'digest.ts': ['وكلها بإعدادات التنبيهات', 'follows your own alert settings'],
+    'stores.ts': ['تظهر لك أول القائمة', 'first in your list']
+  };
+  for (const [f, list] of Object.entries(BANNED)) {
+    const src = await code(f);
+    for (const p of list) assert(src.indexOf(p) < 0, f + ': «' + p + '» is back');
+  }
+  const stop = 'https://adscenter.online/stop?u=x';
+  const restoreEngine = fakeEngine();   // التاريخ بيتكتب بمحرك الأداة (أسماء الشهور)
+  try {
+    for (const en of [false, true]) {
+      for (const p of ['meta', 'snapchat', 'google']) {
+        const c = String(connectionMail(p, 'A1', 'Store one', en, stop).text);
+        assertMatch(c, en ? /, so its summary and urgent alerts are paused\.\n\nTo restore them, open Ads Center \([^)\n]+\) and log in with [^\n]+ once\.\n\n/
+          : /، فتوقف الملخص والتنبيهات العاجلة له مؤقتاً\.\n\nعشان ترجّعها: افتح Ads Center \([^)\n]+\) وسجّل الدخول بحساب [^\n]+ مرة وحدة\.\n\n/, p + ' connection');
+        const x = String(expiryMail(p, 'A1', 'Store one', '2026-12-01T00:00:00Z', 'Asia/Kuwait', en, stop).text);
+        assertMatch(x, en ? /ends on [^\n(]+, and the summary and alerts stop after that\.\n\nTo renew it, just open [^\n]+ once — nothing else is needed\.\n\n/
+          : /تنتهي يوم [^\n(]+، وبعدها يتوقف الملخص والتنبيهات\.\n\nعشان تجددها يكفي تفتح [^\n]+ مرة وحدة، بدون أي إجراء ثاني\.\n\n/, p + ' expiry');
+        assert(!/60|٦٠/.test(x), p + ' expiry: no 60-day note: ' + x);
+      }
+    }
+  } finally { restoreEngine(); }
+});
+
+// الدفعة ٦: آخر الملخص والملخص الشهري = سطر التفاصيل وسطر الإيقاف بس، من غير جملة المواعيد — باللغتين، من الطابور زي الإرسال الحقيقي.
+// الملخص فاضل فيه مسار تعديل الحسابات والمواعيد بنفس صيغة باقي الرسائل. (أول اختبار بيبعت ملخص شهري: fakeQueueDb بقت بتحجز monthly_pending)
+Deno.test('الطابور — الملخص والشهري: آخرهم التفاصيل والإيقاف بس، من غير المواعيد — باللغتين', async () => {
+  const restoreEngine = fakeEngine();
+  try {
+    for (const lang of ['ar', 'en']) {
+      for (const kind of ['summary', 'monthly']) {
+        const key = kind === 'summary' ? QKEY : '2026-11', at = new Date().toISOString();
+        const pend: QRow = kind === 'summary' ? { summary_pending: key, summary_pending_at: at } : { monthly_pending: key, monthly_pending_at: at };
+        const st = { outbox: [{ ...qSum('snapchat', 'S1', 'Acct1', 'good'), kind, period: key }], accounts: [qAcct('snapchat', 'S1')],
+          digest: { ...pend, sending_until: null } as QRow };
+        const out = fakeQueueDb(st);
+        try {
+          assertEquals(await assemble([qUser({ lang, ...pend })], noEngine, { stop: {}, us: {} }), { [kind]: 1 });
+          const text = String(out.mails[0].text), html = String(out.mails[0].html);
+          assert(!/يوصلك هذا الملخص|You receive this/.test(text + html), lang + ' ' + kind + ': no schedule sentence');
+          const tail = lang === 'en'
+            ? (kind === 'monthly' ? /\nFull details are in Ads Center \([^)\n]+\)\.\n\nTo stop the summary and alerts: Stop\nhttps:\/\//
+              : /\nFull details are in Ads Center \([^)\n]+\); to add accounts or change the schedule open Ads Center, then "Settings", then "Automatic summary by email"\.\n\nTo stop the summary and alerts: Stop\nhttps:\/\//)
+            : (kind === 'monthly' ? /\nالتفاصيل الكاملة في Ads Center \([^)\n]+\)\.\n\nعشان توقف الملخص والتنبيهات: إيقاف\nhttps:\/\//
+              : /\nالتفاصيل الكاملة في Ads Center \([^)\n]+\)، وعشان تضيف حسابات أو تعدّل المواعيد: افتح Ads Center، وبعدها «الإعدادات»، وبعدها «الملخص التلقائي بالبريد»\.\n\nعشان توقف الملخص والتنبيهات: إيقاف\nhttps:\/\//);
+          assertMatch(text, tail, lang + ' ' + kind);
+        } finally { restoreFetch(); }
+      }
+    }
+  } finally { restoreEngine(); }
 });
 
 // تصحيح ١٣ ديسمبر ٢٠٢٦: نص الإعدادات كان بيقول «لحد ٢٠ حساباً من Meta و١٠ من Snapchat» والملخص بيقبل Google من ١٢ ديسمبر —
@@ -5545,6 +5608,8 @@ Deno.test('الملخص — رسائل التفعيل وتغيير البريد 
     assertEquals([on.subject, on.to], ['Automatic summary turned on', ['a@store.com']]);
     assert(String(on.html).indexOf('lang="en"') > -1 && String(on.html).indexOf('dir="ltr"') > -1, 'an English, left-to-right mail');
     assert(String(on.html).indexOf('Store one') > -1 && String(on.html).indexOf('/stop?u=' + A + '&') > -1, 'names the account, stop link for this user');
+    // الدفعة ٦ (١٤ ديسمبر ٢٠٢٦): من غير «It follows your own alert settings.» في آخر جملة التفعيل
+    assert(/whenever something urgent needs action\.\n/.test(String(on.text)) && (String(on.text) + String(on.html)).indexOf('alert settings') < 0, String(on.text));
     // تغيير البريد: إشعار للعنوان القديم الأول، وبعده التأكيد للجديد
     const before = store.mails.length;
     assertEquals((await call('digest.update', { email: 'new@store.com', lang: 'en' })).status, 200);
@@ -6567,14 +6632,14 @@ Deno.test('دعوة المتجر: الرابط هو الإثبات — حساب 
 Deno.test('رسالة الدعوة ورمزها: اسم المتجر والبريد مترمّزين، والدور باللغتين، والرمز ٤٣ حرف عشوائي وبصمته SHA-256', async () => {
   const ar = inviteMail('<b>متجر</b>', 'viewer', 'a&b@x.example', 'https://adscenter.online/invite?t=T', false);
   assert(ar.html.indexOf('<b>متجر</b>') < 0 && ar.html.indexOf('&lt;b&gt;متجر&lt;/b&gt;') > -1, 'the store name is escaped');
-  // باللهجة البيضاء من ٣٠ نوفمبر ٢٠٢٦ (المرحلة ٥ الدفعة ٢). ومن ٥ ديسمبر ٢٠٢٦ (ربط المتجر اتشال): الأرقام بصلاحية العضو نفسه على المنصة، وحسابات
-  // المتجر أول قايمته
+  // باللهجة البيضاء من ٣٠ نوفمبر ٢٠٢٦ (المرحلة ٥ الدفعة ٢). ومن ٥ ديسمبر ٢٠٢٦ (ربط المتجر اتشال): الأرقام بصلاحية العضو نفسه على المنصة.
+  // ومن الدفعة ٦ (١٤ ديسمبر ٢٠٢٦) من غير «وحسابات المتجر تظهر لك أول القائمة» (ترتيب القايمة شرح)، وجملة الدور فضلت زي ما هي
   assert(ar.html.indexOf('a&amp;b@x.example') > -1 && /بدور مشاهد/.test(ar.html) && /بدون ما تغيّر شيء/.test(ar.text), ar.text);
-  assert(/وتشوف أرقام إعلاناته بصلاحيتك أنت على المنصة: اربط في Ads Center حسابات المنصات اللي عندك صلاحية عليها، وحسابات المتجر تظهر لك أول القائمة/.test(ar.text) &&
+  assert(/وتشوف أرقام إعلاناته بصلاحيتك أنت على المنصة: اربط في Ads Center حسابات المنصات اللي عندك صلاحية عليها\.\n/.test(ar.text) && ar.text.indexOf('أول القائمة') < 0 &&
     ar.text.indexOf('المربوط فيها') < 0 && ar.text.indexOf('اربط في الأداة حسابات المنصات التي لديك') < 0, 'figures through the member\x27s own access: ' + ar.text);
   const en = inviteMail('Rose', 'manager', 'a@x.example', 'https://adscenter.online/invite?t=T&lang=en', true);
   assert(/as a manager/.test(en.text) && /manage its team/.test(en.text) && en.text.indexOf('https://adscenter.online/invite?t=T&lang=en') > -1, en.text);
-  assert(/through your own access on the platform: connect in Ads Center the platform accounts you have access to, and the store's accounts show first in your list/.test(en.text) &&
+  assert(/through your own access on the platform: connect in Ads Center the platform accounts you have access to\.\n/.test(en.text) && en.text.indexOf('first in your list') < 0 &&
     en.text.indexOf('connected to') < 0, en.text);
   const a = newInviteToken(), b = newInviteToken();
   assert(/^[A-Za-z0-9_-]{43}$/.test(a) && a !== b, a);

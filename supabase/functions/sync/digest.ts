@@ -270,17 +270,18 @@ function namesText(names: string[], en: boolean): string {
 }
 async function mailEnabled(user: string, names: string[], s: any): Promise<void> {
   const en = s.lang === 'en', stop = await stopUrl(user), tz = esc(s.timezone || '');
+  // الدفعة ٦ (١٤ ديسمبر ٢٠٢٦): من غير «وكلها بإعدادات التنبيهات…» — شرح، وسطر نطاق الإعدادات في Ads Center بيقول إن الملخص بيشتغل بيها
   const subject = en ? 'Automatic summary turned on' : 'فعّلنا الملخص التلقائي';
   const lines = en ? [
     'Hello,',
     'You will receive a performance summary for ' + namesText(names, true) + ' on ' + daysText(s.summary_days, 'en') + ' at ' + hourText(s.summary_hour, 'en') +
-      ' (' + tz + '), a summary of the previous month on the first Sunday of each month, plus an immediate alert whenever something urgent needs action. It follows your own alert settings.',
+      ' (' + tz + '), a summary of the previous month on the first Sunday of each month, plus an immediate alert whenever something urgent needs action.',
     'To add accounts, change the schedule or turn it off: open Ads Center, then "Settings", then "Automatic summary by email".',
     'If you did not ask for this, turn it off right away: <a href="' + stop + '">Stop the automatic summary</a>'
   ] : [
     'مرحباً،',
     'يوصلك ملخص أداء إعلانات ' + namesText(names, false) + ' ' + daysText(s.summary_days, 'ar') + ' الساعة ' + hourText(s.summary_hour, 'ar') +
-      ' (' + tz + ')، وملخص للشهر اللي قبله في أول أحد من كل شهر، مع تنبيه فوري كل ما ظهر أمر عاجل يحتاج تدخّلك، وكلها بإعدادات التنبيهات اللي تشوفها لكل حساب في Ads Center.',
+      ' (' + tz + ')، وملخص للشهر اللي قبله في أول أحد من كل شهر، مع تنبيه فوري كل ما ظهر أمر عاجل يحتاج تدخّلك.',
     'عشان تضيف حسابات أو تعدّل المواعيد أو توقفه: افتح Ads Center، وبعدها «الإعدادات»، وبعدها «الملخص التلقائي بالبريد».',
     'إذا ما طلبت هذا التفعيل، أوقفه فوراً من هذا الرابط: <a href="' + stop + '">إيقاف الملخص التلقائي</a>'
   ];

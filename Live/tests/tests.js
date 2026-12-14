@@ -6088,6 +6088,19 @@
         ok(html.indexOf('to the same summary ' + en) > -1, 'English guide: ' + en);
       });
     });
+    // الدفعة ٦ (١٤ ديسمبر ٢٠٢٦ — Live/audit/2026-12-14-texts-batch6.md): صفحة قبول الدعوة بتكرر جملة رسالة الدعوة (stores.ts inviteMail) —
+    // من غير «وحسابات المتجر تظهر لك أول القائمة» للدورين وباللغتين، وجملة الوصول فاضلة. وجملة «التنبيه العاجل يوصلك مرة…» اتنقلت من الرسالة
+    // العاجلة للدليل (الخطوة ٤ من «كيف يوصلني الملخص والتنبيهات على بريدي؟»)
+    testAsync('الدفعة ٦: صفحة قبول الدعوة من غير ترتيب القايمة، والدليل فيه مرات التنبيه العاجل — باللغتين', function () {
+      return Promise.all([getText('/invite.html'), getText('/help.html')]).then(function (pp) {
+        var inv = pp[0], help = pp[1];
+        ok(inv.indexOf('أول القائمة') < 0 && inv.indexOf('first in your list') < 0, 'no list-order note on the invite page');
+        eq((inv.match(/اربط في Ads Center حسابات المنصات اللي عندك صلاحية عليها\.<\/span>/g) || []).length, 2, 'AR: manager + viewer keep the access sentence');
+        eq((inv.match(/connect in Ads Center the platform accounts you have access to\.<\/span>/g) || []).length, 2, 'EN: manager + viewer keep the access sentence');
+        ok(help.indexOf('أو يصرف إعلان بدون طلبات. والتنبيه العاجل يوصلك مرة وحدة، ومعه تذكير واحد إذا استمر يومين، وملخصك يبيّن إذا انحلّ.</li>') > -1, 'AR help, step 4');
+        ok(help.indexOf('or an ad spending with no orders. Each urgent alert reaches you once, plus one reminder if it lasts two more days; your summary shows whether it was resolved.</li>') > -1, 'EN help, step 4');
+      });
+    });
     // الدفعة ٢ (٣٠ نوفمبر ٢٠٢٦ — Live/audit/2026-11-30-owner-texts-2-team.md): نصوص بقت غلط بعد المتجر — الإعدادات بتتحفظ للمتجر (settings.ts:
     // المالك والمدير بيغيّروا، والمشاهد بيشوف). ومن ٥ ديسمبر ٢٠٢٦ (ربط المتجر اتشال، و«كل حساب بمتجره» — Live/audit/2026-12-05-remove-store-link-plan.md):
     // الإعدادات لمتجر الحساب باسمه أو للمستخدم وحده، والعضو بيشوف الأرقام بصلاحيته هو على المنصة، ومفيش ملخص Google بالبريد بربط المتجر
