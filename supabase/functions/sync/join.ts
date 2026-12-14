@@ -244,11 +244,12 @@ export function activationMail(r: Req) {
   }
   // آخر خطوة: الملخص والتنبيهات على البريد (لحسابات Meta وSnapchat — digest.ts؛ Snapchat من ٣١ أكتوبر ٢٠٢٦). من غيرها العميل ميعرفش
   // اللي بيحصل غير لما يفتح الأداة
-  if (has('meta') || has('snapchat')) {
+  // تصحيح ١٤ ديسمبر ٢٠٢٦: الملخص بالبريد بيقبل Google Ads من ١٢ ديسمبر (digest.ts MAX_PER_PLATFORM)، وعميل Google لوحده كان مبيوصلوش الخطوة دي
+  if (has('meta') || has('snapchat') || has('google')) {
     lines.push(h(en ? 'Last step: get alerts by email' : 'الخطوة الأخيرة: التنبيهات على بريدك'));
     lines.push(en
-      ? 'Once your Meta or Snapchat account is connected, open "Settings" and the <strong>"Automatic summary by email"</strong> card, choose the days and time, then press "Turn on the automatic summary". From then on you\'ll get an immediate email if what brings you sales stops or an ad spends without orders, plus a summary of what you spent and what came back on the days you choose — without opening Ads Center.'
-      : 'بعد ما تربط حساب Meta أو Snapchat، افتح «الإعدادات» وبعدها بطاقة <strong>«الملخص التلقائي بالبريد»</strong>، واختر الأيام والساعة، وبعدها اضغط «تفعيل الملخص التلقائي». بعدها يوصلك بريد فوري إذا توقف اللي يجيب لك المبيعات أو صرف إعلان بدون طلبات، وملخص للي صرفته واللي رجع لك في الأيام اللي تختارها، بدون ما تفتح Ads Center.');
+      ? 'Once your Meta, Snapchat or Google Ads account is connected, open "Settings" and the <strong>"Automatic summary by email"</strong> card, choose the days and time, then press "Turn on the automatic summary". From then on you\'ll get an immediate email if what brings you sales stops or an ad spends without orders, plus a summary of what you spent and what came back on the days you choose — without opening Ads Center.'
+      : 'بعد ما تربط حساب Meta أو Snapchat أو Google Ads، افتح «الإعدادات» وبعدها بطاقة <strong>«الملخص التلقائي بالبريد»</strong>، واختر الأيام والساعة، وبعدها اضغط «تفعيل الملخص التلقائي». بعدها يوصلك بريد فوري إذا توقف اللي يجيب لك المبيعات أو صرف إعلان بدون طلبات، وملخص للي صرفته واللي رجع لك في الأيام اللي تختارها، بدون ما تفتح Ads Center.');
   }
   lines.push('<div style="margin:22px 0 14px;line-height:1.8">' + (en
     ? 'Every step is explained in the ' + link(SITE + '/help', 'getting-started guide') + '. Your password and sign-in code are typed only on the sign-in page at adscenter.online/login — we will never ask you for them by email or by phone.'

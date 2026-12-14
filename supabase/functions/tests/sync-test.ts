@@ -3540,10 +3540,12 @@ Deno.test('عدد الحسابات في عنوان البريد: «في حساب
     ['حسابين', 'حسابان', '2 accounts', '2 accounts']);
 });
 
+// تحديث ١٤ ديسمبر ٢٠٢٦: الملخص بالبريد بيقبل Google Ads من ١٢ ديسمبر، فخطوة «التنبيهات على بريدك» بقت لعميل Google لوحده كمان (كانت بتقول «Google
+// لوحده مالوش خطوة ملخص» — صح لحد ١٢ ديسمبر)، وجملتها بتذكر المنصات التلاتة
 // التدقيق الشامل ١٥ نوفمبر ٢٠٢٦ (٨٩–٩٠): تطبيق Google في الإنتاج من ٣١ أكتوبر وصاحب الأداة بطّل يضيف البريد في Test users — فالإشعار
 // مبيطلبش الخطوة دي، ورسالة التفعيل متقولش «فعّلنا البريد». والملخص بالبريد لـ Snapchat كمان من ٣١ أكتوبر، فخطوة «التنبيهات على بريدك»
 // بتظهر لعميل Snapchat لوحده
-Deno.test('join: Google من غير Test users ولا «فعّلنا البريد»، وخطوة الملخص بالبريد لعميل Meta أو Snapchat', async () => {
+Deno.test('join: Google من غير Test users ولا «فعّلنا البريد»، وخطوة الملخص بالبريد لعميل Meta أو Snapchat أو Google', async () => {
   const base = { id: '0b8f6a2e-1c3d-4e5f-8a9b-0c1d2e3f4a5b', email: 'a@example.com', role: 'buyer', name: 'A', business: 'B', store_url: 'https://shop.example',
     country: 'EG', fb_profile: null, google_email: 'g@example.com', snap_email: null, whatsapp: null, status: 'new', submissions: 1, activated_at: null,
     created_at: '2026-11-15T00:00:00Z', updated_at: '2026-11-15T00:00:00Z' };
@@ -3551,11 +3553,12 @@ Deno.test('join: Google من غير Test users ولا «فعّلنا البري�
     const g = activationMail({ ...base, lang, platforms: ['google'] } as any);
     assert(!/فعّلنا البريد|activated <strong>[^<]*@|g@example\.com/.test(g.html + g.text), lang + ': no "we activated your email", and the Google email is not quoted');
     assertMatch(g.html, lang === 'en' ? /the email you use to sign in to Google Ads/ : /البريد اللي تدخل به على Google Ads/);
-    assert(!/Automatic summary by email|الملخص التلقائي بالبريد/.test(g.html), lang + ': Google alone has no email-summary step');
-    for (const p of ['snapchat', 'meta']) {
+    for (const p of ['snapchat', 'meta', 'google']) {
       const s = activationMail({ ...base, lang, platforms: [p] } as any);
-      assertMatch(s.html, lang === 'en' ? /Once your Meta or Snapchat account is connected/ : /بعد ما تربط حساب Meta أو Snapchat/, lang + ' ' + p + ': the email-summary step');
+      assertMatch(s.html, lang === 'en' ? /Once your Meta, Snapchat or Google Ads account is connected/ : /بعد ما تربط حساب Meta أو Snapchat أو Google Ads،/, lang + ' ' + p + ': the email-summary step');
     }
+    // TikTok لوحده (مش متاح لسه): مفيش خطوة ملخص
+    assert(!/Automatic summary by email|الملخص التلقائي بالبريد/.test(activationMail({ ...base, lang, platforms: ['tiktok'] } as any).html), lang + ': TikTok alone has no email-summary step');
   }
   const admin = await adminMail({ ...base, lang: 'ar', platforms: ['meta', 'google'], fb_profile: 'https://facebook.com/x' } as any, false);
   assert(!/Test users|auth\/audience/.test(admin.html + admin.text), 'the owner is not asked to add test users');

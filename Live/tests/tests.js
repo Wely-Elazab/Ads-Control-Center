@@ -6077,6 +6077,17 @@
         ok(help.indexOf('البريد الإلكتروني الذي تدخل به إلى Google Ads') === -1, 'the guide no longer lists the removed Google Ads email');
       });
     });
+    // تصحيح ١٤ ديسمبر ٢٠٢٦: الدليل كان بيقول «لحد ٢٠ حساباً من Meta و١٠ من Snapchat» والملخص بيقبل Google Ads من ١٢ ديسمبر — حدود الدليل = نص
+    // الإعدادات بالظبط (واختبار الخادم بيربط نص الإعدادات بـ MAX_PER_PLATFORM في digest.ts)، باللغتين
+    testAsync('حدود الملخص بالبريد في الدليل = نص الإعدادات (اللي بيطابق حدود الخادم) — باللغتين', function () {
+      return getText('/help.html').then(function (html) {
+        var lim = function (lang) { return withLang(lang, function () { return (t('set.page.digestFor').match(/\((?:لحد|up to)[^)]*\)/) || [''])[0]; }); };
+        var ar = lim('ar'), en = lim('en');
+        ok(/Google Ads/.test(ar) && /Google Ads/.test(en), ar + ' | ' + en);
+        ok(html.indexOf('لنفس الملخص ' + ar) > -1, 'Arabic guide: ' + ar);
+        ok(html.indexOf('to the same summary ' + en) > -1, 'English guide: ' + en);
+      });
+    });
     // الدفعة ٢ (٣٠ نوفمبر ٢٠٢٦ — Live/audit/2026-11-30-owner-texts-2-team.md): نصوص بقت غلط بعد المتجر — الإعدادات بتتحفظ للمتجر (settings.ts:
     // المالك والمدير بيغيّروا، والمشاهد بيشوف). ومن ٥ ديسمبر ٢٠٢٦ (ربط المتجر اتشال، و«كل حساب بمتجره» — Live/audit/2026-12-05-remove-store-link-plan.md):
     // الإعدادات لمتجر الحساب باسمه أو للمستخدم وحده، والعضو بيشوف الأرقام بصلاحيته هو على المنصة، ومفيش ملخص Google بالبريد بربط المتجر
