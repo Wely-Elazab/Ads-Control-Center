@@ -6101,6 +6101,49 @@
     // الدفعة ٦ (١٤ ديسمبر ٢٠٢٦ — Live/audit/2026-12-14-texts-batch6.md): صفحة قبول الدعوة بتكرر جملة رسالة الدعوة (stores.ts inviteMail) —
     // من غير «وحسابات المتجر تظهر لك أول القائمة» للدورين وباللغتين، وجملة الوصول فاضلة. وجملة «التنبيه العاجل يوصلك مرة…» اتنقلت من الرسالة
     // العاجلة للدليل (الخطوة ٤ من «كيف يوصلني الملخص والتنبيهات على بريدي؟»)
+    // الدفعة ٧ (١٤ ديسمبر ٢٠٢٦ — Live/audit/2026-12-14-texts-batch7.md): الدليل بقى مكان الشرح اللي اتشال من الواجهة والبريد — سؤال الفريق
+    // بأسماء Ads Center نفسها (team.title وacct.storeMark)، و«كيف نحسب التنبيهات؟» ٨ نقاط فيها «لم يُحكم بعد» (health.pending) وتكلفة الطلب
+    // المستهدفة (alerts.js targetOne = متوسط قيمة الطلب ÷ العائد المستهدف)، وجمع العملات زي جدول DX.pegRate، وPerformance Max حملة وحدة.
+    // وبطاقة الملخص التلقائي من غير «وكلها بإعدادات التنبيهات…»، والخطوة ٢ بالإنجليزي بقت زي العربي
+    testAsync('الدفعة ٧: الدليل فيه الفريق و«لم يُحكم بعد» وتكلفة الطلب المستهدفة وجمع العملات وPerformance Max — بأسماء Ads Center وباللغتين', function () {
+      return getText('/help.html').then(function (html) {
+        var doc = parse(html), txt = function (el) { return el ? el.textContent.replace(/\s+/g, ' ').trim() : ''; };
+        var after = function (id) { var out = [], n = doc.getElementById(id).nextElementSibling; while (n && n.tagName !== 'H3') { out.push(n); n = n.nextElementSibling; } return out; };
+        var lang = function (els, l) { return txt(els.filter(function (e) { return e.className === 'only-' + l; })[0]); };
+        // الفريق: نفس الأسماء اللي في Ads Center
+        var tAr = lang(after('team'), 'ar'), tEn = lang(after('team'), 'en');
+        withLang('ar', function () { ok(tAr.indexOf('«' + t('team.title') + '»') > -1 && tAr.indexOf('«' + t('acct.storeMark') + '»') > -1, 'AR team: labels as in Ads Center'); });
+        withLang('en', function () { ok(tEn.indexOf('"' + t('team.title') + '"') > -1 && tEn.indexOf('"' + t('acct.storeMark') + '"') > -1, 'EN team: labels as in Ads Center'); });
+        ok(tAr.indexOf('بصلاحيته هو على المنصة') > -1 && tEn.indexOf('through their own access on the platform') > -1, 'team: each member through their own access');
+        // التنبيهات: نقاط بدل فقرة، والجمل القديمة كلها فاضلة
+        var al = after('alerts').filter(function (e) { return e.tagName === 'UL'; });
+        eq(al.map(function (u) { return [u.className, u.querySelectorAll('li').length]; }), [['only-ar', 8], ['only-en', 8]]);
+        var aAr = txt(al[0]), aEn = txt(al[1]);
+        withLang('ar', function () { ok(aAr.indexOf('«' + t('health.pending') + '» يعني إن الأرقام ما تكفي للحكم بعد') > -1, 'AR: not judged yet'); });
+        withLang('en', function () { ok(aEn.indexOf('"' + t('health.pending') + '" means the figures aren\'t enough to judge yet') > -1, 'EN: not judged yet'); });
+        ok(aAr.indexOf('تكلفة الطلب المستهدفة = متوسط قيمة الطلب في حسابك آخر ٧ أيام ÷ العائد المستهدف') > -1 &&
+          aAr.indexOf('متوسط الطلب ٢٠٠ ر.س والعائد المستهدف ×٤، فتكلفة الطلب المستهدفة ٥٠ ر.س') > -1, 'AR: target cost per order');
+        ok(aEn.indexOf('Target cost per order = your account\'s average order value over the last 7 days ÷ your target return') > -1 &&
+          aEn.indexOf('with an average order of SAR 200 and a ×4 target, the target cost per order is SAR 50') > -1, 'EN: target cost per order');
+        ok(aAr.indexOf('وحدودك أنت تحدد مستوى التنبيه') > -1 && aAr.indexOf('فنحفظ إعداداته لك أنت بس') > -1 && aAr.indexOf('و«أمس» يعني آخر يوم مكتمل') > -1 &&
+          aEn.indexOf('Your own limits decide the alert level') > -1 && aEn.indexOf('keeps its settings for you alone') > -1, 'the old sentences are still there');
+        // جمع العملات: نفس جدول الكود
+        var sAr = lang(after('summary'), 'ar'), sEn = lang(after('summary'), 'en');
+        ok(sAr.indexOf('بسعر الربط الرسمي بالدولار (مثل الريال السعودي والدرهم الإماراتي)') > -1 && sAr.indexOf('مثل الدينار الكويتي والجنيه المصري، فتشوف كل منصة منها لوحدها') > -1, 'AR: currencies');
+        ok(sEn.indexOf('official US-dollar peg rate (such as the Saudi riyal and the UAE dirham)') > -1 && sEn.indexOf('such as the Kuwaiti dinar and the Egyptian pound, are shown one platform at a time') > -1, 'EN: currencies');
+        ok(DX.pegRate('SAR', 'USD') > 0 && DX.pegRate('AED', 'USD') > 0 && DX.pegRate('KWD', 'USD') === null && DX.pegRate('EGP', 'USD') === null, 'the help matches the peg table');
+        // Performance Max
+        ok(html.indexOf('وحملات Performance Max في Google تظهر كحملة وحدة، لأن Google ما يعرض نتائج إعلاناتها منفصلة.</p>') > -1 &&
+          html.indexOf('Google\'s Performance Max campaigns show as one campaign, because Google doesn\'t report their ads\' results separately.</p>') > -1, 'PMax');
+        // التنظيف
+        ok(html.indexOf('ومتاح لحسابات') < 0 && html.indexOf('available for Meta, Snapchat') < 0, 'no repeated "available for" sentence');
+        ok(html.indexOf('uses your own alert settings') < 0 && html.indexOf('uses the alert settings you see for each account') > -1, 'EN step 2 = AR step 2');
+        // بطاقة الملخص التلقائي
+        withLang('ar', function () { var x = t('dx.auto.intro', { name: 'X' }); ok(x.indexOf('إعدادات التنبيهات') < 0 && /يحتاج تصرّف\.$/.test(x), 'AR intro: ' + x); });
+        withLang('en', function () { var x = t('dx.auto.intro', { name: 'X' }); ok(x.indexOf('alert settings') < 0 && /needs action\.$/.test(x), 'EN intro: ' + x); });
+      });
+    });
+
     testAsync('الدفعة ٦: صفحة قبول الدعوة من غير ترتيب القايمة، والدليل فيه مرات التنبيه العاجل — باللغتين', function () {
       return Promise.all([getText('/invite.html'), getText('/help.html')]).then(function (pp) {
         var inv = pp[0], help = pp[1];
@@ -6154,8 +6197,8 @@
         ok(help.indexOf('لمسؤول الإعلانات') < 0 && help.indexOf('ولا يراها غيرك') < 0 && help.indexOf('وما يشوفها غيرك') < 0 && help.indexOf('ونحفظ الإعدادات للمتجر') > -1 &&
           help.indexOf('فنحفظ إعداداته لك أنت بس') > -1, 'help: the store\'s settings, and an account outside your stores');
         // Google في البريد بصلاحية المستخدم نفسه من ١٢ ديسمبر ٢٠٢٦ (زي Snapchat) — مش بربط المتجر
-        ok(help.indexOf('بعد ربط المتجر به') < 0 && help.indexOf('once the store is connected') < 0 && help.indexOf('ومتاح لحسابات Meta وSnapchat وGoogle Ads.') > -1 &&
-          help.indexOf('available for Meta, Snapchat and Google Ads accounts.') > -1, 'help: Google email with your own access, not through a store connection');
+        ok(help.indexOf('بعد ربط المتجر به') < 0 && help.indexOf('once the store is connected') < 0 && help.indexOf('ويبدأ بالحساب المفتوح من Meta أو Snapchat أو Google Ads') > -1 &&
+          help.indexOf('starts with the Meta, Snapchat or Google Ads account that\'s open') > -1, 'help: Google email with your own access, not through a store connection');
         ok(help.indexOf('summary, email and schedule') > -1, 'help: each teammate has their own schedule (the settings follow the account)');
         ok(terms.indexOf('ربط المتجر') < 0 && terms.indexOf('store\'s connection') < 0, 'terms: no store connection');
         ok(home.indexOf('بدون ما يحتاجون صلاحية') < 0 && home.indexOf('no platform access needed') < 0 && home.indexOf('اربط متجرك بكل منصة') < 0 &&

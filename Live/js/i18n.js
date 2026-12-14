@@ -1703,7 +1703,9 @@
       'dx.fb.notePh': 'اكتب باختصار اللي صار (اختياري)',
       'dx.fb.hint': 'توضيحك يساعد Ads Center يشخّص إعلاناتك القادمة بدقة أكبر.',
       'dx.auto.title': 'الملخص التلقائي بالبريد',
-      'dx.auto.intro': 'يوصلك ملخص أداء حساب {name}، وتقدر تضيف له حسابات ثانية بعدين، في الأيام والساعة اللي تختارها، وملخص للشهر اللي فات في أول أحد من كل شهر، مع تنبيه فوري لما يظهر أمر عاجل يحتاج تصرّف، وكلها بإعدادات التنبيهات الخاصة فيك.',
+      // الدفعة ٧ (١٤ ديسمبر ٢٠٢٦): من غير «وكلها بإعدادات التنبيهات الخاصة فيك» — نفس اللي اتشال من رسالة «فعّلنا الملخص» في الدفعة ٦،
+      // و«الخاصة فيك» مش دقيقة للعضو (إعدادات حساب المتجر للمتجر). الدليل (#email الخطوة ٢) بيقول «بإعدادات التنبيهات اللي تشوفها لكل حساب»
+      'dx.auto.intro': 'يوصلك ملخص أداء حساب {name}، وتقدر تضيف له حسابات ثانية بعدين، في الأيام والساعة اللي تختارها، وملخص للشهر اللي فات في أول أحد من كل شهر، مع تنبيه فوري لما يظهر أمر عاجل يحتاج تصرّف.',
       'dx.auto.email': 'البريد الذي يصل إليه الملخص',
       'dx.auto.days': 'أيام الملخص (يومين على الأقل)',
       'dx.auto.hour': 'الساعة',
@@ -3332,7 +3334,7 @@
       'dx.fb.notePh': 'Briefly describe what happened (optional)',
       'dx.fb.hint': 'Your explanation helps Ads Center diagnose your future ads more accurately.',
       'dx.auto.title': 'Automatic summary by email',
-      'dx.auto.intro': 'Get a performance summary for {name} (you can add more accounts later) on the days and time you choose, a summary of the previous month on the first Sunday of each month, plus an immediate alert whenever something urgent needs action, all using your own alert settings.',
+      'dx.auto.intro': 'Get a performance summary for {name} (you can add more accounts later) on the days and time you choose, a summary of the previous month on the first Sunday of each month, plus an immediate alert whenever something urgent needs action.',
       'dx.auto.email': 'Email to receive the summary',
       'dx.auto.days': 'Summary days (at least two)',
       'dx.auto.hour': 'Time',
