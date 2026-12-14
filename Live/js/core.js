@@ -706,6 +706,8 @@
     loadingPlatforms[platform] = !!on;
     numbersPending[platform] = !!on && !(opts && opts.bg);
     if (typeof renderPageLock === 'function') setTimeout(renderPageLock, 0);   // بعد setStatus تحت (نصها بيظهر جوه القفل)
+    // «حسابات المتجر» في الإعدادات (ui.js) بتقول «نحمّل…» والمنصة بتتحمّل: لما التحميل يبدأ أو يخلص (نجح أو فشل) بتترسم تاني لو اتغيّرت
+    if (typeof refreshStoreAccounts === 'function') setTimeout(refreshStoreAccounts, 0);
     document.body.classList.toggle('is-loading', anyLoading());
     cardGrid.setAttribute('aria-busy', anyLoading() ? 'true' : 'false');
     if (text) setStatus(text, opts);

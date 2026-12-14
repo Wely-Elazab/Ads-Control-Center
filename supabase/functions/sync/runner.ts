@@ -104,8 +104,18 @@ function installShims() {
 // الوقت هو اللي بيحدّد عندنا مش العدد). regainMin = دقايق الحجب لو اتحجبنا. أرقام استهلاك بس — من غير أي بيانات حساب
 // appPct = حد التطبيق كله (App-Level — توثيق Meta: «When your app is rate limited, all calls for the app are limited»): مشترك بين
 // كل الحسابات والمستخدمين والأداة نفسها، فالمُشغّل بيوقف حسابات Meta في التشغيل لما يقرب منه (META_APP_STOP_PCT — ٣١ أكتوبر)
-export type MetaUsage = { tier: string | null; accPct: number; bucPct: number; appPct: number; regainMin: number; calls: number };
-export function freshUsage(): MetaUsage { return { tier: null, accPct: 0, bucPct: 0, appPct: 0, regainMin: 0, calls: 0 }; }
+// errs = أرقام أخطاء Meta في الطلبات (١٤ ديسمبر ٢٠٢٦: ٥ جولات «meta-retry» ورا بعض والسجل مكانش فيه السبب): الكود والكود الفرعي بس
+// (أرقام من توثيق Meta)، وtimeout/net لو الطلب موصلش — من غير الرسالة ولا fbtrace_id ولا أي بيانات حساب
+export type MetaUsage = { tier: string | null; accPct: number; bucPct: number; appPct: number; regainMin: number; calls: number; errs: Record<string, number> };
+export function freshUsage(): MetaUsage { return { tier: null, accPct: 0, bucPct: 0, appPct: 0, regainMin: 0, calls: 0, errs: {} }; }
+// مفتاح الخطأ من رد Meta: «17» أو «80004/2446079» (الكود/الفرعي)، وخطأ من غير كود = «http<الحالة>». رد من غير خطأ = null
+export function metaErrKey(j: any, status: number): string | null {
+  if (!j || typeof j !== 'object' || !j.error) return null;
+  const code = Number(j.error.code), sub = Number(j.error.error_subcode);
+  if (!(code > 0)) return 'http' + (Number(status) || 0);
+  return String(code) + (sub > 0 ? '/' + sub : '');
+}
+export function countErr(u: MetaUsage, key: string | null): void { if (key) u.errs[key] = (u.errs[key] || 0) + 1; }
 export function readUsage(h: Headers, u: MetaUsage): MetaUsage {
   const parse = (s: string | null): any => { try { return s ? JSON.parse(s) : null; } catch (_) { return null; } };
   u.calls++;
@@ -128,13 +138,14 @@ export function readUsage(h: Headers, u: MetaUsage): MetaUsage {
   if (app && typeof app === 'object') u.appPct = Math.max(u.appPct, Number(app.call_count) || 0, Number(app.total_cputime) || 0, Number(app.total_time) || 0);
   return u;
 }
-function mergeUsage(into: MetaUsage, u: MetaUsage): void {
+export function mergeUsage(into: MetaUsage, u: MetaUsage): void {
   into.tier = into.tier || u.tier;
   into.accPct = Math.max(into.accPct, u.accPct);
   into.bucPct = Math.max(into.bucPct, u.bucPct);
   into.appPct = Math.max(into.appPct, u.appPct);
   into.regainMin = Math.max(into.regainMin, u.regainMin);
   into.calls += u.calls;
+  Object.keys(u.errs).forEach((k) => { into.errs[k] = (into.errs[k] || 0) + u.errs[k]; });
 }
 let usage = freshUsage();      // الحساب اللي بنفحصه دلوقتي
 let runUsage = freshUsage();   // التشغيل كله (بيطلع في سطر «runner» في السجل)
@@ -170,9 +181,18 @@ async function graph(path: string, method: string, params: Record<string, unknow
   Object.keys(params).forEach((k) => put(k, params[k]));
   put('access_token', metaToken);
   const signal = AbortSignal.timeout(callTimeout(runDeadline, Date.now()));
-  const r = await fetch(url, method === 'GET' ? { signal } : { method, body: form, signal });
+  let r: Response;
+  try {
+    r = await fetch(url, method === 'GET' ? { signal } : { method, body: form, signal });
+  } catch (e) {
+    // الطلب موصلش: مهلة الـ ٤٠ ثانية خلصت (TimeoutError) أو الشبكة
+    countErr(usage, (e as { name?: unknown } | null)?.name === 'TimeoutError' ? 'timeout' : 'net');
+    throw e;
+  }
   readUsage(r.headers, usage);
-  return await r.json().catch(() => ({ error: { message: 'http ' + r.status } }));
+  const j = await r.json().catch(() => ({ error: { message: 'http ' + r.status } }));
+  countErr(usage, metaErrKey(j, r.status));
+  return j;
 }
 
 // حساب واحد في المرة: المفتاح ولغة النصوص متغيرات عامة في المحرك، فطلبين في نفس الوقت كانوا هيتلخبطوا

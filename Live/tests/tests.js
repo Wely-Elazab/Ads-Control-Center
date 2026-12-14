@@ -3037,6 +3037,39 @@
       // ٣ مفاتيح بقت زي غيرها بالظبط بعد الاختصار فاتشالت، والكود بيستعمل الباقي (Meta وسناب شات نفس الجملة)
       ['al.platViewStore', 'basis.relearnShare', 'al.topStopped.dResMix'].forEach(function (k) { eq(I18N.allKeys().indexOf(k), -1, k); });
     });
+    // الدفعة ٥ (١٤ ديسمبر ٢٠٢٦ — Live/audit/2026-12-13-texts-batch5.md): الإعدادات والفريق ورسائل الدخول بسطر يقول الخانة بتعمل إيه — من غير
+    // طريقة الحساب ولا «لأن…» ولا وصف شكل الصفحة. كل مفتاح وعباراته القديمة الممنوعة، عربي وإنجليزي
+    test('الدفعة ٥: نصوص الإعدادات والفريق ورسائل الدخول من غير شرح الآلية ولا «لأن…» — باللغتين', function () {
+      var OLD = {
+        'settings.sub': [/تنقاس بأداء|حجم ميزانية/, /measured against|any budget/],
+        'settings.scope.acctNote': [/ولكل حساب إعداداته|ونحفظها لمتجر|فريقه كله/, /every account has its own|saved to the|whole team/],
+        'settings.scope.acctNoteMe': [/ولكل حساب إعداداته|ما يتبع أي متجر|أنت بس/, /every account has its own|isn't one of your stores|alone/],
+        'set.page.currencyText': [/سعر الربط الرسمي|كما في منصته/, /peg|as on its platform/],
+        'settings.cost.help': [/أساس «عاجل»|وقبل هذا/, /basis of urgent|Before that/],
+        'settings.cost.campsHelp': [/باهت|اللي فوق/, /faded|above/],
+        'settings.cost.odd': [/سعر ربط|\{cur\}/, /peg|\{cur\}/],
+        'set.learningDays.help': [/تحتاج بضعة أيام|خلالها/, /need a few days|during that time/],
+        'set.minSpendShare.help': [/للعلم|عليها ملاحظات/, /FYI|with notes/],
+        'set.cprWarnMultiple.help': [/الحملة غالباً|منتج أو سوق|بأقصى تكلفة|ما كفت/, /usually one product|product or market|highest cost you set|enough data/],
+        'set.lowDeliveryRatio.help': [/إلا إذا/, /unless/],
+        'set.spikeMultiple.help': [/بشرط|بمتوسط باقي/, /provided|average of your other/],
+        'set.frequencyHigh.help': [/نذكره|للعلم/, /mentioned|FYI/],
+        'set.accountDropRatio.help': [/نفسّر|ونستخدمه/, /explain|Also used/],
+        'team.invite.help': [/بدون ما يغيّر|أول القائمة/, /without changing|first in their list/],
+        'team.accounts.help': [/أول القائمة|بعلامة/, /shows first|marked/],
+        's.metaSdkBlocked': [/مكتبة|غالباً بسبب/, /library|usually because/],
+        's.googleSdkBlocked': [/مكتبة|غالباً بسبب/, /library|usually because/]
+      };
+      var bad = [];
+      Object.keys(OLD).forEach(function (k) {
+        withLang('ar', function () { var s = t(k); if (s === k || OLD[k][0].test(s) || /لأن/.test(s)) bad.push('ar ' + k + ': ' + s); });
+        withLang('en', function () { var s = t(k); if (s === k || OLD[k][1].test(s) || /\bbecause\b|\bsince\b/i.test(s)) bad.push('en ' + k + ': ' + s); });
+      });
+      eq([Object.keys(OLD).length, bad], [18, []]);
+      // الخانة الوحيدة اللي بتقول إمتى التنبيه يبقى «عاجل» (الشرح اتشال من التنبيهات نفسها في الدفعة ٤): اتختصرت ومتشالتش
+      withLang('ar', function () { ok(/يصير التنبيه «عاجل» لما يصرف الإعلان ضعف هذا الحد/.test(t('settings.cost.help')) && /وبدون حد يبقى «مهم»/.test(t('settings.cost.help')), t('settings.cost.help')); });
+      withLang('en', function () { ok(/becomes urgent once the ad has spent twice this limit/.test(t('settings.cost.help')) && /Without a limit it stays important/.test(t('settings.cost.help')), t('settings.cost.help')); });
+    });
     // المرحلة ٥ ق٧: مصدرا حالة المجموعة الإعلانية فشلوا — التنبيه ميقولش إن العيب في الإعلان وهو ممكن يكون إعداد في المجموعة
     test('ق٧: حالة المجموعة غير مقروءة = تنبيه التوصيل بيقول إن السبب قد يكون من المجموعة', function () {
       var mk = function (p) { return engine(baseAccount().concat([ad('w', { daily: [50, 50, 50, 50, 50, 0, 0], res: steady(2), partial: p })])); };
@@ -6050,18 +6083,18 @@
     testAsync('الفريق والإعدادات: الإعدادات لمتجر الحساب باسمه أو لك وحدك، والعضو بصلاحيته على المنصة، ومفيش وعود بربط المتجر — في الأداة والدعوة والدليل والشروط والصفحة الرئيسية', function () {
       withLang('ar', function () {
         var note = t('settings.scope.acctNote', { account: 'A', platform: 'Meta', store: 'متجر أ' });
-        ok(note.indexOf('ونحفظها لمتجر «متجر أ»') > -1 && note.indexOf('لحسابك في الأداة') < 0, 'saved to the account\'s store, by name');
+        ok(note.indexOf('ويشتغل بها فريق «متجر أ»') > -1 && note.indexOf('لحسابك في الأداة') < 0, 'saved to the account\'s store, by name');
         ok(/المالك والمدير يغيّرونها/.test(note), 'who changes them');
-        ok(/فنحفظها لك أنت بس/.test(t('settings.scope.acctNoteMe', { account: 'A', platform: 'Meta' })) && /إعداداتك السابقة/.test(t('settings.scope.startMe')), 'an account outside your stores: yours alone');
+        ok(/^هذه الإعدادات لحساب A في Meta بس\. نحفظها لك على أي جهاز/.test(t('settings.scope.acctNoteMe', { account: 'A', platform: 'Meta' })) && /إعداداتك السابقة/.test(t('settings.scope.startMe')), 'an account outside your stores: yours alone');
         ok(t('settings.advanced').indexOf('مسؤول الإعلانات') < 0, 'the advanced button is for everyone');
         ok(/بصلاحيته هو على المنصة/.test(t('team.invite.help')) && t('team.invite.help').indexOf('المربوط') < 0, 'figures through the member\'s own access (tool)');
-        ok(t('team.accounts.help').indexOf('على هذه الحسابات بس') < 0 && /أول القائمة/.test(t('team.accounts.help')), 'the store accounts come first, not only');
+        ok(t('team.accounts.help').indexOf('على هذه الحسابات بس') < 0 && /واحدة لك ولفريقك/.test(t('team.accounts.help')), 'not «only these accounts»: one set of settings for you and the team');
         ok(/ألغها من المنصة نفسها/.test(t('team.removed')), 'a removed member: platform access ends on the platform');
         ok(t('hero.pilot').indexOf('لعملاء') < 0 && /لأصحاب المتاجر/.test(t('hero.pilot')), 'pilot note for store owners');
       });
       withLang('en', function () {
-        ok(/saved to the "S" store/.test(t('settings.scope.acctNote', { account: 'A', platform: 'Meta', store: 'S' })) && !/ad manager/.test(t('settings.advanced')), 'English too');
-        ok(/for you alone/.test(t('settings.scope.acctNoteMe', { account: 'A', platform: 'Meta' })) && t('team.invite.help').indexOf('connected to') < 0, 'English: yours alone, no store connection');
+        ok(/the "S" team and the email summary/.test(t('settings.scope.acctNote', { account: 'A', platform: 'Meta', store: 'S' })) && !/ad manager/.test(t('settings.advanced')), 'English too');
+        ok(/We keep them for you on any device/.test(t('settings.scope.acctNoteMe', { account: 'A', platform: 'Meta' })) && t('team.invite.help').indexOf('connected to') < 0, 'English: yours alone, no store connection');
       });
       return Promise.all(['/invite.html', '/help.html', '/terms.html', '/home.html', '/privacy.html', '/data-deletion.html'].map(getText)).then(function (pages) {
         var strip = function (html) { return parse(html.replace(/<!--[\s\S]*?-->/g, '')).body.textContent.replace(/\s+/g, ' '); };
@@ -17518,14 +17551,14 @@
         return tick().then(tick).then(function () {
           openAlertSettings();
           tabBtn('meta:act_1').click();
-          ok(settingsForm.textContent.indexOf('ونحفظها لمتجر «متجر أ»') > -1 && !settingsForm.querySelector('[data-settings-readonly]') && !inp('roasTarget').disabled, 'the open store, by name; editable for its owner');
+          ok(settingsForm.textContent.indexOf('ويشتغل بها فريق «متجر أ»') > -1 && !settingsForm.querySelector('[data-settings-readonly]') && !inp('roasTarget').disabled, 'the open store, by name; editable for its owner');
           type('roasTarget', '4');
           tabBtn('google:111').click();
-          ok(settingsForm.textContent.indexOf('فنحفظها لك أنت بس') > -1 && !inp('roasTarget').disabled, 'an account outside your stores: yours alone, editable');
+          ok(settingsForm.textContent.indexOf('نحفظها لك على أي جهاز') > -1 && !inp('roasTarget').disabled, 'an account outside your stores: yours alone, editable');
           eq(inp('roasTarget').value, '7', 'its starting value is your own');
           type('roasTarget', '6');
           tabBtn('snapchat:sn2').click();
-          ok(!!settingsForm.querySelector('[data-settings-readonly]') && inp('roasTarget').disabled && settingsForm.textContent.indexOf('ونحفظها لمتجر «متجر ب»') > -1, 'a store you only view: read only, by name');
+          ok(!!settingsForm.querySelector('[data-settings-readonly]') && inp('roasTarget').disabled && settingsForm.textContent.indexOf('ويشتغل بها فريق «متجر ب»') > -1, 'a store you only view: read only, by name');
           eq(inp('roasTarget').value, '5', 'that store\'s numbers');
           ok(!settingsSaveBtn.disabled, '«Save» still works: the other tabs have changes');
           settingsSaveBtn.click();
@@ -17679,6 +17712,47 @@
       }).then(restore, function (e) { restore(); throw e; });
     });
 
+    // تاب جديد (اتشاف حياً ١٤ ديسمبر ٢٠٢٦): المنصة لسه بتتحمّل (تجديد الربط) وقائمتها موصلتش — «حسابات المتجر» كانت بتقول للمالك «اربطها من
+    // «حساباتك»» وللعضو «ما عندك صلاحية» وهي مربوطة. دلوقتي «نحمّل الحسابات الإعلانية…»، ولما التحميل يخلص بتترسم تاني لوحدها (setLoading)
+    testAsync('«حسابات المتجر» والمنصة بتتحمّل: «نحمّل…» مش «اربطها» ولا «ما عندك صلاحية»، وبعد التحميل القائمة أو «اربطها» — للمالك والعضو', function () {
+      var restore = keepAccounts();
+      ['meta', 'google', 'snapchat', 'tiktok'].forEach(function (p) { delete platformOptions[p]; delete activeSources[p]; });
+      var row = function (p) {
+        var li = Array.prototype.filter.call(team().querySelectorAll('.team-acct'), function (x) { return x.querySelector('.team-acct-plat').textContent === PLATFORM_NAMES[p]; })[0];
+        return li ? li.textContent : '';
+      };
+      var wait = t('s.metaAccountsLoading');
+      var done = function () { ['meta', 'google', 'snapchat'].forEach(function (p) { setLoading(p, false); }); restore(); };
+      return withStores({ 'usettings.get': { settings: { all: {} } } }, function () {
+        storeList = [{ id: S1, name: 'متجر أ', role: 'owner', accounts: { meta: 'act_1', snapchat: 'sn9' } }]; activeStore = storeList[0];
+        teamData = { role: 'owner', people: [{ id: OWN, email: 'me@x.example', role: 'owner' }], invites: [], audit: [], invitesOpen: true };
+        setLoading('meta', true); setLoading('google', true);
+        renderTeamCard();
+        ok(row('meta').indexOf(wait) > -1 && row('google').indexOf(wait) > -1 && !/اربط/.test(row('meta') + row('google')), 'loading, not «connect it»: ' + row('meta') + ' | ' + row('google'));
+        ok(/للمتجر حساب في Snapchat؛ اربطها/.test(row('snapchat')), 'not loading and not connected: still asks to connect it');
+        // قائمة Meta وصلت (setPlatformOptions ← renderAccountPicker): المالك بيختار
+        platformOptions.meta = [{ value: 'act_1', label: 'Meta — One' }];
+        renderAccountPicker();
+        ok(!!team().querySelector('[data-team-acct-pick="meta"]') && row('meta').indexOf(wait) < 0, 'the Meta list arrived: the owner picks');
+        // Google خلص تحميلها من غير قائمة (فشل): «اربطها» بترجع لوحدها من غير render — setLoading بيرسم «حسابات المتجر» تاني
+        setLoading('google', false);
+        return tick().then(function () {
+          ok(/اربط Google Ads من «حساباتك»/.test(row('google')) && row('google').indexOf(wait) < 0, 'loading over without a list: connect it — ' + row('google'));
+          // العضو: حساب المتجر في Snapchat وقائمتها لسه بتتحمّل = «نحمّل…» مش «ما عندك صلاحية». ومنصة من غير حساب متجر = «ما تحدد بعد» حتى وهي بتتحمّل
+          activeStore.role = 'manager';
+          setLoading('snapchat', true); setLoading('google', true);
+          renderTeamCard();
+          ok(row('snapchat').indexOf(wait) > -1 && !/صلاحية/.test(row('snapchat')), 'member, loading: ' + row('snapchat'));
+          // قائمة Meta واصلة والإعلانات لسه بتتحمّل (Meta لسه loading): اسم حساب المتجر، مش «نحمّل…»
+          ok(/One/.test(row('meta')) && row('meta').indexOf(wait) < 0, 'member, the list is here while the ads load: the account by name — ' + row('meta'));
+          ok(/ما تحدد بعد/.test(row('google')) && row('google').indexOf(wait) < 0, 'no store account on Google: not chosen yet — ' + row('google'));
+          setLoading('snapchat', false);
+          return tick();
+        }).then(function () {
+          ok(/ما عندك صلاحية على حساب المتجر في Snapchat/.test(row('snapchat')), 'member, loading over without the account: why it is missing — ' + row('snapchat'));
+        });
+      }).then(done, function (e) { done(); throw e; });
+    });
     testAsync('بطاقة «المتجر وفريقه»: الدعوة (والبريد الغلط)، والإزالة بضغطتين، والدور، والمغادرة، والحذف باسم المتجر بس، والتبديل بين المتاجر', function () {
       var settle = function () { return tick().then(tick).then(tick); };
       return withStores({

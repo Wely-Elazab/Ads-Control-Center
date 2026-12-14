@@ -10,7 +10,8 @@ import { MAX_PER_PLATFORM, SNAP_ID, cleanEmail, daysText, dropStoreDigests, hour
 import { bearer, cleanCode, counterMissing, handleLogin, newCode, requireLogin, verifyJwt } from '../sync/auth.ts';
 import { handleMetaLink } from '../sync/metalink.ts';
 import {
-  addDays, assemble, callTimeout, daysBetween, familyOf, freshUsage, keyWindow, markMap, monthWindow, needsAttention, readUsage, resolveNow, settingsChoice,
+  addDays, assemble, callTimeout, countErr, daysBetween, familyOf, freshUsage, keyWindow, markMap, mergeUsage, metaErrKey, monthWindow, needsAttention, readUsage,
+  resolveNow, settingsChoice,
   summaryWindow, urgentReady, windowComplete, windowKey, statusPick, ongoingAll, editsSince, probe, accountsPhrase, connectionMail, expiryMail, urgentPass, loadEngine, urgentAlerts, summaryDue, monthlyDue, alertsCountAr, alertStatusHtml, linkAllowed, privateAddr, setResolverForTests, runAll, preview, previewSummary, snapEdits,
   userSettingsOf
 } from '../sync/runner.ts';
@@ -613,13 +614,28 @@ Deno.test('حدود Meta: مستوى الوصول وأعلى استهلاك من
   readUsage(new Headers({ 'x-business-use-case-usage': JSON.stringify({ '123': [{ type: 'ads_insights', call_count: 7, total_cputime: 55, total_time: 3, estimated_time_to_regain_access: 0 }] }) }), u);
   readUsage(new Headers({ 'x-ad-account-usage': 'not json' }), u);
   readUsage(new Headers(), u);
-  assertEquals(u, { tier: 'development_access', accPct: 42, bucPct: 55, appPct: 0, regainMin: 0, calls: 4 });
+  assertEquals(u, { tier: 'development_access', accPct: 42, bucPct: 55, appPct: 0, regainMin: 0, calls: 4, errs: {} });
   // الاسم اللي في الصفحة الرسمية، والحجب
   readUsage(new Headers({ 'x-business-use-case': JSON.stringify({ '1': [{ call_count: 100, estimated_time_to_regain_access: 5 }] }) }), u);
   assertEquals([u.bucPct, u.regainMin, u.calls], [100, 5, 5]);
   // حد التطبيق كله (٣١ أكتوبر — المُشغّل بيوقف حسابات Meta في التشغيل لما يقرب منه): أعلى نسبة من الثلاثة
   readUsage(new Headers({ 'x-app-usage': JSON.stringify({ call_count: 12, total_cputime: 80, total_time: 30 }) }), u);
   assertEquals(u.appPct, 80);
+});
+// أرقام أخطاء Meta في سطر «runner» (١٤ ديسمبر ٢٠٢٦: ٥ جولات «meta-retry» ورا بعض والسجل مكانش فيه السبب): الكود والكود الفرعي بس — رسالة Meta
+// أحياناً فيها رقم الحساب، فمبتتسجّلش. وبتتجمع من كل حساب على التشغيل كله
+Deno.test('أخطاء Meta في السجل: الكود/الفرعي بس من غير الرسالة، والرد من غير كود = حالة HTTP، وبتتجمع على التشغيل', () => {
+  assertEquals(metaErrKey({ error: { code: 17, error_subcode: 2446079, message: 'User request limit reached for act_1', fbtrace_id: 'AbC' } }, 400), '17/2446079');
+  assertEquals(metaErrKey({ error: { code: 80004, message: 'There have been too many calls to this ad-account' } }, 400), '80004');
+  assertEquals(metaErrKey({ error: { message: 'http 502' } }, 502), 'http502');
+  assertEquals(metaErrKey({ error: { code: 'oops' } }, 500), 'http500');
+  assertEquals([metaErrKey({ id: 'act_1' }, 200), metaErrKey(null, 200), metaErrKey('x', 200), metaErrKey({ data: [] }, 200)], [null, null, null, null]);
+  const u = freshUsage(), run = freshUsage();
+  countErr(u, '17/2446079'); countErr(u, '17/2446079'); countErr(u, 'timeout'); countErr(u, null);
+  assertEquals(u.errs, { '17/2446079': 2, timeout: 1 });
+  mergeUsage(run, u); mergeUsage(run, u);
+  assertEquals([run.errs, run.calls], [{ '17/2446079': 4, timeout: 2 }, 0]);
+  assert(!JSON.stringify(run).includes('act_') && !JSON.stringify(run).includes('AbC'), 'no Meta message or trace id');
 });
 // الملخص بحسابات كتير (٣١ أكتوبر ٢٠٢٦): التخطيط من غير المحرك، ومفاتيح الفترات، وإمتى العاجل يتبعت، وشكل الرسالة المختصر
 Deno.test('التواريخ من غير المحرك ومفاتيح فترات الملخص', () => {
@@ -4186,6 +4202,8 @@ Deno.test('المُشغّل كله لحساب Meta — الوصول: عطل مؤ
     const r1 = await runAll('runner-key');
     assertEquals([r1.outcomes, w.mails.length, w.st.user_alert_marks.length, w.st.digest_outbox.length, w.vaultErrors], [{ 'meta:meta-retry': 1 }, 0, 0, 0, []],
       'transient — log: ' + w.errs.join(' | '));
+    // وسطر «runner» في السجل فيه كود خطأ Meta (١٤ ديسمبر ٢٠٢٦ — قبلها «meta-retry» من غير سبب)
+    assertEquals(r1.meta.errs, { '2': 1 }, 'the Meta error code in the runner line');
     const a = w.st.user_digest_accounts[0];
     assertEquals([a.claimed_until, a.retry_after, a.checked_at], [null, '2026-11-18T07:15:00.000Z', RUN_NOW], 'back in ten minutes');
     // ٢) Meta رفضت المفتاح (١٩٠) في حجز ملخص بالليل (٠٠:٣٥ بالرياض — مفيش فحص عاجل، ومش دقيقة تذكير الانضمام): السبب بيتسجّل، والقسم «لم نستطع قراءة الأرقام»، ومفيش رسالة
@@ -6150,6 +6168,15 @@ Deno.test('الملخص: عملية مش معروفة بعد إثبات الوص
     const r = await handleDigest('digest.nonsense', { token: 'TOKEN_abcdefghijklmnopqrstuvwxyz', accountId: 'act_1' }, null, '11111111-2222-3333-4444-555555555555');
     assertEquals([r.status, await r.json(), store.tokens.length, store.digests.length], [400, { error: 'action' }, 0, 0]);
   } finally { restoreDigestEnv(); }
+});
+// طلب Meta موصلش خالص (الشبكة — fetch رفض) وقت الفحص: «meta-retry» زي العطل المؤقت، وسطر «runner» بيقول «net» (١٤ ديسمبر ٢٠٢٦)
+Deno.test('المُشغّل — طلب حساب Meta موصلش (الشبكة): «meta-retry» من غير رسالة، و«net» في أخطاء سطر السجل', async () => {
+  await withRunWorld(async (w) => {
+    w.ctl.account = () => { throw new TypeError('connection reset'); };
+    w.claim();
+    const r = await runAll('runner-key');
+    assertEquals([r.outcomes, r.meta.errs, w.mails.length], [{ 'meta:meta-retry': 1 }, { net: 1 }, 0], 'log: ' + w.errs.join(' | '));
+  });
 });
 // قائمة الإعلانات من Meta وقعت وقت الفحص (عطل مؤقت عندهم — فرع متنفّذش قبل كده، قياس الفروع ٢٦ نوفمبر ٢٠٢٦): الحساب «meta-retry» ويرجع بعد ١٠ دقايق،
 // والتنبيه القائم بيفضل قائم — مبيتقفلش «حُلّ» من غير ما نشوف الأرقام (لو اتقفل، أول فحص سليم بعده كان هيبعته تاني كأنه جديد)، ومفيش رسالة

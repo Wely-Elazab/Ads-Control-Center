@@ -773,11 +773,16 @@
       var want = storeAccountOf(p);
       var opts = platformOptions[p] || [];
       var mine = want ? opts.filter(function (o) { return o.value === want; })[0] : null, line;
+      // المنصة بتتحمّل (تجديد الربط أو قائمة حساباتها لسه جاية) وقائمتها لسه موصلتش: «نحمّل الحسابات الإعلانية…» — مش «اربطها» ولا
+      // «ما عندك صلاحية». اتشاف حياً ١٤ ديسمبر ٢٠٢٦: تاب جديد كان بيقول للمالك «اربطها من «حساباتك»» لكل منصة وهي مربوطة لحد ما القوائم توصل
+      var waiting = !opts.length && !!loadingPlatforms[p];
       if (owner && opts.length) {
         line = '<select class="sort-select" data-team-acct-pick="' + p + '" aria-label="' + esc(t('team.accounts.pick', { platform: PLATFORM_NAMES[p] })) + '">' +
           (mine ? '' : '<option value="">' + esc(t(want ? 'team.accounts.lost' : 'team.accounts.pick', { platform: PLATFORM_NAMES[p] })) + '</option>') +
           opts.map(function (o) { return '<option value="' + esc(o.value) + '"' + (o.value === want ? ' selected' : '') + '>' + esc(acctName(o.label)) + '</option>'; }).join('') +
           '</select><button type="button" class="ghost-btn" data-team-acct-save="' + p + '">' + esc(t('team.accounts.save')) + '</button>';
+      } else if (waiting && (owner || want)) {
+        line = '<span class="set-card-text">' + esc(t('s.metaAccountsLoading')) + '</span>';
       } else if (owner) {
         line = '<span class="set-card-text">' + esc(t(want ? 'team.accounts.setNotConnected' : 'team.accounts.notConnected', { platform: PLATFORM_NAMES[p] })) + '</span>';
       } else if (!want) {
@@ -798,7 +803,8 @@
   var storeAcctSig = '';
   function storeAcctSigNow() {
     return canonText([storeOwner(), STORE_ACCT_PLATS.map(function (p) {
-      return [storeAccountOf(p), (platformOptions[p] || []).map(function (o) { return o.value + '|' + o.label; })];
+      // والتحميل كمان: «نحمّل…» بتتبدّل بالقائمة أو بـ«اربطها» لما يخلص، حتى لو القائمة فضلت فاضية (التحميل فشل)
+      return [storeAccountOf(p), !!loadingPlatforms[p], (platformOptions[p] || []).map(function (o) { return o.value + '|' + o.label; })];
     })]);
   }
   function refreshStoreAccounts() {
@@ -5345,7 +5351,7 @@
     }).join('');
     var anyCamp = Object.keys(current.campaignMaxCost).length > 0;
     var notes = (tg.converted && typeRows ? '<p class="settings-where">' + esc(t('settings.cost.conv', { cur: unit })) + '</p>' : '') +
-      (tg.odd.length && typeRows ? '<p class="settings-where">' + esc(t('settings.cost.odd', { currencies: DX.listText(tg.odd.map(function (k) { return currencyLabel(k) || k; })), cur: unit })) + '</p>' : '');
+      (tg.odd.length && typeRows ? '<p class="settings-where">' + esc(t('settings.cost.odd', { currencies: DX.listText(tg.odd.map(function (k) { return currencyLabel(k) || k; })) })) + '</p>' : '');
     return '<fieldset class="settings-group" data-cost-section><legend>' + esc(t('settings.cost.title')) + '</legend>' +
       '<p class="settings-where">' + esc(t('settings.cost.help')) + '</p>' +
       (typeRows || '<p class="settings-where">' + esc(t('settings.cost.none')) + '</p>') + notes +
