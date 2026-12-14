@@ -5490,7 +5490,7 @@
       });
     });
     // روابط «كيف نحسب…» في Ads Center بتفتح أقسام في الدليل (مراجعة النصوص الشارحة، الدفعات ١–٣، ١٣ ديسمبر ٢٠٢٦): القسم لازم يكون موجود
-    // باللغتين، و«ما حققته» فيه البنود السبعة اللي كانت صندوق مطوي في اللوحة — وسطر Google بيقول القراءة اليومية بعد الموافقة على التحديث
+    // باللغتين، و«ما حققته» فيه البنود السبعة اللي كانت صندوق مطوي في اللوحة — وسطر Google بيقول القراءة اليومية بعد الموافقة عليها
     testAsync('أقسام الدليل اللي Ads Center بيربط بيها موجودة، و«ما حققته: كيف نحسبه؟» ببنوده السبعة باللغتين', function () {
       return getText('/help.html').then(function (html) {
         var doc = parse(html);
@@ -5501,8 +5501,18 @@
         var lists = [], n = doc.getElementById('value').nextElementSibling;
         while (n && n.tagName !== 'H3') { if (n.tagName === 'UL') lists.push(n); n = n.nextElementSibling; }
         eq(lists.map(function (u) { return [u.className, u.querySelectorAll('li').length]; }), [['only-ar', 7], ['only-en', 7]]);
-        ok(lists[0].textContent.indexOf('وحساب Google كذلك بعد موافقتك على تحديث سياسة الخصوصية') > -1 &&
-          lists[1].textContent.indexOf('and a Google account too once you agree to the updated privacy policy') > -1, 'Google is read daily after the updated policy');
+        ok(lists[0].textContent.indexOf('وحساب Google كذلك بعد موافقتك على قراءته اليومية') > -1 &&
+          lists[1].textContent.indexOf('and a Google account too once you agree to its daily read') > -1, 'Google is read daily after its consent');
+        // تصحيح ١٤ ديسمبر ٢٠٢٦ (الدفعة ٧، القسم ٠): «بعد موافقتك على تحديث سياسة الخصوصية» كانت غلط لللي طلب الانضمام من ١٢ ديسمبر — موافقته
+        // في الطلب نفسه (auth.ts VALUE4_CONSENT_FROM). و#relogin كانت بتقول إن صلاحية Google على خادمنا لحسابات الملخص بس، وسياسة الخصوصية
+        // بتقول كمان للقراءة اليومية لـ«ما حققته». و«انتهت الجلسة» مش نص الرسالة (s.platformExpired «جلسة {platform} انتهت»)، وأرقام حسابات
+        // Google المقفولة بتظهر بس لما مفيش ولا حساب مفعّل (google.js s.googleInactiveOnly)
+        var all = html.replace(/<[^>]+>/g, ' ');
+        ok(all.indexOf('تحديث سياسة الخصوصية') < 0 && all.indexOf('updated privacy policy') < 0, 'no "updated privacy policy" condition left');
+        ok(all.indexOf('التي تضيفها إلى الملخص') < 0 && all.indexOf('Google Ads accounts you add to the summary') < 0 &&
+          all.indexOf('بصلاحية قراءة مشفّرة لحساباتك الإعلانية') > -1 && all.indexOf('encrypted read access to your ad accounts on our server') > -1, '#relogin: server read access for all ad accounts');
+        ok(all.indexOf('«انتهت الجلسة»') < 0 && all.indexOf('رسالة بأن الجلسة انتهت') > -1, '#relogin: the expiry message is described, not misquoted');
+        ok(all.indexOf('يعرض لك Ads Center رقم كل حساب منها') > -1 && all.indexOf("Ads Center shows each one's account ID") > -1, '#accounts: inactive Google account IDs only when none is active');
       });
     });
 
