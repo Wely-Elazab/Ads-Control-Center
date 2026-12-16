@@ -277,7 +277,7 @@
       // صور الكروت المحفوظة للحساب (loadGoogleMedia) بتتحط من الأول — الكروت بتتبني من جديد مع كل تحميل
       if (googleMedia[customerId]) applyGoogleMedia(googleCandidates, googleMedia[customerId].data);
       mergeCandidates(googleCandidates, 'google:' + customerId);
-      cacheSource('google:' + customerId, googleCandidates);
+      cacheSource('google:' + customerId, googleCandidates, info.timeZone || BROWSER_TZ);
       setPlatformState('google', null);
       // طلب الفترة المختارة فشل (periodMetrics = null): الكروت بأرقام آخر ٧ أيام — بنقول ده زي Meta (مراجعة المرحلة ٤، ١٧ أكتوبر ٢٠٢٦)
       var gNotes = payload.pmaxError ? [msg('note.pmaxFailed', { msg: payload.pmaxError })] : [];

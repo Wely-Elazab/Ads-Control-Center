@@ -650,7 +650,7 @@
         var ad = c.platform === 'Meta' && adsById[c.id];
         if (ad && ad._fullImage) c.thumbUrl = ad._fullImage;
       });
-      if (done || !cachedShown) cacheSource(source, candidates.filter(function (c) { return c.source === source; }));
+      if (done || !cachedShown) cacheSource(source, candidates.filter(function (c) { return c.source === source; }), info.timeZone || BROWSER_TZ);
       var notes = [];
       if (maps.periodRes && maps.periodRes.err) notes.push(msg('note.periodFailed'));
       // الأيام فشلت والمجموع وصل: الكروت بأرقام الفترة، والتقييم على آخر ٧ أيام (ui.js judgedOnPeriod)

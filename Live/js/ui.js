@@ -1400,6 +1400,17 @@
   function previewBg(thumb) {
     return thumb ? (' style="background-image:url(\'' + esc(thumb.replace(/'/g, '%27').replace(/\(/g, '%28').replace(/\)/g, '%29')) + '\');background-size:contain;background-repeat:no-repeat;background-position:center;"') : '';
   }
+  // قوالب الكتالوج في نص الإعلان (الدفعة ٨، ١٤ ديسمبر ٢٠٢٦ — حساب حقيقي: «نظارة {{product.name}} تكمّل أناقتك»): Meta بتحط مكانها بيانات
+  // كل منتج وقت العرض، فصاحب المتجر كان بيشوف كود في نص الإعلان. بنعرض اسم الحقل بين قوسين («[اسم المنتج]»)، والإضافات زي «| titleize»
+  // بتتشال معاه، وأي حقل تاني «[من الكتالوج]». الصيغة من وثائق Meta للإعلانات الديناميكية. رابط الوجهة مبيتغيرش (ده الرابط الفعلي)
+  var TPL_FIELDS = { name: 'x.tpl.name', title: 'x.tpl.name', brand: 'x.tpl.brand', description: 'x.tpl.desc', price: 'x.tpl.price', current_price: 'x.tpl.price', sale_price: 'x.tpl.price' };
+  function adText(s) {
+    if (s == null || String(s).indexOf('{{') < 0) return s;
+    return String(s).replace(/\{\{\s*([a-z0-9_]+)\.([a-z0-9_]+)[^{}]*\}\}/gi, function (_m, obj, field) {
+      var k = obj.toLowerCase() === 'product' && Object.prototype.hasOwnProperty.call(TPL_FIELDS, field.toLowerCase()) ? TPL_FIELDS[field.toLowerCase()] : 'x.tpl.other';
+      return '[' + t(k) + ']';
+    });
+  }
   function previewMarkup(c) {
     // حملة Performance Max: صورة مجموعتها أو الفيديو أو أعلى منتج فيها (google.js loadGoogleMedia — ١٣ ديسمبر ٢٠٢٦) وعليها اسم النوع، ومن غير
     // صورة بنوضّح إن الكارت ده حملة كاملة
@@ -1421,7 +1432,7 @@
     }
     // سطر الرابط في الإعلان النصي = الموقع ومساره زي ما Google بتعرضه للمشتري، مش الرابط الكامل بمعاملات التتبع (فحص حي ١٣ ديسمبر ٢٠٢٦:
     // إعلان بحث كان كارته بيعرض «?utm_source=…&tg1={campaignid}…» في سطرين)
-    return '<div class="preview preview-text"><span class="text-url">' + esc(c.landing !== '—' ? landingText(c.landing) : '') + '</span><span class="text-headline">' + esc(c.headline) + '</span><span class="text-desc">' + esc(c.desc) + '</span></div>';
+    return '<div class="preview preview-text"><span class="text-url">' + esc(c.landing !== '—' ? landingText(c.landing) : '') + '</span><span class="text-headline">' + esc(adText(c.headline)) + '</span><span class="text-desc">' + esc(adText(c.desc)) + '</span></div>';
   }
 
   // سبب إن الإعلان مش شغّال — موحّد لكل المنصات
@@ -4405,8 +4416,10 @@
     // النص: نص الإعلان، أو مكانه لو الإعلان مبني على منشور موجود (نصه جوه المنشور وقراءته محتاجة صلاحية على الصفحة — حساب حقيقي
     // ٢ نوفمبر ٢٠٢٦). ومن غير نص (حملة PMax ومجموعات مواد العرض بتاعتها تحت، وإعلان التسوّق، وغيرهم) المربع بيختفي — كان «(بدون نص)»
     // وشرح PMax (الدفعة ١ من مراجعة النصوص الشارحة، ١٣ ديسمبر ٢٠٢٦)
+    // إعلانات Google من غير المربع (الدفعة ٨، ١٤ ديسمبر ٢٠٢٦): نصه دايماً نسخة — من الوصف اللي في المعاينة فوقه، أو من العنوان اللي هو
+    // اسم الكارت (google.js caption: desc || headline) — وعناوين الإعلان وأوصافه كلها في «محتوى الإعلان» تحت (googleAdHtml)
     var capEl = document.getElementById('expandCaption');
-    var capText = c.campaignLevel ? '' : (c.caption || (c.textFromPost ? t('x.fromPostText') : ''));
+    var capText = c.campaignLevel || c.platform === 'Google Ads' ? '' : (c.caption ? adText(c.caption) : (c.textFromPost ? t('x.fromPostText') : ''));
     capEl.textContent = capText;
     capEl.hidden = !capText;
     capEl.classList.toggle('expand-caption-note', !c.caption);
@@ -5667,8 +5680,10 @@
   // ---------- آخر تحديث ----------
   // الساعة، ومعاها اليوم لو مش النهارده (قبل كده الساعة بس — تاب مفتوح من امبارح كان بيبان إنه النهارده).
   // بعد نص ساعة بيتلوّن ومعاه زرار «حدّث»، ولو رجعت للتاب بعد المدة دي الأرقام بتتحدّث لوحدها
+  // ونفس الكلام أول ما يبدأ يوم جديد بتوقيت حساب من الحسابات المعروضة (core.js sourceDayChanged — الدفعة ٨، ١٤ ديسمبر ٢٠٢٦): «آخر ٧ أيام»
+  // بقت فترة تانية، فالزرار بيظهر في خلال دقيقة من نص الليل، والرجوع للتاب بيحدّث. ومفيش تحديث وانت بتقرا (زي النص ساعة)
   var STALE_MS = 30 * 60 * 1000;
-  function isStale() { return !!lastUpdatedAt && Date.now() - lastUpdatedAt > STALE_MS; }
+  function isStale() { return !!lastUpdatedAt && (Date.now() - lastUpdatedAt > STALE_MS || sourceDayChanged()); }
   function localDateKey(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
   function renderLastUpdated() {
     var upd = document.getElementById('lastUpdated');
@@ -5678,7 +5693,7 @@
     var text = localDateKey(d) === localDateKey(new Date()) ? t('upd.at', { time: time }) : t('upd.atDay', { day: fmtKey(localDateKey(d)), time: time });
     var stale = isStale();
     upd.classList.toggle('stale', stale);
-    if (stale) upd.setAttribute('title', t('upd.staleTip')); else upd.removeAttribute('title');
+    if (stale) upd.setAttribute('title', t(sourceDayChanged() ? 'upd.staleDayTip' : 'upd.staleTip')); else upd.removeAttribute('title');
     upd.innerHTML = esc(text) + (stale ? '<button type="button" class="stale-refresh" data-stale-refresh>' + esc(t('upd.refresh')) + '</button>' : '');
   }
   document.getElementById('lastUpdated').addEventListener('click', function (e) {

@@ -118,7 +118,7 @@
       mergeCandidates(snapCandidates, 'snapchat:' + adAccountId);
       // توقيت الحساب للوحة «قيمة الأداة» (يوم التنبيه والشهر بتوقيت الحساب زي باقي الأرقام)
       if (typeof valueTzOf !== 'undefined') valueTzOf['snapchat:' + adAccountId] = (payload.account && payload.account.timezone) || BROWSER_TZ;
-      cacheSource('snapchat:' + adAccountId, snapCandidates);
+      cacheSource('snapchat:' + adAccountId, snapCandidates, (payload.account && payload.account.timezone) || BROWSER_TZ);
       setPlatformState('snapchat', null);
       // طلب الفترة المختارة فشل: الكروت بأرقام آخر ٧ أيام — بنقول ده زي Meta (مراجعة المرحلة ٤، ١٧ أكتوبر ٢٠٢٦: كانت بتظهر من غير إشارة
       // تحت اسم الفترة المختارة)

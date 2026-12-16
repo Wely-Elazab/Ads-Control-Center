@@ -1202,10 +1202,11 @@
       }
       if (trRatio != null && (trRatio >= 1.2 || trRatio <= 0.8)) {
         var trDir = trRatio >= 1.2 ? 'up' : 'down';
-        // التراجع: النتائج المتأخرة بتخلّي أحدث الأيام تبان أقل من حقيقتها، فبنقول كده مع التراجع بس
-        var trLate = trDir === 'down' ? t(profitAd ? 'basis.trend.lateSales' : 'basis.trend.lateRes') : '';
-        trendTag = { dir: trDir, days: trDays, note: (trTxt + trLate).replace(/^\s+/, '') };
-        if (basis) basis += trTxt + trLate;
+        // الدفعة ٨ (١٤ ديسمبر ٢٠٢٦، موافقة صاحب المنتج): الجملة بتتكتب لوحدها — هي تلميح الوسم، وهي اللي بتظهر في التفاصيل لو الإعلان
+        // مالوش سطر حكم، فكانت بتبدأ بـ«و» معلّقة. وفي سطر الحكم بتتوصل بـ basis.trend.join («و» بالعربي، مسافة بالإنجليزي) زي الأول.
+        // وجملة «بعض المبيعات تتسجّل متأخرة» اتشالت من الاتنين: شرح مكانه الدليل (العملاء لهم الميزة وليس لهم الشرح)
+        trendTag = { dir: trDir, days: trDays, note: trTxt };
+        if (basis) basis += t('basis.trend.join') + trTxt;
       }
     }
     // ألوان أرقام الكارت (ملاحظة صاحب المنتج ١٠ أكتوبر ٢٠٢٦: «كل النص رمادي وأسود»): أخضر/أحمر خفيف على العائد مقارنةً

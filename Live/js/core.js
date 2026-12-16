@@ -555,11 +555,17 @@
     return DX.compareWindow(d.since, d.until, { unit: d.unit, cmp: d.cmp });
   }
   function cmpKeyOf(w) { return w ? w.since + ':' + w.until : ''; }
+  // اختيار المستخدم اللي اتجابت عليه أرقام المقارنة: الفترة ونوع المقارنة (زي periodKey). الدفعة ٨ — فحص حي ١٥ ديسمبر ٢٠٢٦ الساعة
+  // ١٢:٠٧ بالرياض: cmpOf وcmpExtra كانوا بيتأكدوا بإعادة حساب المدى من الساعة، فبعد نص الليل بتوقيت الحساب «آخر ٧ أيام» بقت مدى تاني
+  // والأرقام المحمّلة اتعاملت كأنها لسه بتتحمّل — كل سطور «الفترة السابقة» (٧٦ خانة) بقت «…» ومفيش تحميل جديد بيبدأ. نص الليل مبيغيّرش
+  // الاختيار (الكروت نفسها لسه أرقام التحميل ده — وزرار «تحديث» بيظهر: ui.js isStale)، وتغيير الفترة أو المقارنة بيغيّره فيفضل «…» لحد
+  // ما الأرقام الجديدة توصل زي الأول
+  function cmpSelKey() { return periodKey() + '|' + compare.mode + (compare.mode === 'custom' ? ':' + compare.since + ':' + compare.until : ''); }
   // بداية التحميل بتوقيت الحساب — بيرجّع المدى، وnull لو مفيش محرك (فمفيش مقارنة)
   function cmpBegin(source, tz) {
     var w = cardCompareRange(tz);
     if (!w) return null;
-    cmpStore[source] = { key: cmpKeyOf(w), tz: tz, status: 'loading', byId: {}, calc: null, all: null };
+    cmpStore[source] = { key: cmpKeyOf(w), sel: cmpSelKey(), tz: tz, status: 'loading', byId: {}, calc: null, all: null };
     return w;
   }
   // النهاية بتتحسب بس لو لسه نفس المدى (المستخدم مغيّرش الفترة أو المقارنة في النص). byId = أرقام كل إعلان، أو calc(c) بيحسبها؛
@@ -582,7 +588,7 @@
   // «all» للمصدر لو أرقام المقارنة جاهزة ولسه لنفس المدى، وإلا ولا حاجة
   function cmpExtra(source) {
     var e = cmpStore[source];
-    return e && e.status === 'ok' && Array.isArray(e.all) && e.key === cmpKeyOf(cardCompareRange(e.tz)) ? e.all : [];
+    return e && e.status === 'ok' && Array.isArray(e.all) && e.sel === cmpSelKey() ? e.all : [];
   }
   function cmpFail(source, w) {
     var e = cmpStore[source];
@@ -597,7 +603,7 @@
     // طلب الفترة نفسها فشل (الكارت بأرقام الأسبوع — note.periodFailed): مفيش فترة نقارنها
     if (!c.period) return { state: 'failed', p: null };
     var e = cmpStore[c.source];
-    if (!e || e.key !== cmpKeyOf(cardCompareRange(e.tz))) return { state: 'loading', p: null };
+    if (!e || e.sel !== cmpSelKey()) return { state: 'loading', p: null };
     if (e.status !== 'ok') return { state: e.status, p: null };
     var p = e.calc ? e.calc(c) : e.byId[c.id];
     if (p === false) return { state: 'failed', p: null };
@@ -685,7 +691,21 @@
   var sourceCache = {};
   // بيتنادى بس بعد تحميل ناجح لأي منصة — فهو كمان وقت "آخر تحديث" اللي بيظهر جنب الفترة
   var lastUpdatedAt = null;
-  function cacheSource(source, ads) { sourceCache[source + '|' + periodKey()] = ads.slice(); lastUpdatedAt = Date.now(); }
+  // يوم الحساب (بتوقيته) وقت آخر تحميل لكل مصدر — الدفعة ٨ (١٤ ديسمبر ٢٠٢٦، موافقة صاحب المنتج): بعد نص الليل بتوقيت الحساب «آخر ٧ أيام»
+  // بقت فترة تانية، فالأرقام المعروضة قديمة حتى لو عدّى على تحميلها دقيقة (ui.js isStale: زرار «تحديث» والتحديث لما ترجع للتاب)
+  var loadDays = {};
+  function cacheSource(source, ads, tz) {
+    sourceCache[source + '|' + periodKey()] = ads.slice();
+    lastUpdatedAt = Date.now();
+    loadDays[source] = { tz: tz || BROWSER_TZ, day: todayKeyInTz(tz || BROWSER_TZ) };
+  }
+  // بدأ يوم جديد في حساب من الحسابات المعروضة دلوقتي بعد تحميل أرقامه
+  function sourceDayChanged() {
+    return Object.keys(activeSources).some(function (p) {
+      var d = loadDays[p + ':' + activeSources[p]];
+      return !!d && todayKeyInTz(d.tz) !== d.day;
+    });
+  }
   function showCachedWhileLoading(source) {
     var cached = sourceCache[source + '|' + periodKey()];
     if (!cached || !cached.length) return false;

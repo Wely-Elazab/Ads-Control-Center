@@ -2024,6 +2024,40 @@
         eq([cap.hidden, cap.textContent], [true, ''], 'a whole campaign (PMax): no text box — its asset groups are below');
       } finally { expandOverlay.classList.add('hidden'); candidates = keep; render(); }
     });
+    // الدفعة ٨ (١٤ ديسمبر ٢٠٢٦): قوالب الكتالوج في نص الإعلان («نظارة {{product.name}} تكمّل أناقتك» — حساب حقيقي) بتظهر اسم الحقل بين
+    // قوسين، ومربع النص في Google بيختفي (نسخة دايماً من الوصف اللي في المعاينة أو من اسم الكارت)
+    test('التفاصيل: قوالب الكتالوج بأسماء حقولها بين قوسين (والرابط زي ما هو)، ومربع النص في Google بيختفي', function () {
+      var keep = candidates, f = function (k) { return '[' + t(k) + ']'; };
+      eq([adText('{{product.name | titleize}}'), adText('{{ Product.Description }}'), adText('{{product.title}}{{product.brand}}'),
+        adText('{{product.price}} {{product.current_price}} {{product.sale_price}}'), adText('{{product.custom_label_0}} {{trip.destination}} {{hotel.name}}')],
+        [f('x.tpl.name'), f('x.tpl.desc'), f('x.tpl.name') + f('x.tpl.brand'), [1, 2, 3].map(function () { return f('x.tpl.price'); }).join(' '), [1, 2, 3].map(function () { return f('x.tpl.other'); }).join(' ')]);
+      eq([adText('{{name}}'), adText('{ product.name }'), adText('بدون قالب'), adText(null), adText('')], ['{{name}}', '{ product.name }', 'بدون قالب', null, '']);
+      eq(withLang('en', function () { return adText('Get {{product.name}} for {{product.price}} — {{product.color}}'); }), 'Get [product name] for [product price] — [from the catalog]');
+      eq(withLang('ar', function () { return adText('{{product.name}} {{product.brand}} {{product.description}} {{product.price}} {{product.x}}'); }),
+        '[اسم المنتج] [الماركة] [وصف المنتج] [سعر المنتج] [من الكتالوج]');
+      try {
+        var x = Object.assign(ad('tp1', { daily: steady(10) }), { caption: '🖇️نظارة {{product.name}} تكمّل أناقتك… وتحمي نظرك', landing: 'https://example.com/p?c={{campaign.id}}' });
+        candidates = [x];
+        render();
+        openExpand(x);
+        var cap = document.getElementById('expandCaption');
+        eq([cap.hidden, cap.textContent], [false, '🖇️نظارة ' + f('x.tpl.name') + ' تكمّل أناقتك… وتحمي نظرك'], 'the catalog text');
+        var land = document.getElementById('expandLanding').innerHTML;
+        ok(/\{\{campaign\.id\}\}|%7B%7Bcampaign\.id%7D%7D/i.test(land) && land.indexOf(f('x.tpl.other')) < 0, 'the link is the real link: left as is — ' + land);
+        expandOverlay.classList.add('hidden');
+        // معاينة الإعلان النصي (عنوانه ووصفه) بنفس الطريقة
+        var tx = Object.assign(ad('tp2', { daily: steady(10) }), { format: 'text', headline: 'نظارة {{product.name}}', desc: 'بـ{{product.price}}' });
+        var pv = previewMarkup(tx);
+        ok(pv.indexOf('نظارة ' + f('x.tpl.name')) > -1 && pv.indexOf('بـ' + f('x.tpl.price')) > -1 && pv.indexOf('{{') < 0, pv);
+        // Google: من غير مربع النص حتى لو فيه نص — وصفه في المعاينة فوقه، وعناوينه وأوصافه في «محتوى الإعلان»
+        var g = Object.assign(ad('tp3', { daily: steady(10), platform: 'Google Ads', source: 'google:1' }), { campaignId: null, format: 'text', headline: 'H1', desc: 'Desc one', caption: 'Desc one' });
+        candidates = [g];
+        render();
+        openExpand(g);
+        eq([cap.hidden, cap.textContent], [true, ''], 'Google: no text box');
+        ok(document.getElementById('expandPreview').textContent.indexOf('Desc one') > -1, 'its description is in the preview');
+      } finally { expandOverlay.classList.add('hidden'); candidates = keep; render(); }
+    });
     // نافذة التفاصيل لكارت Google (١٣ ديسمبر ٢٠٢٦): المنتجات مكان الصورة، والمجموعات تحت الأرقام، والرد المتأخر بعد فتح كارت تاني مبيكتبش عليه
     testAsync('الأداة — تفاصيل كارت Google في النافذة: المنتجات مكان الصورة والمجموعات تحت الأرقام، والرد المتأخر مبيكتبش على كارت تاني، وكارت Meta بعده فاضي', function () {
       var src = 'google:1234567890';
@@ -4593,12 +4627,12 @@
         openExpand(c);
         var cell = function () { return document.querySelectorAll('#expandMetrics tbody tr')[1].children[2].textContent.trim(); };
         eq(cell(), '…', 'the open details wait too');
-        cmpStore[c.source] = { key: cmpKeyOf(w), tz: tz, status: 'ok', byId: { cmp1: Object.assign(buildPeriod(500, 50, 4000), { plat: { results: 60, sales: 5000 } }) }, calc: null };
+        cmpStore[c.source] = { key: cmpKeyOf(w), sel: cmpSelKey(), tz: tz, status: 'ok', byId: { cmp1: Object.assign(buildPeriod(500, 50, 4000), { plat: { results: 60, sales: 5000 } }) }, calc: null };
         refreshOpenExpand();
         eq(cell(), fmtNum(50), 'and refresh when the numbers arrive');
         expandOverlay.classList.add('hidden');
         // نفس الأساس (الأقرب للمتجر جنب رقم المنصة) في الفترتين
-        cmpStore[c.source] = { key: cmpKeyOf(w), tz: tz, status: 'ok', byId: { cmp1: Object.assign(buildPeriod(500, 50, 4000), { plat: { results: 60, sales: 5000 } }) }, calc: null };
+        cmpStore[c.source] = { key: cmpKeyOf(w), sel: cmpSelKey(), tz: tz, status: 'ok', byId: { cmp1: Object.assign(buildPeriod(500, 50, 4000), { plat: { results: 60, sales: 5000 } }) }, calc: null };
         render();
         var s = subs();
         eq([s.length, s[0], s[2], s[4], s[6], s[7]], [8, cmpV(money(500, 'SAR')), cmpV(fmtNum(50)), cmpV(money(10, 'SAR')),
@@ -4643,10 +4677,15 @@
         c.period = buildPeriod(70, 7, 0);
         delete cmpStore[c.source];
         eq(cmpOf(c).state, 'loading', 'not started yet');
-        cmpStore[c.source] = { key: cmpKeyOf(w), tz: tz, status: 'ok', byId: {}, calc: null };
+        cmpStore[c.source] = { key: cmpKeyOf(w), sel: cmpSelKey(), tz: tz, status: 'ok', byId: {}, calc: null };
         eq(cmpOf(c), { state: 'ok', p: buildPeriod(0, 0, 0) }, 'not in the reply = no spend in that range');
+        // الدفعة ٨ (فحص حي ١٥ ديسمبر ٢٠٢٦): التحقق باختيار المستخدم (الفترة ونوع المقارنة — cmpSelKey) مش بالمدى المحسوب من الساعة. بعد
+        // نص الليل المدى المحسوب بيتغيّر والاختيار لأ، فالأرقام المحمّلة بتفضل (كانت «…» في كل الخانات ومفيش تحميل بيبدأ)
         cmpStore[c.source].key = '2020-01-01:2020-01-07';
-        eq(cmpOf(c).state, 'loading', 'another range: waiting for the new one');
+        eq(cmpOf(c).state, 'ok', 'the range moved with the clock, the choice did not: the loaded numbers stay');
+        cmpStore[c.source].sel = 'last30|prev';
+        eq(cmpOf(c).state, 'loading', 'another choice (period or comparison): waiting for the new one');
+        cmpStore[c.source].sel = cmpSelKey();
         cmpStore[c.source].key = cmpKeyOf(w);
         cmpStore[c.source].byId = { co1: false };
         eq(cmpOf(c).state, 'failed', 'that ad has no numbers');
@@ -4668,6 +4707,82 @@
         ok(!cmpDone(c.source, { since: '2020-01-01', until: '2020-01-07' }, {}), 'an old range does not overwrite');
       } finally { if (saved) cmpStore[c.source] = saved; else delete cmpStore[c.source]; }
     });
+    // الدفعة ٨ (١٤ ديسمبر ٢٠٢٦ — فحص حي ١٥ ديسمبر الساعة ١٢:٠٧ بالرياض): نص الليل بتوقيت الحساب بعد التحميل. الساعة بتتقدّم يوم والكروت
+    // ما اتحمّلتش من جديد: «الفترة السابقة» كانت بتبقى «…» في كل الخانات ومفيش تحميل بيبدأ، و«آخر تحديث» كانت عادية لحد نص ساعة
+    test('بداية يوم جديد بعد التحميل: «الفترة السابقة» بتفضل بأرقامها (مش «…»)، و«آخر تحديث» قديمة بزرارها وتلميح اليوم الجديد', function () {
+      var c = ad('mn1', { daily: steady(10), res: steady(1) }), tz = BROWSER_TZ, src = c.source, saved = cmpStore[src], cacheKey = src + '|' + periodKey();
+      var old = { days: loadDays[src], cache: sourceCache[cacheKey], upd: lastUpdatedAt, cands: candidates, act: Object.assign({}, activeSources) }, RealDate = window.Date;
+      c.period = buildPeriod(70, 7, 0);
+      var subs = function () { return Array.prototype.map.call(document.getElementById('card-mn1').querySelectorAll('.card-stat-s'), function (x) { return x.textContent; }); };
+      var upd = document.getElementById('lastUpdated');
+      try {
+        Object.keys(activeSources).forEach(function (k) { delete activeSources[k]; });
+        activeSources.meta = 'act_1';
+        candidates = [c];
+        var w = cmpBegin(src, tz);
+        ok(cmpDone(src, w, { mn1: buildPeriod(50, 5, 0) }, null, [{ id: 'gone1', campaignId: 'c1', p: buildPeriod(20, 2, 0) }]), 'loaded');
+        cacheSource(src, [c], tz);
+        render();
+        var before = subs();
+        ok(before.length && before.every(function (s) { return s.indexOf('…') < 0; }), before.join(' | '));
+        // الساعة بعد ٢٤ ساعة: «آخر ٧ أيام» بقت مدى تاني، والفترة والمقارنة اللي اخترتها زي ما هي
+        var later = RealDate.now() + 24 * 3600 * 1000;
+        var Fake = function () {
+          if (!arguments.length) return new RealDate(later);
+          return new (Function.prototype.bind.apply(RealDate, [null].concat(Array.prototype.slice.call(arguments))))();
+        };
+        Fake.now = function () { return later; }; Fake.UTC = RealDate.UTC; Fake.parse = RealDate.parse; Fake.prototype = RealDate.prototype;
+        window.Date = Fake;
+        ok(cmpKeyOf(cardCompareRange(tz)) !== cmpKeyOf(w), 'the clock range moved');
+        eq(cmpOf(c).p && cmpOf(c).p.results, 5, 'the loaded comparison stays');
+        eq(cmpExtra(src).length, 1, 'with the stopped ads in it');
+        lastUpdatedAt = later - 60 * 1000;
+        render();
+        eq(subs(), before, 'the card is unchanged — no «…»');
+        // آخر تحديث من دقيقة بس، بس يوم الحساب اتغيّر: قديمة بزرار «تحديث» وتلميح اليوم الجديد
+        ok(upd.classList.contains('stale') && !!upd.querySelector('[data-stale-refresh]'), 'stale with its refresh button: ' + upd.outerHTML);
+        eq(upd.getAttribute('title'), t('upd.staleDayTip'));
+        // حساب مش معروض دلوقتي ميأثرش
+        delete activeSources.meta;
+        render();
+        ok(!upd.classList.contains('stale'), 'only the accounts on screen');
+        activeSources.meta = 'act_1';
+        window.Date = RealDate;
+        // نفس اليوم ومن دقيقة: عادي — ونص ساعة لسه بتلميحها هي
+        lastUpdatedAt = RealDate.now() - 60 * 1000;
+        render();
+        ok(!upd.classList.contains('stale') && !upd.hasAttribute('title'), 'same day, a minute ago');
+        lastUpdatedAt = RealDate.now() - 31 * 60 * 1000;
+        render();
+        eq(upd.getAttribute('title'), t('upd.staleTip'));
+        // تغيير المقارنة نفسها: «…» لحد ما الجديدة توصل
+        var keepCmp = compare;
+        compare = { mode: compare.mode === 'week' ? 'month' : 'week' };
+        try {
+          eq([cmpOf(c).state, cmpExtra(src).length], ['loading', 0], 'another comparison = waiting for it');
+          compare = { mode: 'custom', since: '2026-01-01', until: '2026-01-07' };
+          cmpStore[src].sel = cmpSelKey();
+          eq(cmpOf(c).state, 'ok', 'custom dates loaded');
+          compare = { mode: 'custom', since: '2026-01-02', until: '2026-01-08' };
+          eq(cmpOf(c).state, 'loading', 'other custom dates = waiting for them');
+        } finally { compare = keepCmp; }
+        cmpStore[src].sel = cmpSelKey();
+        eq(cmpOf(c).state, 'ok', 'back to the same choice');
+        // النص المعتمد للتلميح الجديد (قائمة الدفعة ٨)
+        eq([withLang('ar', function () { return t('upd.staleDayTip'); }), withLang('en', function () { return t('upd.staleDayTip'); })],
+          ['بدأ يوم جديد بعد آخر تحديث', 'A new day has started since the last update']);
+        cacheSource(src, [c], 'Pacific/Kiritimati');
+        eq(loadDays[src], { tz: 'Pacific/Kiritimati', day: todayKeyInTz('Pacific/Kiritimati') }, 'the day in the account\'s own time zone');
+      } finally {
+        window.Date = RealDate;
+        if (saved) cmpStore[src] = saved; else delete cmpStore[src];
+        if (old.days) loadDays[src] = old.days; else delete loadDays[src];
+        if (old.cache) sourceCache[cacheKey] = old.cache; else delete sourceCache[cacheKey];
+        lastUpdatedAt = old.upd; candidates = old.cands;
+        Object.keys(activeSources).forEach(function (k) { delete activeSources[k]; }); Object.assign(activeSources, old.act);
+        render();
+      }
+    });
     test('كارت الحملة والمجموعة: نفس شبكة الأرقام بالتلاتة — مجموع فترة المقارنة لو كل إعلاناتها جاهزة', function () {
       var a = ad('ga', { daily: steady(10), res: steady(1), sales: steady(100) }), b = ad('gb', { daily: steady(20), res: steady(1), sales: steady(50) });
       a.period = buildPeriod(70, 7, 700); a.period.plat = { results: 9, sales: 900 };
@@ -4682,7 +4797,7 @@
         eq(groupPlat(g), buildPeriod(240, 16, 1250), 'the platform: its own number, or ours where they are the same');
         delete cmpStore['meta:act_1'];
         eq(groupCmp(g).state, 'loading');
-        cmpStore['meta:act_1'] = { key: cmpKeyOf(w), tz: tz, status: 'ok', byId: { ga: Object.assign(buildPeriod(50, 5, 400), { plat: { results: 6, sales: 500 } }), gx: buildPeriod(20, 4, 0) }, calc: null };
+        cmpStore['meta:act_1'] = { key: cmpKeyOf(w), sel: cmpSelKey(), tz: tz, status: 'ok', byId: { ga: Object.assign(buildPeriod(50, 5, 400), { plat: { results: 6, sales: 500 } }), gx: buildPeriod(20, 4, 0) }, calc: null };
         eq(groupCmp(g), { state: 'ok', p: buildPeriod(70, 5, 400) }, 'an ad that did not run then = zero; an ad without results: its spend only');
         var box = document.createElement('div');
         box.innerHTML = campaignMarkup(g);
@@ -4705,7 +4820,7 @@
       try {
         filters.format = 'all'; filters.health = 'all'; filters.text = '';
         candidates = [a, b, other];
-        cmpStore[src] = { key: cmpKeyOf(w), tz: tz, status: 'ok', byId: { oa: buildPeriod(50, 5, 400), ob: buildPeriod(30, 3, 100) }, calc: null,
+        cmpStore[src] = { key: cmpKeyOf(w), sel: cmpSelKey(), tz: tz, status: 'ok', byId: { oa: buildPeriod(50, 5, 400), ob: buildPeriod(30, 3, 100) }, calc: null,
           all: [orphan('oa', 'oc1', 'os1', 'purchase', buildPeriod(50, 5, 400)), orphan('gone1', 'oc1', 'os1', 'purchase', buildPeriod(40, 2, 120)),
             orphan('gone2', 'oc1', 'os1', 'lead', buildPeriod(10, 9, 0)), orphan('gone3', 'oc2', 'os2', 'purchase', buildPeriod(99, 1, 0))] };
         // إعلان قديم بنوع نتيجة تاني (lead وسط كروت شراء): الحملة كانت مختلطة وقتها — من غير نتائج ولا تكلفة (زي الكارت المختلط دلوقتي)،
@@ -4737,13 +4852,13 @@
         // الكارت متفلتر (بحث بالاسم): مجموع إعلاناته الظاهرة بس
         filters.text = 'Ad o';
         eq(groupCmp(campOf('oc1')).p.spend, 120, 'a filtered card: its shown ads only');
-        // مدى المقارنة اتغيّر ولسه بيتحمّل: مفيش إضافات من المدى القديم
+        // الفترة أو المقارنة اتغيّرت ولسه بتتحمّل (الاختيار — cmpSelKey، الدفعة ٨): مفيش إضافات من المدى القديم
         filters.text = '';
-        cmpStore[src].key = '2020-01-01:2020-01-07';
+        cmpStore[src].sel = 'last30|prev';
         eq(groupCmp(campOf('oc1')).state, 'loading');
-        // والإضافات نفسها: مدى قديم أو لسه بيتحمّل = ولا حاجة
-        eq(cmpExtra(src), [], 'another range: nothing');
-        cmpStore[src].key = cmpKeyOf(w); cmpStore[src].status = 'loading';
+        // والإضافات نفسها: اختيار قديم أو لسه بيتحمّل = ولا حاجة
+        eq(cmpExtra(src), [], 'another choice: nothing');
+        cmpStore[src].sel = cmpSelKey(); cmpStore[src].status = 'loading';
         eq(cmpExtra(src), [], 'still loading: nothing');
       } finally {
         candidates = keep.cands; Object.keys(keep.f).forEach(function (k) { filters[k] = keep.f[k]; });
@@ -13355,16 +13470,22 @@
     // ---------- تغيّر آخر الأيام (طلب صاحب المنتج ٣ نوفمبر ٢٠٢٦) ----------
     // إعلانات مبيعات متشابهة عشان يبقى في متوسط ومقارنة — من غير ما تطلّع تنبيه تكلفة على الإعلان اللي بنختبره
     var salesPeer = function (id, v) { return a8(id, { daily: [100, 100, 100, 100, 100, 100, 100, 50], res: [2, 2, 2, 2, 2, 2, 2, 1], sales: [v, v, v, v, v, v, v, v / 2] }); };
-    test('تراجع آخر ٣ أيام: الحكم يبقى «جيد» على الأسبوع كله، ومعاه وسم وجملة بالأرقام وتنبيه المبيعات المتأخرة', function () {
+    // الدفعة ٨ (١٤ ديسمبر ٢٠٢٦): التلميح جملة لوحدها من غير «و» في أولها، وفي سطر الحكم متوصلة بـ«و» زي الأول؛ وجملة «بعض المبيعات
+    // تتسجّل متأخرة» اتشالت من الاتنين (شرح مكانه الدليل)
+    test('تراجع آخر ٣ أيام: الحكم يبقى «جيد» على الأسبوع كله، ومعاه وسم وجملة بالأرقام (من غير «و» في أول التلميح ولا جملة التأخير)', function () {
       var X = a8('tr1', { daily: [100, 100, 100, 100, 100, 100, 100, 50], res: [2, 2, 2, 2, 2, 2, 2, 1], sales: [500, 500, 500, 500, 300, 300, 300, 150] });
       var r = withLang('ar', function () { return engine([X, salesPeer('trp1', 450)]); });
       var a = r.byAd.tr1;
       eq(a.health, 'good', 'العائد ×٤ للأسبوع والمستهدف ×٣ — الحكم ما اتغيّرش');
       eq(a.trendTag && [a.trendTag.dir, a.trendTag.days], ['down', 3]);
-      ok(/وعائده في آخر ٣ أيام ×٣ مقابل ×٥ في أيام الأسبوع اللي قبلها\./.test(a.basis), a.basis);
-      ok(/وبعض المبيعات تتسجّل متأخرة/.test(a.basis) && a.trendTag.note.indexOf('وعائده') === 0, a.trendTag.note);
+      ok(/\. وعائده في آخر ٣ أيام ×٣ مقابل ×٥ في أيام الأسبوع اللي قبلها\.$/.test(a.basis), a.basis);
+      eq(a.trendTag.note, 'عائده في آخر ٣ أيام ×٣ مقابل ×٥ في أيام الأسبوع اللي قبلها.');
+      ok(!/متأخرة/.test(a.basis), a.basis);
+      var en = withLang('en', function () { return engine([X, salesPeer('trp1', 450)]); }).byAd.tr1;
+      ok(/^Its return over the last /.test(en.trendTag.note) && /\. Its return over the last [^.]+ is ×3 vs ×5 over the earlier days of the week\.$/.test(en.basis) &&
+        !/recorded late|  /.test(en.basis), en.basis + ' | ' + en.trendTag.note);
     });
-    test('تحسّن آخر ٣ أيام: وسم تحسّن من غير جملة المبيعات المتأخرة (التأخير بيأثر في التراجع بس)', function () {
+    test('تحسّن آخر ٣ أيام: وسم تحسّن وجملته بالأرقام', function () {
       var X = a8('tr2', { daily: [100, 100, 100, 100, 100, 100, 100, 50], res: [2, 2, 2, 2, 2, 2, 2, 1], sales: [300, 300, 300, 300, 500, 500, 500, 250] });
       var r = withLang('ar', function () { return engine([X, salesPeer('trp2', 450)]); });
       var a = r.byAd.tr2;
@@ -13404,7 +13525,7 @@
       var a = r.byAd.tr5;
       eq(a.trendTag && a.trendTag.dir, 'down');
       ok(/وتكلفة كل عميل محتمل في آخر ٣ أيام ٥٠ ر\.س مقابل ٢٥ ر\.س في أيام الأسبوع اللي قبلها\./.test(a.basis), a.basis);
-      ok(/وبعض النتائج تتسجّل متأخرة/.test(a.basis), a.basis);
+      ok(!/متأخرة/.test(a.basis) && a.trendTag.note.indexOf('تكلفة كل عميل محتمل في آخر ٣ أيام') === 0, a.trendTag.note);
     });
     test('جانب صرف أقل من تكلفة نتيجة واحدة، أو إعلان في التعلّم: مفيش وسم', function () {
       var peers = [a8('trp6a', { key: 'lead', daily: [100, 100, 100, 100, 100, 100, 100, 50], res: [4, 4, 4, 4, 4, 4, 4, 2] }),

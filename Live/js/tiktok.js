@@ -90,7 +90,7 @@
       var tiktokCandidates = transformTikTokAds(adsList, payload.report || [], daysFromRange(payload.range), payload.advertiser && payload.advertiser.currency, payload.periodReport,
         payload.periodDaily, payload.period);
       mergeCandidates(tiktokCandidates, 'tiktok:' + advertiserId);
-      cacheSource('tiktok:' + advertiserId, tiktokCandidates);
+      cacheSource('tiktok:' + advertiserId, tiktokCandidates, (payload.advertiser && payload.advertiser.timezone) || BROWSER_TZ);
       setPlatformState('tiktok', null);
       var ttNotes = payload.reportError ? [msg('note.spendFailed', { msg: payload.reportError })] : [];
       // الفترة المختارة زي باقي المنصات: المجموع فشل = الكروت بآخر ٧ أيام، والأيام بس فشلت = التقييم على آخر ٧ أيام (٣ نوفمبر ٢٠٢٦)
