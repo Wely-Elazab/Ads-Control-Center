@@ -707,6 +707,10 @@
     });
   }
   function showCachedWhileLoading(source) {
+    // أول كل تحميل في المنصات الأربعة (التحديث، والرجوع للتاب، وتبديل الحساب، والربط): شريط الفترة بأيام التحميل ده. لقيناها في فحص نص الليل
+    // الحي (١٧ ديسمبر ٢٠٢٦، ١٢:٠١ ص بالرياض): الشريط كان بيتحسب بس مع فتح الصفحة وتغيير الفترة أو المقارنة أو اللغة، فبعد يوم جديد
+    // «تحديث» بيجيب أرقام الأيام الجديدة والشريط فاضل على أيام امبارح. نفس اليوم = نفس النص
+    if (typeof syncPeriodUi === 'function') syncPeriodUi();
     var cached = sourceCache[source + '|' + periodKey()];
     if (!cached || !cached.length) return false;
     mergeCandidates(cached, source);

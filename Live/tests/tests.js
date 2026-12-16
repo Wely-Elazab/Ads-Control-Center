@@ -4709,7 +4709,7 @@
     });
     // الدفعة ٨ (١٤ ديسمبر ٢٠٢٦ — فحص حي ١٥ ديسمبر الساعة ١٢:٠٧ بالرياض): نص الليل بتوقيت الحساب بعد التحميل. الساعة بتتقدّم يوم والكروت
     // ما اتحمّلتش من جديد: «الفترة السابقة» كانت بتبقى «…» في كل الخانات ومفيش تحميل بيبدأ، و«آخر تحديث» كانت عادية لحد نص ساعة
-    test('بداية يوم جديد بعد التحميل: «الفترة السابقة» بتفضل بأرقامها (مش «…»)، و«آخر تحديث» قديمة بزرارها وتلميح اليوم الجديد', function () {
+    test('بداية يوم جديد بعد التحميل: «الفترة السابقة» بتفضل بأرقامها (مش «…»)، و«آخر تحديث» قديمة بزرارها وتلميح اليوم الجديد، والتحميل الجديد بيحدّث شريط الفترة', function () {
       var c = ad('mn1', { daily: steady(10), res: steady(1) }), tz = BROWSER_TZ, src = c.source, saved = cmpStore[src], cacheKey = src + '|' + periodKey();
       var old = { days: loadDays[src], cache: sourceCache[cacheKey], upd: lastUpdatedAt, cands: candidates, act: Object.assign({}, activeSources) }, RealDate = window.Date;
       c.period = buildPeriod(70, 7, 0);
@@ -4725,6 +4725,9 @@
         render();
         var before = subs();
         ok(before.length && before.every(function (s) { return s.indexOf('…') < 0; }), before.join(' | '));
+        var bar = function () { return [document.getElementById('periodBtnMain').textContent, document.getElementById('periodBtnCmp').textContent]; };
+        syncPeriodUi();
+        var barBefore = bar();
         // الساعة بعد ٢٤ ساعة: «آخر ٧ أيام» بقت مدى تاني، والفترة والمقارنة اللي اخترتها زي ما هي
         var later = RealDate.now() + 24 * 3600 * 1000;
         var Fake = function () {
@@ -4742,6 +4745,23 @@
         // آخر تحديث من دقيقة بس، بس يوم الحساب اتغيّر: قديمة بزرار «تحديث» وتلميح اليوم الجديد
         ok(upd.classList.contains('stale') && !!upd.querySelector('[data-stale-refresh]'), 'stale with its refresh button: ' + upd.outerHTML);
         eq(upd.getAttribute('title'), t('upd.staleDayTip'));
+        // تحميل جديد بعد اليوم الجديد («تحديث» هنا، وكمان الرجوع للتاب وتبديل الحساب — كله بيبدأ بـ showCachedWhileLoading): شريط الفترة
+        // بأيام التحميل ده (فحص نص الليل الحي ١٧ ديسمبر ٢٠٢٦: كان فاضل على أيام امبارح والأرقام أرقام اليوم الجديد)
+        eq(bar(), barBefore, 'nothing loaded yet: the bar is still the loaded days');
+        var keepLoad = window.loadAdsForAccount, keepDx = dxState, asked = [];
+        window.loadAdsForAccount = function (id) { asked.push(id); showCachedWhileLoading('meta:' + id); };
+        try {
+          upd.querySelector('[data-stale-refresh]').click();
+          var r2 = resolvePeriodFor(BROWSER_TZ), w2 = compareRangeFor();
+          eq(bar(), [periodBtnText(r2, w2), w2 ? compareRangeText(w2, r2) : ''], 'the bar is the new day\'s');
+          ok(bar().join(' / ') !== barBefore.join(' / '), 'not yesterday\'s: ' + barBefore.join(' / '));
+          eq(asked, ['act_1'], 'and the numbers are asked for again');
+          // ومن غير نسخة محفوظة للحساب (أول تحميل ليه بعد اليوم الجديد) نفس الكلام
+          document.getElementById('periodBtnMain').textContent = barBefore[0]; document.getElementById('periodBtnCmp').textContent = barBefore[1];
+          delete sourceCache[cacheKey];
+          eq(showCachedWhileLoading(src), false, 'no saved copy');
+          eq(bar(), [periodBtnText(r2, w2), w2 ? compareRangeText(w2, r2) : ''], 'the bar is synced all the same');
+        } finally { window.loadAdsForAccount = keepLoad; dxState = keepDx; }
         // حساب مش معروض دلوقتي ميأثرش
         delete activeSources.meta;
         render();
@@ -4780,6 +4800,7 @@
         if (old.cache) sourceCache[cacheKey] = old.cache; else delete sourceCache[cacheKey];
         lastUpdatedAt = old.upd; candidates = old.cands;
         Object.keys(activeSources).forEach(function (k) { delete activeSources[k]; }); Object.assign(activeSources, old.act);
+        syncPeriodUi();
         render();
       }
     });
