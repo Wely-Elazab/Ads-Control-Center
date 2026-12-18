@@ -89,8 +89,17 @@ const OD_IN_QUERY = /_by_conversion_date/, OD_STRIP = /,\s*metrics\.[a-z_]+_by_c
 export function gaqlOd(opts, query, state) {
   return gaql(opts, query).catch(function (err) {
     if (!err || err.status !== 400 || !OD_IN_QUERY.test(query)) throw err;
-    return gaql(opts, query.replace(OD_STRIP, '')).then(function (rows) { if (state) state.off = true; return rows; });
+    return gaql(opts, query.replace(OD_STRIP, '')).then(function (rows) {
+      if (state) { state.off = true; if (!state.why) state.why = errText(err); }
+      return rows;
+    });
   });
+}
+// رمز خطأ Google ورسالته باختصار — للرد بس (storeError: ليه «الأقرب للمتجر» مجاش، فحص حي ١٨ ديسمبر ٢٠٢٦: الرفض كان صامت). رسائل Google
+// عن الاستعلام نفسه، من غير أي بيانات دخول
+export function errText(err) {
+  if (!err) return null;
+  return ((err.code ? err.code + ': ' : '') + String(err.message || err)).slice(0, 300);
 }
 
 // ---------- «الطلب» = الشراء (الملاحظة ١٣٣ — ٣٠ نوفمبر ٢٠٢٦) ----------

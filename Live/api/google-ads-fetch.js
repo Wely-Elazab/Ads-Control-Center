@@ -3,7 +3,7 @@
 // اللي طلع منه مفتاح الدخول، والـ developer token لو اتبعت بيتجاهل (بنسيبه لو موجود للتوافق)
 
 import { gaql, adKey, missingSpendKeys, STORE_SEGMENTS, storeRow, storeGaps, AD_TEXT_FIELDS, adText, changeActions, CHANGE_LIMIT,
-  OD_METRICS, OD_BUY_METRICS, orderDayRows, orderDayRef, dropOrderDay, gaqlOd,
+  OD_METRICS, OD_BUY_METRICS, orderDayRows, orderDayRef, dropOrderDay, gaqlOd, errText,
   PURCHASE_ONLY, PURCHASE_ACTION_QUERY, orderKindOf, buyQuery, purchaseKind, withPurchases, buyRows, adDayKey, campKey, campDayKey,
   AD_MEDIA_FIELDS, ASSETS_QUERY, ASSET_BATCH, adAssetRefs, assetMedia, cardImageIds, adThumb, PMAX_GROUPS_QUERY, PMAX_MEDIA_QUERY, pmaxCampMedia,
   shopTopQuery, shopImagesQuery, topProducts, adCopy, adDetailQuery, adMediaList, groupsQuery, groupAssetsQuery, groupCostQuery, groupStoreQuery,
@@ -137,7 +137,9 @@ export default async function handler(req, res) {
     FROM ${from}
     WHERE segments.date BETWEEN '${since}' AND '${until}'${buy ? PURCHASE_ONLY : ''}${where || ''}
   `;
-  const segRows = (query) => gaql(opts, query).then(orderDayRows).catch(function () { return null; });
+  // أول خطأ من استعلامات «الأقرب للمتجر» (storeError في الرد — _google.js errText)
+  const storeWhy = { msg: null };
+  const segRows = (query) => gaql(opts, query).then(orderDayRows).catch(function (err) { if (!storeWhy.msg) storeWhy.msg = errText(err); return null; });
   const onlyStore = (rows) => Array.isArray(rows) ? rows.filter(storeRow) : null;
   const PMAX_ONLY = " AND campaign.advertising_channel_type = 'PERFORMANCE_MAX'";
   const campOf = (row) => row && row.campaign && row.campaign.id;
@@ -251,6 +253,8 @@ export default async function handler(req, res) {
       if (k && txt) adTexts[k] = txt.slice(0, 300);
     });
     res.status(200).json({
+      // ليه «الأقرب للمتجر» مجاش (od: Google رفض أعمدة يوم الطلب في أرقام المنصة، store: استعلامه نفسه فشل) — أول مفتاح عشان يبان في أي قراءة مختصرة
+      storeError: [od.off ? 'od: ' + od.why : '', storeWhy.msg ? 'store: ' + storeWhy.msg : ''].filter(Boolean).join(' | ') || null,
       ads: ads, metrics: dropOrderDay(metrics), periodMetrics: dropOrderDay(periodTotals),
       pmax: Array.isArray(pmax) ? dropOrderDay(pmax) : null,
       pmaxPeriod: Array.isArray(pmaxTotals) ? dropOrderDay(pmaxTotals) : null,

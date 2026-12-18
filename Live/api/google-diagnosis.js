@@ -17,7 +17,7 @@
 // من ١٨ ديسمبر ٢٠٢٦ تحويلات «الأقرب للمتجر» في يوم الطلب زي الكروت (_google.js orderDayRows): الحساب يوم بيوم والحملات والشبكة، والجهاز والدولة
 // كمان (من غير التقسيمين) عشان مجموعهم يفضل على نفس أيام الإجمالي. رقم Google نفسه للفترة (plat) والملخص بأرقام المنصة في يوم الدخول زي لوحته
 
-import { gaql, STORE_SEGMENTS, storeRow, storeKnown, OD_ALL_METRICS, orderDayRows } from './_google.js';
+import { gaql, STORE_SEGMENTS, storeRow, storeKnown, OD_ALL_METRICS, orderDayRows, errText } from './_google.js';
 import { guardRequest } from './_cors.js';
 import { verifyGoogleToken, sendVerifyFailure } from './_verify.js';
 import { text, shaped, TOKEN_MAX, badRequest } from './_input.js';
@@ -139,7 +139,9 @@ export default async function handler(req, res) {
     };
     let store = true, dimPs = runDims(true);
     const convAll = function (flag) { return overRanges(ranges.daily, function (r) { return conv('', 'customer', r, flag ? 'store' : 'platform'); }); };
-    let convDaily = await convAll(true).catch(function () { store = false; return null; });
+    // storeError = خطأ Google اللي رجّع الملخص لأرقام المنصة (أول مفتاح في الرد عشان يبان في أي قراءة مختصرة)
+    let storeError = null;
+    let convDaily = await convAll(true).catch(function (e) { store = false; storeError = errText(e); return null; });
     if (!store) { dimPs = runDims(false); convDaily = await convAll(false); }
     const dailyRes = [await costDaily, convDaily];
     const dimRes = await Promise.all(dimPs);
@@ -196,6 +198,7 @@ export default async function handler(req, res) {
       } catch (e) { plat = null; }
     }
     res.status(200).json({
+      storeError: storeError,
       daily: daily,
       dims: dims,
       plat: plat,

@@ -1322,6 +1322,7 @@
         eq([r.code, r.out.orders], [200, 'conversion']);
         eq(r.out.metrics.map(function (x) { return x.metrics.conversions; }), [10, 0, 1], 'the platform rows: the day the customer came in');
         ok(r.out.metrics.every(function (x) { return !('conversionsByConversionDate' in x.metrics); }), 'the reply keeps its old shape');
+        eq(r.out.storeError, null);
         eq(r.out.storeMetrics.map(function (x) { return [x.adGroupAd.ad.id, x.metrics.conversions, x.metrics.conversionsValue]; }), [['9', 2, 200], ['9', 3, 300], ['8', 1, 100], ['5', 1, 100]],
           'closest to the store: the order-day columns under the usual names');
         // يوم الدخول كان هيقول إن ٧-٩ فجوة (١٠ قصاد ٥ مصنّفة) و٧-٨ لأ (١ قصاد ١) — والعكس هو الصح
@@ -1346,6 +1347,7 @@
       }).then(function (r) {
         g.restore();
         eq([r.code, r.out.metrics.length, r.out.ads.length, r.out.storeMetrics, r.out.storeUncovered], [200, 3, 2, null, []], 'Google refused the columns: the ads load, no comparison');
+        eq([r.out.storeError, Object.keys(r.out)[0]], ['od: bad query', 'storeError'], 'why, first in the reply');
         ok(g.queries.some(function (q) { return /FROM ad_group_ad/.test(q) && /metrics\.cost_micros/.test(q) && /segments\.date/.test(q) && q.indexOf('_by_conversion_date') < 0; }), 'the same query without them');
       }, function (e) { g.restore(); throw e; });
     });
@@ -1770,7 +1772,7 @@
         };
         var opts = { customerId: '1234567890', accessToken: 'x' }, s1 = { off: false };
         return g.gaqlOd(opts, 'SELECT ad_group.id, metrics.cost_micros, ' + g.OD_METRICS + ' FROM ad_group_ad', s1).then(function (rows) {
-          eq([rows.length, s1.off, queries[1]], [1, true, 'SELECT ad_group.id, metrics.cost_micros FROM ad_group_ad'], 'the same query without them');
+          eq([rows.length, s1.off, s1.why, queries[1]], [1, true, 'Unrecognized field', 'SELECT ad_group.id, metrics.cost_micros FROM ad_group_ad'], 'the same query without them');
           var s2 = { off: false };
           return g.gaqlOd(opts, 'SELECT BROKEN, ' + g.OD_METRICS + ' FROM x', s2).then(function () { throw new Error('should fail'); }, function (err) {
             eq([err.status, s2.off], [400, false], 'something else was wrong: the error itself');
@@ -15327,7 +15329,7 @@
     };
     var dimPur = function (out, id) { var d = out.dims.filter(function (x) { return x.id === id; })[0]; return d && d.segs[0] ? d.segs[0].w[0].pur : null; };
     return run().then(function (r) {
-      eq([r.code, r.out.numbers, r.out.dimErrors], [200, 'store', []]);
+      eq([r.code, r.out.numbers, r.out.dimErrors, r.out.storeError], [200, 'store', [], null]);
       var d = r.out.daily.filter(function (x) { return x.date === date; })[0];
       // ٥ بالنقرة + (٧ في يوم الطلب − ٦ مصنّفة) = ٦، والقيمة ٥٠٠ + (٧٠٠ − ٦٠٠) = ٦٠٠ — أعمدة يوم الدخول (١٠) مدخلتش
       eq([d.pur, d.rev], [6, 600], 'order-day columns on both sides of the merge');
@@ -15342,6 +15344,7 @@
       var d = r.out.daily.filter(function (x) { return x.date === date; })[0];
       eq([r.code, r.out.numbers, d.pur, r.out.plat, dimPur(r.out, 'gDevice'), dimPur(r.out, 'country')], [200, 'platform', 10, null, 10, 10],
         'Google refused the order-day columns: the whole summary on the platform numbers, as when it refuses the split');
+      eq([r.out.storeError, Object.keys(r.out)[0]], ['Unrecognized field', 'storeError'], 'why, first in the reply');
     }, function (e) { restore(); throw e; });
   });
 
