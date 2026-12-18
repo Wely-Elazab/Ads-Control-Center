@@ -548,7 +548,7 @@
   }
   // نوع الطلب لكل حساب من آخر تحميل لإعلاناته: بيتبعت مع مقارنة الفترة وأرقام الأيام، فالتعريف واحد في الكارت ومقارنته ولوحة «ما حققته»
   var googleOrders = {};
-  // صفوف تحويلات بس (النقرة خلال ٧ أيام) — بنجمعها لكل مفتاح، ولكل يوم لو daily. null = مفيش مقارنة
+  // صفوف تحويلات بس (النقرة خلال ٧ أيام، في يوم الطلب — api/_google.js orderDayRows) — بنجمعها لكل مفتاح، ولكل يوم لو daily. null = مفيش مقارنة
   function googleStoreSums(rows, keyOf, daily) {
     if (!Array.isArray(rows)) return null;
     var out = {};
@@ -569,7 +569,7 @@
   // التقريب لكل إعلان لوحده كان بيضيّع طلبات: ٣٠ إعلان كل واحد ٠٫٤ = صفر طلبات في الأداة و١٢ في Google.
   // فبنقسم إجمالي مقرّب على الأجزاء بطريقة «الباقي الأكبر»: كل جزء ياخد الجزء الصحيح من رقمه، والباقي بيتوزّع
   // واحد واحد على أكبر الكسور، فالمجموع بيفضل مساوي للإجمالي بالظبط. caps (اختياري) = حد أقصى لكل جزء
-  // (عشان «الأقرب للمتجر» ميطلعش أكبر من رقم المنصة)
+  // (googleWholeOrders: التقريب ميطلّعش «الأقرب للمتجر» أكبر من رقم المنصة لإعلان رقمه عندنا أصلاً مش أكبر)
   function wholeShares(raw, total, caps) {
     var whole = function (v) { return Math.floor(Math.max(0, v || 0) + 1e-9); };
     var out = raw.map(function (v, i) { var w = whole(v); return caps ? Math.min(w, caps[i]) : w; });
@@ -582,7 +582,10 @@
   }
   var sumOf = function (a) { return a.reduce(function (x, y) { return x + (y || 0); }, 0); };
   // الحساب كله (الإعلانات وحملات PMax مع بعض): الإجمالي المقرّب بيتقسم على الإعلانات، ونصيب كل إعلان على أيامه.
-  // رقم المنصة الأول، و«الأقرب للمتجر» بعده بحد أقصى رقم المنصة لنفس الإعلان. نفس الكلام للفترة المختارة
+  // رقم المنصة الأول، و«الأقرب للمتجر» بعده. نفس الكلام للفترة المختارة.
+  // «الأقرب للمتجر» في يوم الطلب ورقم المنصة في يوم دخول العميل (١٨ ديسمبر ٢٠٢٦): أساسين مختلفين، فرقمنا ممكن يزيد عن رقم المنصة فعلاً
+  // (عميل دخل قبل الفترة واشترى فيها — زي Snapchat). الحد بيفضل بس للإعلان اللي رقمه عندنا بكسوره مش أكبر من رقم المنصة: من غيره التقريب لوحده
+  // كان ممكن يطلّع ٢٫٦ قصاد ٢٫٨ = ٣ قصاد ٢، وملاحظة «أكتر من رقم المنصة» تظهر من غير سبب حقيقي
   function googleWholeOrders(list) {
     var rows = list.filter(function (c) { return c._raw; });
     var split = function (pick, caps) {
@@ -593,11 +596,15 @@
       idx.forEach(function (i, j) { out[i] = ints[j]; });
       return out;
     };
-    var inf = function (v) { return v == null ? Infinity : v; };
-    var plat = split(function (c) { return c._raw.plat; });
-    var res = split(function (c) { return c._raw.total; }, plat.map(inf));
-    var pPlat = split(function (c) { return c._raw.periodPlat; });
-    var pRes = split(function (c) { return c._raw.period; }, pPlat.map(inf));
+    var capsOf = function (ints, ours, theirs) {
+      return rows.map(function (c, i) { var o = ours(c), p = theirs(c); return ints[i] != null && o != null && p != null && o <= p + 1e-9 ? ints[i] : Infinity; });
+    };
+    var total = function (c) { return c._raw.total; }, platOf = function (c) { return c._raw.plat; };
+    var period = function (c) { return c._raw.period; }, pPlatOf = function (c) { return c._raw.periodPlat; };
+    var plat = split(platOf);
+    var res = split(total, capsOf(plat, total, platOf));
+    var pPlat = split(pPlatOf);
+    var pRes = split(period, capsOf(pPlat, period, pPlatOf));
     rows.forEach(function (c, i) {
       c.results = res[i];
       c.dailyResults = googleDayShares(c._raw.days, res[i]);
@@ -615,7 +622,9 @@
     return list;
   }
 
-  // يوم بيوم: الصرف، والنتائج والمبيعات = «الأقرب للمتجر» لو موجود (ومش أكبر من رقم المنصة في أي يوم)، وإلا رقم المنصة.
+  // يوم بيوم: الصرف، والنتائج والمبيعات = «الأقرب للمتجر» لو موجود، وإلا رقم المنصة.
+  // من غير حد أعلى برقم المنصة في اليوم (١٨ ديسمبر ٢٠٢٦): «الأقرب» في يوم الطلب ورقم المنصة في يوم دخول العميل، فطلب يوم ١٠ من دخول يوم ٥
+  // مالوش مقابل في رقم المنصة ليوم ١٠ — الحد كان بيمسحه من اليوم ده ومن الإعلان كله (زي ما اتشال من Snapchat في المرحلة ٤).
   // الأيام بالأرقام الأصلية (rawDays)، والأعداد الصحيحة بتتوزّع منها (wholeShares) — مجموع الأيام المكتملة = إجمالي الإعلان.
   // الإجماليات (raw وplatRaw وplatSales) للأيام المكتملة بس، والنهارده (آخر خانة) لوحده — زي meta.js
   function googleDays(days, perDay, storeDay) {
@@ -626,8 +635,8 @@
       if (di < lastIdx) { o.platRaw += res; o.platSales += sales; }
       if (storeDay) {
         var s = storeDay[day.key];
-        res = Math.min(s ? s.results : 0, res);
-        sales = Math.min(s ? s.sales : 0, sales);
+        res = s ? s.results : 0;
+        sales = s ? s.sales : 0;
       }
       o.daily.push(r ? r.spend : 0);
       if (di < lastIdx) o.raw += res;
@@ -648,7 +657,7 @@
     if (pg) return { days: g.rawDays, total: g.raw, plat: compared ? g.platRaw : null, period: pg.raw, periodPlat: pCompared ? pg.platRaw : null, pDays: pg.rawDays.slice(0, -1) };
     return {
       days: g.rawDays, total: g.raw, plat: compared ? g.platRaw : null,
-      period: pRow ? (ps ? Math.min(ps.results, pRow.results) : pRow.results) : null,
+      period: pRow ? (ps ? ps.results : pRow.results) : null,
       periodPlat: pRow && ps ? pRow.results : null
     };
   }
@@ -656,7 +665,7 @@
   function googlePeriod(pRow, ps) {
     if (!pRow) return null;
     if (!ps) return buildPeriod(pRow.spend, Math.round(pRow.results), pRow.sales);
-    var p = buildPeriod(pRow.spend, Math.round(Math.min(ps.results, pRow.results)), Math.min(ps.sales, pRow.sales));
+    var p = buildPeriod(pRow.spend, Math.round(ps.results), ps.sales);
     p.plat = { results: Math.round(pRow.results), sales: pRow.sales };
     return p;
   }
@@ -673,8 +682,7 @@
   function googlePd(pg, pDays) {
     return { dates: pDays.slice(0, -1).map(function (d) { return d.key; }), spend: pg.daily.slice(0, -1), results: pg.dailyResults.slice(0, -1), sales: pg.dailySales.slice(0, -1) };
   }
-  // الفترة من أيامها: نفس حساب الأسبوع («الأقرب للمتجر» بحد المنصة في كل يوم)، فالمجموع = مجموع الأيام زي Meta وSnapchat.
-  // استعلام المجموع بيحط الحد على الإجمالي، ويوم بيوم ممكن يطلع أقل — فالكارت كان هيقول رقم وأيامه تحته رقم تاني
+  // الفترة من أيامها: نفس حساب الأسبوع، فالمجموع = مجموع الأيام زي Meta وSnapchat — الكارت ميقولش رقم وأيامه تحته رقم تاني
   function googlePeriodFromDays(pg, pd, compared) {
     var p = buildPeriod(sumOf(pd.spend), Math.round(pg.raw), sumOf(pd.sales));
     if (compared) p.plat = { results: Math.round(pg.platRaw), sales: pg.platSales };

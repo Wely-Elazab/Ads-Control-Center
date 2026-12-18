@@ -4287,8 +4287,9 @@
       return k && t(k) !== k ? t(k) : I18N.countPhrase(n, key, fmtNum);
     };
     var gonePhrase = I18N.countPhrase(gone, key, fmtNum);
-    // «الأقرب» أكبر من رقم المنصة: Snapchat بس (المرحلة ٤، ١٧ أكتوبر ٢٠٢٦) — رقم المنصة بيوم ظهور الإعلان زي Ads Manager، و«الأقرب»
-    // بيوم الطلب (api/snapchat-ads-fetch.js). Meta وGoogle الرقمين عندهم على نفس الأساس، و«الأقرب» مبيعداش رقم المنصة
+    // «الأقرب» أكبر من رقم المنصة: Snapchat (المرحلة ٤، ١٧ أكتوبر ٢٠٢٦) وGoogle (١٨ ديسمبر ٢٠٢٦) — رقم المنصة بيوم ظهور الإعلان في Snapchat
+    // وبيوم دخول العميل في Google زي لوحتهم، و«الأقرب» بيوم الطلب (api/snapchat-ads-fetch.js وapi/_google.js orderDayRows). Meta الرقمين عنده
+    // على نفس الأساس، و«الأقرب» مبيعداش رقم المنصة
     if ((p.results || 0) > (pp.results || 0)) {
       return pp.results > 0 ? t('cmp.noteMore', { head: t('cmp.head.' + (CMP_HEADS[head] ? head : 'generic')), kept: nom(p.results), kv: val(p.sales), plat: nom(pp.results) })
         : t('cmp.noteMoreNone', { head: t('cmp.head.' + (CMP_HEADS[head] ? head : 'generic')), kept: nom(p.results), kv: val(p.sales) });

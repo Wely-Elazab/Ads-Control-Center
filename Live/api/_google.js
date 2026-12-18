@@ -4,9 +4,9 @@
 export const GOOGLE_ADS_API = 'https://googleads.googleapis.com/v24';
 
 // «الأقرب للمتجر» (قرار ٦ أكتوبر ٢٠٢٦): التحويلات اللي Google بينسبها لنقرة على الإعلان (مش ظهور ولا مشاهدة فيديو)
-// وحصلت خلال ٧ أيام منها. التقسيمين دول بيتطلبوا مع مقاييس التحويلات بس (مش الصرف والنقرات)، ومش متاحين
-// مع الجهاز (segments.device) ولا الدولة (user_location_view). «آخر نقرة» مش ممكنة من الاستعلام: نموذج الإسناد
-// متحدد على إجراء التحويل نفسه. Google بيقول إن الأيام محسوبة «من الظهور» (وثائق ConversionLagBucket)
+// وحصلت خلال ٧ أيام منها — ومن ١٨ ديسمبر ٢٠٢٦ محسوبة في يوم الطلب نفسه زي المتجر (orderDayRows تحت). التقسيمين دول بيتطلبوا مع مقاييس
+// التحويلات بس (مش الصرف والنقرات)، ومش متاحين مع الجهاز (segments.device) ولا الدولة (user_location_view). «آخر نقرة» مش ممكنة من الاستعلام:
+// نموذج الإسناد متحدد على إجراء التحويل نفسه. Google بيقول إن الأيام محسوبة «من الظهور» (وثائق ConversionLagBucket)
 export const STORE_LAGS = ['LESS_THAN_ONE_DAY', 'ONE_TO_TWO_DAYS', 'TWO_TO_THREE_DAYS', 'THREE_TO_FOUR_DAYS', 'FOUR_TO_FIVE_DAYS', 'FIVE_TO_SIX_DAYS', 'SIX_TO_SEVEN_DAYS'];
 export const STORE_SEGMENTS = 'segments.conversion_attribution_event_type, segments.conversion_lag_bucket';
 // الصف يتحسب في «الأقرب للمتجر» بس لو نوعه نقرة ومدته ٧ أيام أو أقل. الفلترة هنا في الكود مش في WHERE (التدقيق الشامل ٢٦ نوفمبر ٢٠٢٦،
@@ -46,6 +46,53 @@ export function storeGaps(platRows, segRows, keyOf) {
   }).map(function (k) { return { k: k, p: round2(plat[k]), c: round2(known[k] || 0), a: round2(all[k] || 0) }; });
 }
 
+// ---------- يوم الطلب (١٨ ديسمبر ٢٠٢٦ — بموافقة صاحب المنتج) ----------
+// أعمدة Google العادية (metrics.conversions وأخواتها) بتسجّل الطلب في يوم دخول العميل من الإعلان، والمتجر بيسجّله في يومه: عميل دخل ٥ ديسمبر
+// واشترى ١٠ = طلب يوم ٥ عند Google ويوم ١٠ في المتجر، وطلبات آخر أيام الفترة كانت بتيجي من دخول جواها بس فشرط الـ ٧ أيام مكانش بيستبعد حاجة.
+// فـ«الأقرب للمتجر» من أعمدة «يوم التحويل» (وثائق metrics v24: «When this column is selected with date, the values in date column means the
+// conversion date») بنفس التقسيمات: النوع والمدة والفئة. رقم المنصة بيفضل من الأعمدة العادية = عمود Conversions في Google Ads بالظبط، فالأساسين
+// مختلفين و«الأقرب» ممكن يزيد عن رقم المنصة في يوم أو لإعلان (عميل دخل قبل الفترة واشترى فيها) — زي Snapchat
+export const OD_METRICS = 'metrics.conversions_by_conversion_date, metrics.conversions_value_by_conversion_date';
+export const OD_ALL_METRICS = 'metrics.conversions_by_conversion_date, metrics.all_conversions_by_conversion_date, metrics.conversions_value_by_conversion_date, ' +
+  'metrics.all_conversions_value_by_conversion_date';
+export const OD_BUY_METRICS = 'segments.conversion_action_category, ' + OD_ALL_METRICS;
+// صفوف يوم الطلب بأسماء المقاييس العادية (conversions وconversionsValue وallConversions وallConversionsValue) — فstoreRow وbuyRows وstoreGaps
+// والأداة بيقروها زي ما هي. Google مبيرجّعش المقياس اللي قيمته صفر في الرد، فالناقص = صفر
+export function orderDayRows(rows) {
+  if (!Array.isArray(rows)) return rows;
+  return rows.map(function (r) {
+    const m = (r && r.metrics) || {};
+    return Object.assign({}, r, { metrics: { conversions: num(m.conversionsByConversionDate), conversionsValue: num(m.conversionsValueByConversionDate),
+      allConversions: num(m.allConversionsByConversionDate), allConversionsValue: num(m.allConversionsValueByConversionDate) } });
+  });
+}
+// إجمالي يوم الطلب لكل مفتاح (من غير النوع والمدة): الأساس اللي storeGaps بيقارن بيه المصنّف — صفوف الشراء لو الطلب شراء (kind)، وإلا صفوف
+// التكلفة. الاتنين فيهم أعمدة يوم الطلب جنب أرقام المنصة (buyQuery واستعلامات التكلفة)
+export function orderDayRef(costRows, buys, kind) {
+  return kind && kind !== 'conversion' ? buyRows(orderDayRows(buys), kind) : orderDayRows(costRows);
+}
+// صفوف المنصة من غير أعمدة يوم الطلب بعد ما orderDayRef أخد منها أساس المقارنة: الرد للأداة بنفس شكله قبلها
+const OD_FIELDS = ['conversionsByConversionDate', 'conversionsValueByConversionDate', 'allConversionsByConversionDate', 'allConversionsValueByConversionDate'];
+export function dropOrderDay(rows) {
+  if (!Array.isArray(rows)) return rows;
+  return rows.map(function (r) {
+    const m = r && r.metrics;
+    if (!m || !OD_FIELDS.some(function (f) { return f in m; })) return r;
+    const out = {};
+    Object.keys(m).forEach(function (f) { if (OD_FIELDS.indexOf(f) < 0) out[f] = m[f]; });
+    return Object.assign({}, r, { metrics: out });
+  });
+}
+// استعلام أرقام المنصة ومعاه أعمدة يوم الطلب: لو Google رفضه كاستعلام (٤٠٠) ونفس الاستعلام من غيرها نجح، بنكمّل بيه وstate.off بيقول إن
+// «الأقرب للمتجر» مالوش أساس في الطلب ده — الأداة بتعرض رقم المنصة من غير مقارنة، زي فشل استعلامه. الأعمدة الجديدة مبتوقفش تحميل الإعلانات أبداً
+const OD_IN_QUERY = /_by_conversion_date/, OD_STRIP = /,\s*metrics\.[a-z_]+_by_conversion_date/g;
+export function gaqlOd(opts, query, state) {
+  return gaql(opts, query).catch(function (err) {
+    if (!err || err.status !== 400 || !OD_IN_QUERY.test(query)) throw err;
+    return gaql(opts, query.replace(OD_STRIP, '')).then(function (rows) { if (state) state.off = true; return rows; });
+  });
+}
+
 // ---------- «الطلب» = الشراء (الملاحظة ١٣٣ — ٣٠ نوفمبر ٢٠٢٦) ----------
 // «التحويلات» في Google (metrics.conversions) = كل الإجراءات الأساسية بأي فئة: تسجيل، اتصال، إضافة للسلة لو اتعملت أساسية (وثائق metrics v24:
 // «This only includes conversion actions which include_in_conversions_metric attribute is set to true»). ملخص المتجر بيعدّ فئة الشراء بس
@@ -60,9 +107,11 @@ export const PURCHASE_ONLY = " AND segments.conversion_action_category = 'PURCHA
 // فيه إجراء شراء مفعّل في الحساب؟ (وثائق conversion_action v24: الحالة ENABLED أو HIDDEN أو REMOVED). من غيره حساب عنده إجراء شراء ومباعش في
 // الأيام دي كان هيرجع لـ«التحويل» (إضافة للسلة مثلاً) بدل «صفر طلبات» — والصرف من غير طلبات هو أهم تنبيه في الأداة
 export const PURCHASE_ACTION_QUERY = "SELECT conversion_action.id FROM conversion_action WHERE conversion_action.category = 'PURCHASE' AND conversion_action.status = 'ENABLED' LIMIT 1";
-// استعلام شراء يوم بيوم لنفس مفاتيح استعلام التكلفة (select) — المجاميع بتتحسب من أيامه
+// استعلام شراء يوم بيوم لنفس مفاتيح استعلام التكلفة (select) — المجاميع بتتحسب من أيامه. ومعاه أعمدة يوم الطلب: أساس مقارنة «الأقرب للمتجر»
+// بالشراء (orderDayRef) — بيتطلب بـ gaqlOd
 export function buyQuery(from, select, since, until, where) {
-  return 'SELECT ' + select + ', segments.date, ' + BUY_METRICS + ' FROM ' + from + " WHERE segments.date BETWEEN '" + since + "' AND '" + until + "'" + PURCHASE_ONLY + (where || '');
+  return 'SELECT ' + select + ', segments.date, ' + BUY_METRICS + ', ' + OD_ALL_METRICS + ' FROM ' + from + " WHERE segments.date BETWEEN '" + since + "' AND '" + until + "'" +
+    PURCHASE_ONLY + (where || '');
 }
 function num(v) { const n = Number(v); return isFinite(n) ? n : 0; }
 function isPurchase(row) { return !!(row && row.segments && row.segments.conversionActionCategory === 'PURCHASE'); }
@@ -338,14 +387,14 @@ export function groupAssetsQuery(campId) {
     'asset.youtube_video_asset.youtube_video_id, asset.youtube_video_asset.youtube_video_title FROM asset_group_asset WHERE campaign.id = ' + campId +
     " AND asset_group.status != 'REMOVED' AND asset_group_asset.status != 'REMOVED' AND asset_group_asset.field_type IN ('" + GROUP_FIELDS.join("', '") + "')";
 }
-// صرف كل مجموعة (ومعاه التحويلات للحساب اللي الطلب فيه مش شراء)
+// صرف كل مجموعة (ومعاه التحويلات للحساب اللي الطلب فيه مش شراء)، وتحويلات يوم الطلب = أساس مقارنة «الأقرب للمتجر» (orderDayRef) — بـ gaqlOd
 export function groupCostQuery(campId, since, until) {
-  return 'SELECT asset_group.id, metrics.cost_micros, metrics.conversions, metrics.conversions_value FROM asset_group WHERE campaign.id = ' + campId +
+  return 'SELECT asset_group.id, metrics.cost_micros, metrics.conversions, metrics.conversions_value, ' + OD_METRICS + ' FROM asset_group WHERE campaign.id = ' + campId +
     " AND segments.date BETWEEN '" + since + "' AND '" + until + "'";
 }
-// «الأقرب للمتجر» لكل مجموعة بنفس تعريف الكارت (التقسيمين بلا فلتر — storeRow)، بالشراء لو الطلب شراء
+// «الأقرب للمتجر» لكل مجموعة بنفس تعريف الكارت (التقسيمين بلا فلتر — storeRow، في يوم الطلب — orderDayRows)، بالشراء لو الطلب شراء
 export function groupStoreQuery(campId, since, until, buy) {
-  return 'SELECT asset_group.id, ' + STORE_SEGMENTS + ', ' + (buy ? BUY_METRICS : 'metrics.conversions, metrics.conversions_value') + ' FROM asset_group WHERE campaign.id = ' + campId +
+  return 'SELECT asset_group.id, ' + STORE_SEGMENTS + ', ' + (buy ? OD_BUY_METRICS : OD_METRICS) + ' FROM asset_group WHERE campaign.id = ' + campId +
     " AND segments.date BETWEEN '" + since + "' AND '" + until + "'" + (buy ? PURCHASE_ONLY : '');
 }
 export function groupKey(row) { return row && row.assetGroup && row.assetGroup.id ? String(row.assetGroup.id) : null; }
@@ -359,17 +408,19 @@ function sumBy(rows, keyOf, pick) {
   });
   return out;
 }
-// أعداد صحيحة مجموعها = تقريب المجموع (الباقي الأكبر — زي js/google.js wholeShares)
-export function wholeSplit(values) {
+// أعداد صحيحة مجموعها = تقريب المجموع (الباقي الأكبر — زي js/google.js wholeShares). caps (اختياري) = حد أقصى لكل جزء: الجزء اللي وصل حده
+// مبياخدش من الباقي
+export function wholeSplit(values, caps) {
   const total = Math.round(values.reduce(function (a, b) { return a + (b > 0 ? b : 0); }, 0));
-  const base = values.map(function (v) { return v > 0 ? Math.floor(v) : 0; });
+  const base = values.map(function (v, i) { const w = v > 0 ? Math.floor(v) : 0; return caps ? Math.min(w, caps[i]) : w; });
   let left = total - base.reduce(function (a, b) { return a + b; }, 0);
   values.map(function (v, i) { return { i: i, r: v > 0 ? v - Math.floor(v) : 0 }; }).sort(function (a, b) { return b.r - a.r || a.i - b.i; })
-    .forEach(function (x) { if (left > 0 && x.r > 0) { base[x.i] += 1; left -= 1; } });
+    .forEach(function (x) { if (left > 0 && x.r > 0 && (!caps || base[x.i] < caps[x.i])) { base[x.i] += 1; left -= 1; } });
   return base;
 }
 // المجموعات بمحتواها وأرقامها. costRows = الصرف، buys = صفوف الشراء يوم بيوم (null لو الطلب مش شراء — التحويلات من costRows)، segRows = صفوف
-// «الأقرب للمتجر» (null = طلبها فشل: أرقام المنصة). المجموعة اللي Google مصنّفش تحويلاتها (storeGaps) بأرقام المنصة زي كارت الحملة
+// «الأقرب للمتجر» في يوم الطلب بأسماء المقاييس العادية (orderDayRows — null = طلبها فشل: أرقام المنصة). المجموعة اللي Google مصنّفش تحويلاتها
+// (storeGaps على إجمالي يوم الطلب من نفس الصفوف — orderDayRef) بأرقام المنصة زي كارت الحملة
 export function assetGroupsDetail(groupRows, assetRows, costRows, buys, segRows, kind) {
   const buy = Array.isArray(buys);
   const plat = sumBy(costRows, groupKey, function (r) { const m = r.metrics || {}; return { spend: num(m.costMicros) / 1e6, results: buy ? 0 : num(m.conversions), sales: buy ? 0 : num(m.conversionsValue) }; });
@@ -379,10 +430,7 @@ export function assetGroupsDetail(groupRows, assetRows, costRows, buys, segRows,
   }
   const seg = Array.isArray(segRows) ? (buy ? buyRows(segRows, kind) : segRows) : null;
   const gaps = {};
-  if (seg) {
-    const platRows = Object.keys(plat).map(function (k) { return { assetGroup: { id: k }, metrics: { conversions: plat[k].results } }; });
-    storeGaps(platRows, seg, groupKey).forEach(function (g) { gaps[g.k] = true; });
-  }
+  if (seg) storeGaps(orderDayRef(costRows, buys, buy ? kind : 'conversion'), seg, groupKey).forEach(function (g) { gaps[g.k] = true; });
   const store = seg ? sumBy(seg.filter(storeRow), groupKey, function (r) { const m = r.metrics || {}; return { results: num(m.conversions), sales: num(m.conversionsValue) }; }) : null;
   const content = {};
   (assetRows || []).forEach(function (r) {
@@ -409,13 +457,16 @@ export function assetGroupsDetail(groupRows, assetRows, costRows, buys, segRows,
       id: k, name: String(g.name || '').slice(0, 200), status: g.status || null, primaryStatus: g.primaryStatus || null, strength: g.adStrength || null,
       url: httpsUrl(Array.isArray(g.finalUrls) ? g.finalUrls[0] : null),
       spend: p.spend,
-      // «الأقرب للمتجر» مش أكبر من رقم المنصة (زي الكارت)، والمجموعة من غيره = رقم المنصة
-      raw: s ? Math.min(s.results, p.results) : p.results, sales: s ? Math.min(s.sales, p.sales) : p.sales, platRaw: p.results, platSales: p.sales, compared: !!s,
+      // «الأقرب للمتجر» في يوم الطلب، ورقم المنصة في يوم دخول العميل — أساسين مختلفين فمن غير حد أعلى (١٨ ديسمبر ٢٠٢٦، زي الكارت).
+      // المجموعة من غيره = رقم المنصة
+      raw: s ? s.results : p.results, sales: s ? s.sales : p.sales, platRaw: p.results, platSales: p.sales, compared: !!s,
       headlines: c.headlines.slice(0, 15), descriptions: c.descriptions.slice(0, 5), images: c.images.slice(0, 20), logos: c.logos.slice(0, 5), videos: c.videos.slice(0, 5)
     });
   });
-  // الأعداد الصحيحة على مستوى الحملة (كسور Google)، والمجموعات الأعلى صرفاً الأول
-  const whole = wholeSplit(list.map(function (g) { return g.raw; })), wholePlat = wholeSplit(list.map(function (g) { return g.platRaw; }));
+  // الأعداد الصحيحة على مستوى الحملة (كسور Google)، والمجموعات الأعلى صرفاً الأول. المجموعة اللي رقمها عندنا مش أكبر من رقم المنصة بكسوره
+  // ميطلعلهاش بالتقريب أكبر منه (من غير الحد كان ممكن ٢٫٦ قصاد ٢٫٨ يطلعوا ٣ قصاد ٢)
+  const wholePlat = wholeSplit(list.map(function (g) { return g.platRaw; }));
+  const whole = wholeSplit(list.map(function (g) { return g.raw; }), list.map(function (g, i) { return g.raw <= g.platRaw + 1e-9 ? wholePlat[i] : Infinity; }));
   list.forEach(function (g, i) { g.results = whole[i]; g.platResults = wholePlat[i]; delete g.raw; delete g.platRaw; });
   return list.sort(function (a, b) { return b.spend - a.spend || (a.status === 'ENABLED' ? -1 : 0) - (b.status === 'ENABLED' ? -1 : 0); });
 }
@@ -567,18 +618,23 @@ export function adKey(row) {
   return g && a ? String(g) + '-' + String(a) : null;
 }
 // إعلانات صرفت في الفترة ومش موجودة في قائمة الإعلانات — غالباً اتحذفت (REMOVED) بعد ما صرفت.
-// من غيرها صرفها كان بيختفي من الأرقام، فالإجمالي يطلع أقل من لوحة Google
-export function missingSpendKeys(adRows, metricLists) {
+// من غيرها صرفها كان بيختفي من الأرقام، فالإجمالي يطلع أقل من لوحة Google. storeLists = صفوف «الأقرب للمتجر» (بعد buyRows لو الطلب شراء):
+// الإعلان المحذوف اللي ليه طلب في الفترة من غير صرف فيها (عميل دخل منه قبلها واشترى جواها — يوم الطلب، ١٨ ديسمبر ٢٠٢٦) بيتجاب برضه،
+// وإلا طلبه كان هيختفي من مجموع الحساب
+export function missingSpendKeys(adRows, metricLists, storeLists) {
   const have = new Set((adRows || []).map(adKey));
   const keys = new Set(), adIds = new Set();
+  const add = function (row) {
+    const k = adKey(row);
+    if (!k || have.has(k)) return;
+    keys.add(k);
+    adIds.add(String(row.adGroupAd.ad.id).replace(/\D/g, ''));
+  };
   (metricLists || []).forEach(function (rows) {
-    (rows || []).forEach(function (row) {
-      const k = adKey(row);
-      const cost = Number((row.metrics && row.metrics.costMicros) || 0);
-      if (!k || cost <= 0 || have.has(k)) return;
-      keys.add(k);
-      adIds.add(String(row.adGroupAd.ad.id).replace(/\D/g, ''));
-    });
+    (rows || []).forEach(function (row) { if (Number((row.metrics && row.metrics.costMicros) || 0) > 0) add(row); });
+  });
+  (storeLists || []).forEach(function (rows) {
+    (rows || []).forEach(function (row) { if (storeRow(row) && convOf(row) > 0) add(row); });
   });
   return { keys: Array.from(keys), adIds: Array.from(adIds).filter(Boolean) };
 }

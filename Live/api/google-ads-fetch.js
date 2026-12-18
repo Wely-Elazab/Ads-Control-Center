@@ -3,7 +3,8 @@
 // اللي طلع منه مفتاح الدخول، والـ developer token لو اتبعت بيتجاهل (بنسيبه لو موجود للتوافق)
 
 import { gaql, adKey, missingSpendKeys, STORE_SEGMENTS, storeRow, storeGaps, AD_TEXT_FIELDS, adText, changeActions, CHANGE_LIMIT,
-  BUY_METRICS, PURCHASE_ONLY, PURCHASE_ACTION_QUERY, orderKindOf, buyQuery, purchaseKind, withPurchases, buyRows, adDayKey, campKey, campDayKey,
+  OD_METRICS, OD_BUY_METRICS, orderDayRows, orderDayRef, dropOrderDay, gaqlOd,
+  PURCHASE_ONLY, PURCHASE_ACTION_QUERY, orderKindOf, buyQuery, purchaseKind, withPurchases, buyRows, adDayKey, campKey, campDayKey,
   AD_MEDIA_FIELDS, ASSETS_QUERY, ASSET_BATCH, adAssetRefs, assetMedia, cardImageIds, adThumb, PMAX_GROUPS_QUERY, PMAX_MEDIA_QUERY, pmaxCampMedia,
   shopTopQuery, shopImagesQuery, topProducts, adCopy, adDetailQuery, adMediaList, groupsQuery, groupAssetsQuery, groupCostQuery, groupStoreQuery,
   assetGroupsDetail, productsQuery, productBuysQuery, productsDetail } from './_google.js';
@@ -84,6 +85,9 @@ export default async function handler(req, res) {
   `;
   // لو الحساب/الإصدار رفض حقول primary_status، بنرجع للاستعلام العادي بدل ما الإعلانات متحمّلش
   const adsWhere = (where) => gaql(opts, adsQuery(true, where)).catch(function () { return gaql(opts, adsQuery(false, where)); });
+  // أرقام المنصة ومعاها تحويلات يوم الطلب (OD_METRICS): أساس مقارنة «الأقرب للمتجر» لنفس المفاتيح (_google.js orderDayRef). بتتشال من الرد
+  // (dropOrderDay). الاستعلامات اللي فيها أعمدة يوم الطلب بتتطلب بـ gaqlOd: لو Google رفضها، أرقام المنصة بتيجي ومفيش مقارنة (od.off)
+  const od = { off: false };
   const metricsQuery = `
     SELECT
       ad_group.id,
@@ -92,7 +96,8 @@ export default async function handler(req, res) {
       metrics.cost_micros,
       metrics.clicks,
       metrics.conversions,
-      metrics.conversions_value
+      metrics.conversions_value,
+      ${OD_METRICS}
     FROM ad_group_ad
     WHERE segments.date BETWEEN '${range.since}' AND '${range.until}'
   `;
@@ -100,8 +105,9 @@ export default async function handler(req, res) {
   // حملات Performance Max مفيهاش مجموعات إعلانية ولا إعلانات (ad_group_ad) — Google بتوزّع ميزانيتها
   // على كل أماكن الظهور ومبترجّعش أرقام كل إعلان لوحده. من غير الاستعلام ده صرفها كان بيختفي خالص
   // من الأداة، فالإجمالي بيطلع أقل من لوحة Google. بنجيبها على مستوى الحملة (صف لكل حملة × يوم)،
-  // ومعاها اسمها وحالتها — فحملة PMax بتظهر لو صرفت في آخر ٧ أيام أو في الفترة المختارة
-  const pmaxQuery = (withPrimaryStatus, since, until, daily) => `
+  // ومعاها اسمها وحالتها — فحملة PMax بتظهر لو صرفت في آخر ٧ أيام أو في الفترة المختارة (أو جالها طلب فيها في يومه — withOd).
+  // withOd = معاها تحويلات يوم الطلب (أساس مقارنة الأسبوع ومجموع الفترة — أيام الفترة بتقارن بمفاتيح مجموعها)
+  const pmaxQuery = (withPrimaryStatus, since, until, daily, withOd) => `
     SELECT
       campaign.id,
       campaign.name,
@@ -111,25 +117,27 @@ export default async function handler(req, res) {
       segments.date,` : ''}
       metrics.cost_micros,
       metrics.conversions,
-      metrics.conversions_value
+      metrics.conversions_value${withOd ? `,
+      ${OD_METRICS}` : ''}
     FROM campaign
     WHERE campaign.advertising_channel_type = 'PERFORMANCE_MAX'
       AND segments.date BETWEEN '${since}' AND '${until}'
   `;
-  const pmaxRows = (since, until, daily) => gaql(opts, pmaxQuery(true, since, until, daily))
-    .catch(function () { return gaql(opts, pmaxQuery(false, since, until, daily)); });
+  const pmaxRows = (since, until, daily, withOd) => gaqlOd(opts, pmaxQuery(true, since, until, daily, withOd), od)
+    .catch(function () { return gaqlOd(opts, pmaxQuery(false, since, until, daily, withOd), od); });
 
   // «الأقرب للمتجر» جنب أرقام المنصة (_google.js): استعلامات تحويلات بس، للإعلانات ولحملات PMax، لآخر ٧ أيام
   // وللفترة المختارة. فشلها = null، والأداة بتعرض رقم المنصة زي الأول من غير مقارنة.
   // من غير فلتر النوع والمدة في WHERE (التدقيق الشامل ٢٦ نوفمبر ٢٠٢٦): الصفوف كلها بتيجي، وstoreRow بيفلترها هنا (onlyStore)،
-  // وstoreGaps بيقارنها برقم المنصة لنفس المفتاح — المفتاح اللي Google مصنّفش تحويلاته بيرجع في storeUncovered.
-  // buy = الطلب شراء (الملاحظة ١٣٣): فئة الشراء بس، بمقاييس الأساسي و«كل التحويلات» (buyRows بيختار منهم حسب نوع الحساب)
+  // وstoreGaps بيقارنها بإجمالي يوم الطلب لنفس المفتاح (orderDayRef) — المفتاح اللي Google مصنّفش تحويلاته بيرجع في storeUncovered.
+  // buy = الطلب شراء (الملاحظة ١٣٣): فئة الشراء بس، بمقاييس الأساسي و«كل التحويلات» (buyRows بيختار منهم حسب نوع الحساب).
+  // المقاييس في يوم الطلب (١٨ ديسمبر ٢٠٢٦ — _google.js orderDayRows بيرجّعها بأسماء المقاييس العادية)
   const storeQuery = (from, select, since, until, daily, where, buy) => `
-    SELECT ${select},${daily ? ' segments.date,' : ''} ${STORE_SEGMENTS}, ${buy ? BUY_METRICS : 'metrics.conversions, metrics.conversions_value'}
+    SELECT ${select},${daily ? ' segments.date,' : ''} ${STORE_SEGMENTS}, ${buy ? OD_BUY_METRICS : OD_METRICS}
     FROM ${from}
     WHERE segments.date BETWEEN '${since}' AND '${until}'${buy ? PURCHASE_ONLY : ''}${where || ''}
   `;
-  const segRows = (query) => gaql(opts, query).catch(function () { return null; });
+  const segRows = (query) => gaql(opts, query).then(orderDayRows).catch(function () { return null; });
   const onlyStore = (rows) => Array.isArray(rows) ? rows.filter(storeRow) : null;
   const PMAX_ONLY = " AND campaign.advertising_channel_type = 'PERFORMANCE_MAX'";
   const campOf = (row) => row && row.campaign && row.campaign.id;
@@ -139,17 +147,17 @@ export default async function handler(req, res) {
   // الطلب = الشراء زي ملخص المتجر (الملاحظة ١٣٣ — _google.js purchaseKind). orders من الأداة (مقارنة الفترة) = نفس تعريف كروتها، ومن غيره
   // السيرفر بيحدد. استعلام شراء فشل بيرجع خطأه بدل ما يوقف الباقي — اللي لازم منهم بيوقف الطلب تحت
   const asked = orderKindOf(body.orders), wantBuy = asked !== 'conversion';
-  const buyRowsOf = (query) => gaql(opts, query).catch(function (err) { return { failed: err }; });
+  const buyRowsOf = (query) => gaqlOd(opts, query, od).catch(function (err) { return { failed: err }; });
 
   try {
     const custom = !periodRange.isDefault;
     // مجاميع الفترة المختارة: صف واحد لكل إعلان (من غير تقسيم بالأيام). آخر ٧ أيام مش محتاجة طلب إضافي
     const periodQuery = `
-      SELECT ad_group.id, ad_group_ad.ad.id, metrics.cost_micros, metrics.conversions, metrics.conversions_value
+      SELECT ad_group.id, ad_group_ad.ad.id, metrics.cost_micros, metrics.conversions, metrics.conversions_value, ${OD_METRICS}
       FROM ad_group_ad
       WHERE segments.date BETWEEN '${periodRange.since}' AND '${periodRange.until}'
     `;
-    const periodRows = custom ? gaql(opts, periodQuery).catch(function () { return null; }) : Promise.resolve(null);
+    const periodRows = custom ? gaqlOd(opts, periodQuery, od).catch(function () { return null; }) : Promise.resolve(null);
     // الفترة يوم بيوم لكل إعلان (٣ نوفمبر ٢٠٢٦ — تقييم الإعلان على الفترة نفسها، js/google.js pd)، و«الأقرب للمتجر» بنفس الأيام.
     // المجموع فوق بيفضل زي ما هو للكروت (Google بيرجّع كسور طلبات، وتقسيمها على الأيام والإعلانات بيتعمل في الأداة)
     const periodDailyQuery = `
@@ -159,10 +167,10 @@ export default async function handler(req, res) {
     `;
     const periodDaily = custom ? gaql(opts, periodDailyQuery).catch(function () { return null; }) : Promise.resolve(null);
     // فشل استعلامات PMax مش بيوقف تحميل الإعلانات — بيرجع كملاحظة في الواجهة
-    const pmaxDaily = pmaxRows(range.since, range.until, true).catch(function (err) { return { error: String(err && err.message ? err.message : err) }; });
-    const pmaxPeriod = custom ? pmaxRows(periodRange.since, periodRange.until, false).catch(function () { return null; }) : Promise.resolve(null);
+    const pmaxDaily = pmaxRows(range.since, range.until, true, true).catch(function (err) { return { error: String(err && err.message ? err.message : err) }; });
+    const pmaxPeriod = custom ? pmaxRows(periodRange.since, periodRange.until, false, true).catch(function () { return null; }) : Promise.resolve(null);
     // PMax يوم بيوم للفترة كمان (٣ نوفمبر ٢٠٢٦ — نفس سبب الإعلانات فوق: حكم الحملة على أيام الفترة نفسها)
-    const pmaxPeriodDaily = custom ? pmaxRows(periodRange.since, periodRange.until, true).catch(function () { return null; }) : Promise.resolve(null);
+    const pmaxPeriodDaily = custom ? pmaxRows(periodRange.since, periodRange.until, true, false).catch(function () { return null; }) : Promise.resolve(null);
 
     // «الأقرب للمتجر» (st): الإعلانات وPMax للأسبوع، والفترة مجموع ويوم بيوم. لو الطلب شراء أو لسه مش معروف بتتطلب بالشراء (أغلب حسابات
     // المتاجر) جنب الباقي، والحساب اللي يطلع مفيهوش شراء بتتطلبله تاني زي الأول تحت
@@ -185,7 +193,7 @@ export default async function handler(req, res) {
     const action = asked ? Promise.resolve(null) : gaql(opts, PURCHASE_ACTION_QUERY).then(function (rows) { return rows.length > 0; }, function () { return null; });
     const texts = gaql(opts, textsQuery).catch(function () { return null; });
 
-    const results = await Promise.all([adsWhere(ACTIVE_ONLY), gaql(opts, metricsQuery), periodRows, pmaxDaily, pmaxPeriod, storeAll(wantBuy), periodDaily, action, pmaxPeriodDaily, texts, buys]);
+    const results = await Promise.all([adsWhere(ACTIVE_ONLY), gaqlOd(opts, metricsQuery, od), periodRows, pmaxDaily, pmaxPeriod, storeAll(wantBuy), periodDaily, action, pmaxPeriodDaily, texts, buys]);
     let ads = results[0], metrics = results[1], periodTotals = results[2], pmax = results[3], pmaxTotals = results[4], st = results[5];
     let pDaily = results[6], pmaxPDaily = results[8];
     const b = results[10];
@@ -209,10 +217,12 @@ export default async function handler(req, res) {
       else if (custom) { pmaxPDaily = null; pmaxTotals = null; }
       st = st.map(function (rows) { return buyRows(rows, kind); });
     } else if (wantBuy) st = await storeAll(false);
+    // Google رفض أعمدة يوم الطلب في استعلام من أرقام المنصة (gaqlOd): مفيش أساس نقارن بيه — أرقام المنصة من غير «الأقرب للمتجر»، زي فشل استعلامه
+    if (od.off) st = st.map(function () { return null; });
 
-    // إعلانات اتحذفت بعد ما صرفت في الفترة: بنجيبها برقمها (حتى لو محذوفة) عشان صرفها يتحسب.
+    // إعلانات اتحذفت بعد ما صرفت في الفترة (أو جالها طلب فيها في يومه): بنجيبها برقمها (حتى لو محذوفة) عشان صرفها وطلبها يتحسبوا.
     // دفعات ٥٠٠ رقم في الاستعلام. فشلها مش بيوقف التحميل
-    const missing = missingSpendKeys(ads, [metrics, periodTotals]);
+    const missing = missingSpendKeys(ads, [metrics, periodTotals], [st[0], Array.isArray(periodTotals) ? st[1] : null]);
     if (missing.adIds.length) {
       const wanted = new Set(missing.keys);
       for (let i = 0; i < missing.adIds.length; i += 500) {
@@ -223,12 +233,15 @@ export default async function handler(req, res) {
     }
 
     // المفاتيح اللي Google مصنّفش أغلب تحويلاتها في الأسبوع أو في الفترة (_google.js storeGaps): الإعلانات بمفتاح المجموعة-الإعلان،
-    // وحملات PMax برقم الحملة (مفيش تداخل: مفتاح الإعلان فيه شرطة). الأسبوع الأول لو المفتاح اتكرر. بالطلبات لو الطلب شراء (الجهتين)
+    // وحملات PMax برقم الحملة (مفيش تداخل: مفتاح الإعلان فيه شرطة). الأسبوع الأول لو المفتاح اتكرر. بالطلبات لو الطلب شراء (الجهتين).
+    // المصنّف بيتقارن بإجمالي يوم الطلب لنفس المفتاح (orderDayRef: صفوف الشراء لو الطلب شراء، وإلا صفوف التكلفة) — مش برقم المنصة: الفرق بين
+    // يوم الدخول ويوم الطلب كان هيبان كأنه تحويلات مش مصنّفة
+    const b4 = Array.isArray(b) ? b : [];
     const gaps = [].concat(
-      st[0] ? storeGaps(metrics, st[0], adKey) : [],
-      st[1] && Array.isArray(periodTotals) ? storeGaps(periodTotals, st[1], adKey) : [],
-      st[2] && Array.isArray(pmax) ? storeGaps(pmax, st[2], campOf) : [],
-      st[3] && Array.isArray(pmaxTotals) ? storeGaps(pmaxTotals, st[3], campOf) : []
+      st[0] ? storeGaps(orderDayRef(metrics, b4[0], kind), st[0], adKey) : [],
+      st[1] && Array.isArray(periodTotals) ? storeGaps(orderDayRef(periodTotals, b4[1], kind), st[1], adKey) : [],
+      st[2] && Array.isArray(pmax) ? storeGaps(orderDayRef(pmax, b4[2], kind), st[2], campOf) : [],
+      st[3] && Array.isArray(pmaxTotals) ? storeGaps(orderDayRef(pmaxTotals, b4[3], kind), st[3], campOf) : []
     );
     const gapSeen = {};
     const storeUncovered = gaps.filter(function (g) { if (gapSeen[g.k]) return false; gapSeen[g.k] = true; return true; });
@@ -238,9 +251,9 @@ export default async function handler(req, res) {
       if (k && txt) adTexts[k] = txt.slice(0, 300);
     });
     res.status(200).json({
-      ads: ads, metrics: metrics, periodMetrics: periodTotals,
-      pmax: Array.isArray(pmax) ? pmax : null,
-      pmaxPeriod: Array.isArray(pmaxTotals) ? pmaxTotals : null,
+      ads: ads, metrics: dropOrderDay(metrics), periodMetrics: dropOrderDay(periodTotals),
+      pmax: Array.isArray(pmax) ? dropOrderDay(pmax) : null,
+      pmaxPeriod: Array.isArray(pmaxTotals) ? dropOrderDay(pmaxTotals) : null,
       pmaxError: pmax && !Array.isArray(pmax) ? pmax.error : null,
       // «الأقرب للمتجر»: الفترة بتيجي بس لو أرقام المنصة للفترة نفسها رجعت (عشان المقارنة تبقى على نفس الأيام)
       storeMetrics: onlyStore(st[0]), storePeriodMetrics: periodTotals ? onlyStore(st[1]) : null,
@@ -305,24 +318,27 @@ async function sendDaily(res, opts, body) {
   const adsIn = ' AND ad_group_ad.ad.id IN (' + adIds.join(', ') + ')', campsIn = ' AND campaign.id IN (' + campIds.join(', ') + ')';
   // الطلب = الشراء لو كروت الحساب كده (orders من الأداة — الملاحظة ١٣٣): الأيام بنفس تعريف الكروت
   const kind = orderKindOf(body.orders), buy = !!kind && kind !== 'conversion';
-  // «الأقرب للمتجر» بنفس شكل storeQuery في الكروت (الشراء بس لو الطلب شراء)
+  // «الأقرب للمتجر» بنفس شكل storeQuery في الكروت (الشراء بس لو الطلب شراء، وفي يوم الطلب — orderDayRows)
   const storeOf = (from, select, where) => gaql(opts, 'SELECT ' + select + ', segments.date, ' + STORE_SEGMENTS + ', ' +
-    (buy ? BUY_METRICS : 'metrics.conversions, metrics.conversions_value') + ' FROM ' + from + ' WHERE ' + between + (buy ? PURCHASE_ONLY : '') + where)
-    .catch(function () { return null; });
+    (buy ? OD_BUY_METRICS : OD_METRICS) + ' FROM ' + from + ' WHERE ' + between + (buy ? PURCHASE_ONLY : '') + where)
+    .then(orderDayRows).catch(function () { return null; });
+  // أرقام المنصة ومعاها تحويلات يوم الطلب = أساس مقارنة المصنّف (زي الكروت — gaqlOd: رفضها = من غير «الأقرب للمتجر»)
+  const od = { off: false };
   try {
     const parts = await Promise.all([
-      adIds.length ? gaql(opts, 'SELECT ad_group.id, ad_group_ad.ad.id, segments.date, metrics.cost_micros, metrics.conversions, metrics.conversions_value ' +
-        'FROM ad_group_ad WHERE ' + between + adsIn) : [],
-      campIds.length ? gaql(opts, 'SELECT campaign.id, segments.date, metrics.cost_micros, metrics.conversions, metrics.conversions_value ' +
-        'FROM campaign WHERE ' + between + campsIn) : [],
-      buy && adIds.length ? gaql(opts, buyQuery('ad_group_ad', 'ad_group.id, ad_group_ad.ad.id', since, until, adsIn)) : [],
-      buy && campIds.length ? gaql(opts, buyQuery('campaign', 'campaign.id', since, until, campsIn)) : [],
+      adIds.length ? gaqlOd(opts, 'SELECT ad_group.id, ad_group_ad.ad.id, segments.date, metrics.cost_micros, metrics.conversions, metrics.conversions_value, ' +
+        OD_METRICS + ' FROM ad_group_ad WHERE ' + between + adsIn, od) : [],
+      campIds.length ? gaqlOd(opts, 'SELECT campaign.id, segments.date, metrics.cost_micros, metrics.conversions, metrics.conversions_value, ' +
+        OD_METRICS + ' FROM campaign WHERE ' + between + campsIn, od) : [],
+      buy && adIds.length ? gaqlOd(opts, buyQuery('ad_group_ad', 'ad_group.id, ad_group_ad.ad.id', since, until, adsIn), od) : [],
+      buy && campIds.length ? gaqlOd(opts, buyQuery('campaign', 'campaign.id', since, until, campsIn), od) : [],
       adIds.length ? storeOf('ad_group_ad', 'ad_group.id, ad_group_ad.ad.id', adsIn) : [],
       campIds.length ? storeOf('campaign', 'campaign.id', campsIn) : []
     ]);
+    const refAds = orderDayRef(parts[0], parts[2], kind), refCamps = orderDayRef(parts[1], parts[3], kind);
     if (buy) { parts[0] = withPurchases(parts[0], parts[2], adDayKey, kind, true); parts[1] = withPurchases(parts[1], parts[3], campDayKey, kind, true); }
     const stAds = buy ? buyRows(parts[4], kind) : parts[4], stCamps = buy ? buyRows(parts[5], kind) : parts[5];
-    const storeOk = Array.isArray(stAds) && Array.isArray(stCamps);
+    const storeOk = !od.off && Array.isArray(stAds) && Array.isArray(stCamps);
     const daily = {}, wantAds = {};
     adKeys.forEach(function (k) { wantAds[k] = true; });
     const add = function (key, row) {
@@ -334,7 +350,8 @@ async function sendDaily(res, opts, body) {
     };
     parts[0].forEach(function (row) { const k = adKey(row); if (k && wantAds[k]) add(k, row); });
     parts[1].forEach(function (row) { add(row.campaign && row.campaign.id ? String(row.campaign.id) : null, row); });
-    // «الأقرب للمتجر» لنفس المفاتيح: صفوف النقرة خلال ٧ أيام بس (storeRow). والمفاتيح اللي Google مصنّفش أغلب تحويلاتها بأرقام المنصة نفسها
+    // «الأقرب للمتجر» لنفس المفاتيح: صفوف النقرة خلال ٧ أيام بس (storeRow)، في يوم الطلب. والمفاتيح اللي Google مصنّفش أغلب تحويلاتها (المصنّف
+    // قصاد إجمالي يوم الطلب لنفس المفتاح — refAds وrefCamps) بأرقام المنصة نفسها
     let store = null, gaps = [];
     if (storeOk) {
       store = {};
@@ -347,7 +364,7 @@ async function sendDaily(res, opts, body) {
       };
       stAds.forEach(function (row) { const k = adKey(row); if (k && wantAds[k]) keep(k, row); });
       stCamps.forEach(function (row) { keep(campKey(row), row); });
-      gaps = storeGaps(parts[0].filter(function (row) { return wantAds[adKey(row)]; }), stAds, adKey).concat(storeGaps(parts[1], stCamps, campKey))
+      gaps = storeGaps(refAds.filter(function (row) { return wantAds[adKey(row)]; }), stAds, adKey).concat(storeGaps(refCamps, stCamps, campKey))
         .map(function (g) { return g.k; });
     }
     res.status(200).json({ daily: daily, store: store, gaps: gaps });
@@ -433,14 +450,16 @@ async function sendDetails(res, opts, body) {
     const prods = Promise.all([soft(gaql(opts, productsQuery(camp, prodGroup, since, until))), buy ? soft(gaql(opts, productBuysQuery(camp, prodGroup, since, until))) : null])
       .then(function (p) { return Array.isArray(p[0]) && (!buy || Array.isArray(p[1])) ? productsDetail(p[0], p[1], orders) : null; });
     if (kind === 'shopping') { res.status(200).json({ kind: 'shopping', products: await prods }); return; }
-    const parts = await Promise.all([gaql(opts, groupsQuery(camp)), soft(gaql(opts, groupAssetsQuery(camp))), soft(gaql(opts, groupCostQuery(camp, since, until))),
-      buy ? soft(gaql(opts, buyQuery('asset_group', 'asset_group.id', since, until, ' AND campaign.id = ' + camp))) : null,
-      soft(gaql(opts, groupStoreQuery(camp, since, until, buy))), prods]);
+    // الصرف والشراء ومعاهم تحويلات يوم الطلب (أساس مقارنة المجموعات — gaqlOd: رفضها = أرقام المنصة للمجموعات)، و«الأقرب للمتجر» في يوم الطلب
+    const od = { off: false };
+    const parts = await Promise.all([gaql(opts, groupsQuery(camp)), soft(gaql(opts, groupAssetsQuery(camp))), soft(gaqlOd(opts, groupCostQuery(camp, since, until), od)),
+      buy ? soft(gaqlOd(opts, buyQuery('asset_group', 'asset_group.id', since, until, ' AND campaign.id = ' + camp), od)) : null,
+      soft(gaql(opts, groupStoreQuery(camp, since, until, buy)).then(orderDayRows)), prods]);
     // أرقام المجموعات بتظهر بس لو الصرف (والشراء لو الطلب شراء) رجعوا — «الأقرب للمتجر» فشله = أرقام المنصة للمجموعات
     const numbers = Array.isArray(parts[2]) && (!buy || Array.isArray(parts[3]));
     res.status(200).json({
       kind: 'pmax', numbers: numbers,
-      groups: assetGroupsDetail(parts[0], parts[1], numbers ? parts[2] : [], buy ? (numbers ? parts[3] : []) : null, numbers ? parts[4] : null, orders),
+      groups: assetGroupsDetail(parts[0], parts[1], numbers ? parts[2] : [], buy ? (numbers ? parts[3] : []) : null, numbers && !od.off ? parts[4] : null, orders),
       products: parts[5]
     });
   } catch (err) { sendError(res, err); }

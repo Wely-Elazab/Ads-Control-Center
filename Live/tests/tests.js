@@ -39,6 +39,61 @@
     if (a !== b) throw new Error((what ? what + ': ' : '') + 'expected ' + b + ' but got ' + a);
   }
   function ok(cond, what) { if (!cond) throw new Error(what || 'expected true'); }
+  // ردود Google المحاكاة لاستعلام فيه أعمدة «يوم الطلب» (api/_google.js orderDayRows — ١٨ ديسمبر ٢٠٢٦): الصف اللي مفيهوش رقم يوم الطلب بياخد
+  // رقم يوم الدخول نفسه (العميل اشترى في نفس يوم دخوله). الاختبارات اللي بتفرّق بين اليومين بتحط أرقام يوم الطلب بنفسها. نسخة من الرد
+  // (مش الصفوف نفسها): نفس الصف ممكن يرجع لاستعلام من غير الأعمدة دي ويتقارن بالظبط
+  var OD_OF = { conversions: 'conversionsByConversionDate', conversionsValue: 'conversionsValueByConversionDate', allConversions: 'allConversionsByConversionDate',
+    allConversionsValue: 'allConversionsValueByConversionDate' };
+  function withOrderDay(fetchFn) {
+    return function (url, opts) {
+      var q = '';
+      try { q = String(JSON.parse((opts && opts.body) || '{}').query || ''); } catch (e) { q = ''; }
+      var p = fetchFn.apply(this, arguments);
+      if (q.indexOf('_by_conversion_date') < 0) return p;
+      return Promise.resolve(p).then(function (r) {
+        if (!r || typeof r.json !== 'function') return r;
+        return Object.assign({}, r, { json: function () {
+          return Promise.resolve(r.json()).then(function (data) {
+            if (!Array.isArray(data)) return data;
+            data = JSON.parse(JSON.stringify(data));
+            data.forEach(function (batch) {
+              ((batch && batch.results) || []).forEach(function (row) {
+                var m = row && row.metrics;
+                if (m) Object.keys(OD_OF).forEach(function (f) { if (m[f] != null && m[OD_OF[f]] == null) m[OD_OF[f]] = m[f]; });
+              });
+            });
+            return data;
+          });
+        } });
+      });
+    };
+  }
+  // سيرفر Google ومحاكاة Google Ads API: handler(query) بيرجّع صفوف الاستعلام أو 'bad' (رفض ٤٠٠). call(body) بيشغّل api/google-ads-fetch.js
+  // (اتنقلت هنا من قسم «صور الكروت والتفاصيل» ١٨ ديسمبر ٢٠٢٦ — اختبارات «الأقرب للمتجر» بتستعملها كمان)
+  function mockGoogle(handler) {
+    var realFetch = window.fetch, hadProcess = 'process' in window, prevProcess = window.process, queries = [];
+    var reply = function (ok, status, obj) { return Promise.resolve({ ok: ok, status: status, json: function () { return Promise.resolve(obj); } }); };
+    window.process = { env: { GOOGLE_CLIENT_ID: 'cid' } };
+    window.fetch = withOrderDay(function (url, opts) {
+      if (String(url).indexOf('tokeninfo') > -1) return reply(true, 200, { aud: 'cid', scope: 'https://www.googleapis.com/auth/adwords' });
+      var q = JSON.parse(opts.body).query;
+      queries.push(q);
+      var rows = handler(q);
+      return rows === 'bad' ? reply(false, 400, { error: { message: 'bad query' } }) : reply(true, 200, [{ results: rows || [] }]);
+    });
+    return {
+      queries: queries,
+      restore: function () { window.fetch = realFetch; if (hadProcess) window.process = prevProcess; else delete window.process; },
+      call: function (body) {
+        var out = null, code = 200;
+        queries.length = 0;
+        var res = { setHeader: function () {}, status: function (c) { code = c; return this; }, json: function (b) { out = b; return this; }, end: function () {} };
+        return import('/api/google-ads-fetch.js').then(function (m) {
+          return m.default({ method: 'POST', headers: {}, body: Object.assign({ accessToken: 'tok-gx', customerId: '1234567890', timeZone: 'Asia/Riyadh' }, body) }, res);
+        }).then(function () { return { code: code, out: out }; });
+      }
+    };
+  }
   function withLang(l, fn) {
     var prev = I18N.lang;
     I18N.setLang(l);
@@ -893,9 +948,15 @@
       var pp = platOf(c);
       eq([pp.results, pp.sales, pp.spend], [14, 1400, 150]);
     });
-    test('«الأقرب للمتجر» مبيطلعش أكبر من رقم المنصة، والكسور بتتجمع قبل التقريب', function () {
+    // يوم الطلب (١٨ ديسمبر ٢٠٢٦): «الأقرب للمتجر» في يوم الطلب ورقم المنصة في يوم دخول العميل — أساسين مختلفين زي Snapchat، فاليوم اللي
+    // فيه طلبات من دخول قبله بيفضل برقمه (كان بيتقص لرقم المنصة ١٠، وطلبين حقيقيين بيختفوا من اليوم ومن الإعلان)
+    test('«الأقرب للمتجر» في يوم الطلب من غير حد برقم المنصة (أساسين مختلفين)، والكسور بتتجمع قبل التقريب', function () {
       var c = transformGoogleRows(adRows, plat, DAYS_X, 'SAR', null, [day(5, { conversions: 12, conversionsValue: 1200 }), day(6, { conversions: 0.6, conversionsValue: 60 })], null)[0];
-      eq([c.dailyResults[5], c.dailySales[5], c.dailyResults[6], c.results], [10, 1000, 1, 11]);
+      eq([c.dailyResults[5], c.dailySales[5], c.dailyResults[6], c.results, c.plat.results], [12, 1200, 1, 13, 14]);
+      // يوم من غير أي طلب عند المنصة (العميل دخل قبل الأسبوع) = طلبه بيظهر في يومه
+      var late = transformGoogleRows(adRows, [day(5, { costMicros: String(100 * M), conversions: 0, conversionsValue: 0 })], DAYS_X, 'SAR', null,
+        [day(5, { conversions: 1, conversionsValue: 90 })], null)[0];
+      eq([late.results, late.sales, late.plat.results, late.plat.sales], [1, 90, 0, 0]);
     });
     test('طلب «الأقرب للمتجر» فشل = أرقام المنصة زي الأول ومن غير مقارنة', function () {
       var c = transformGoogleRows(adRows, plat, DAYS_X, 'SAR', null, null, null)[0];
@@ -1019,8 +1080,18 @@
       var st = [rowN(1, 5, 0.45), rowN(2, 5, 0.3)];
       var two = googleWholeOrders(transformGoogleRows([adN(1), adN(2)], pl, DAYS_X, 'SAR', null, st, null));
       eq(two.map(function (c) { return [c.plat.results, c.results]; }), [[0, 0], [1, 1]]);
-      ok(two.every(function (c) { return c.results <= c.plat.results; }), 'ours never above the platform');
+      ok(two.every(function (c) { return c.results <= c.plat.results; }), 'ours never above the platform when ours is not above it before rounding');
       eq(two[1].cpr, 10, 'cost per order from the whole number');
+      // يوم الطلب (١٨ ديسمبر ٢٠٢٦): الحد للإعلان اللي رقمه عندنا بكسوره مش أكبر بس — الإعلان الأول عندنا ٠٫٦ قصاد ٠٫٣ للمنصة، فالطلب الصحيح
+      // بتاعه حقيقي ومش هيتنقل لإعلان تاني (الحد القديم كان بيديه للتاني: ٠ و١)
+      var more = googleWholeOrders(transformGoogleRows([adN(1), adN(2)], [rowN(1, 5, 0.3), rowN(2, 5, 0.7)], DAYS_X, 'SAR', null, [rowN(1, 5, 0.6), rowN(2, 5, 0.4)], null));
+      eq(more.map(function (c) { return [c.plat.results, c.results]; }), [[0, 1], [1, 0]]);
+      // نفس الحكم للفترة المختارة (الكسور على مستوى الحساب)
+      var pT = function (i, conv) { return { adGroup: { id: 'g' + i }, adGroupAd: { ad: { id: String(i) } }, metrics: { costMicros: String(10 * M), conversions: conv, conversionsValue: conv * 100 } }; };
+      var per = googleWholeOrders(transformGoogleRows([adN(1), adN(2)], [], DAYS_X, 'SAR', [pT(1, 0.3), pT(2, 0.7)], [], [pT(1, 0.6), pT(2, 0.4)]));
+      eq(per.map(function (c) { return [c.period.plat.results, c.period.results]; }), [[0, 1], [1, 0]]);
+      var perCap = googleWholeOrders(transformGoogleRows([adN(1), adN(2)], [], DAYS_X, 'SAR', [pT(1, 0.45), pT(2, 0.55)], [], [pT(1, 0.45), pT(2, 0.3)]));
+      eq(perCap.map(function (c) { return [c.period.plat.results, c.period.results]; }), [[0, 0], [1, 1]], 'the period keeps the cap when ours is not above');
     });
     testAsync('ملخص المتجر (السيرفر): الطلبات أعداد صحيحة في الأيام والتقسيمات', function () {
       return import('/api/_dx.js').then(function (m) {
@@ -1148,7 +1219,7 @@
       var rows = function (results) { return json([{ results: results }]); };
       // حملة PMax: Google بيقول ٨ تحويلات ومبيرجّعش ليها صفوف مقسّمة (اللي اتشاف في حساب حقيقي ٢٦ نوفمبر ٢٠٢٦)
       var pmCamp = { id: '55', name: 'PMax', status: 'ENABLED', primaryStatus: 'ELIGIBLE' };
-      window.fetch = function (url, opts) {
+      window.fetch = withOrderDay(function (url, opts) {
         var u = String(url);
         if (u.indexOf('tokeninfo') > -1) return json({ aud: 'cid', scope: 'https://www.googleapis.com/auth/adwords' });
         var q = JSON.parse(opts.body).query;
@@ -1174,7 +1245,7 @@
           return rows([{ campaign: pmCamp, segments: { date: KEYS[5] }, metrics: { costMicros: String(80 * M), conversions: 8, conversionsValue: 800 } }]);
         }
         return rows([]);
-      };
+      });
       var restore = function () { window.fetch = realFetch; if (hadProcess) window.process = prevProcess; else delete window.process; };
       var run = function () {
         var out = null;
@@ -1215,6 +1286,69 @@
         eq([out.ads.length, out.storeMetrics, out.storePmax, out.storeUncovered, out.adTexts], [1, null, null, [], {}], 'ads still load, no comparison, no texts');
       }, function (e) { restore(); throw e; });
     });
+    // يوم الطلب (١٨ ديسمبر ٢٠٢٦): «الأقرب للمتجر» من أعمدة يوم الطلب، ورقم المنصة من أعمدة يوم الدخول، والفجوات بإجمالي يوم الطلب لنفس المفتاح.
+    // الأرقام هنا مختلفة بين اليومين عن قصد: أي جزء بياخد من الجهة الغلط بيبان
+    testAsync('السيرفر — Google: يوم الطلب — «الأقرب للمتجر» في يومه ورقم المنصة في يوم الدخول، والفجوات بإجمالي يوم الطلب، والإعلان المحذوف اللي جاله طلب من غير صرف، ورفض الأعمدة مبيوقفش التحميل', function () {
+      var odOff = false;
+      var key = function (k) { var p = k.split('-'); return { adGroup: { id: p[0] }, adGroupAd: { ad: { id: p[1] } } }; };
+      var listRow = function (k, status) { var p = k.split('-'); return { adGroup: { id: p[0], name: 'AG', status: 'ENABLED' }, adGroupAd: { ad: { id: p[1], name: 'Ad ' + p[1] }, status: status }, campaign: { id: '3', name: 'S', status: 'ENABLED' } }; };
+      var costRow = function (k, d, cost, click, od) {
+        return Object.assign({ segments: { date: KEYS[d] }, metrics: { costMicros: String(cost * M), clicks: '3', conversions: click, conversionsValue: click * 100,
+          conversionsByConversionDate: od, conversionsValueByConversionDate: od * 100 } }, key(k));
+      };
+      var odRow = function (k, d, lag, n) {
+        return Object.assign({ segments: { date: KEYS[d], conversionActionCategory: 'PURCHASE', conversionAttributionEventType: 'INTERACTION', conversionLagBucket: lag },
+          metrics: { conversionsByConversionDate: n, conversionsValueByConversionDate: n * 100 } }, key(k));
+      };
+      var buyRow = function (k, d, click, od) {
+        return Object.assign({ segments: { date: KEYS[d], conversionActionCategory: 'PURCHASE' }, metrics: { conversions: click, allConversions: click, conversionsValue: click * 100,
+          allConversionsValue: click * 100, conversionsByConversionDate: od, allConversionsByConversionDate: od, conversionsValueByConversionDate: od * 100, allConversionsValueByConversionDate: od * 100 } }, key(k));
+      };
+      var g = mockGoogle(function (q) {
+        if (/ad_group_ad\.ad\.name/.test(q)) return /ad_group_ad\.ad\.id IN \(5\)/.test(q) ? [listRow('7-5', 'REMOVED')] : [listRow('7-9', 'ENABLED'), listRow('7-8', 'ENABLED')];
+        if (/conversion_attribution_event_type/.test(q)) {
+          if (/FROM campaign/.test(q)) return [];
+          return [odRow('7-9', 5, 'LESS_THAN_ONE_DAY', 2), odRow('7-9', 6, 'ONE_TO_TWO_DAYS', 3), odRow('7-8', 5, 'LESS_THAN_ONE_DAY', 1), odRow('7-5', 6, 'TWO_TO_THREE_DAYS', 1)];
+        }
+        if (/conversion_action_category/.test(q)) return /FROM ad_group_ad/.test(q) ? [buyRow('7-9', 5, 10, 5), buyRow('7-8', 5, 1, 1)] : [];
+        if (/FROM ad_group_ad/.test(q) && /metrics\.cost_micros/.test(q)) {
+          if (odOff && /_by_conversion_date/.test(q)) return 'bad';
+          // ٧-٩: المنصة ١٠ (يوم الدخول) ويوم الطلب ٥ — ٧-٨: المنصة ١ ويوم الطلب ٤ (٣ منهم مش مصنّفين)
+          return [costRow('7-9', 5, 100, 10, 2), costRow('7-9', 6, 50, 0, 3), costRow('7-8', 5, 30, 1, 4)];
+        }
+        return [];
+      });
+      return g.call({ orders: 'conversion' }).then(function (r) {
+        eq([r.code, r.out.orders], [200, 'conversion']);
+        eq(r.out.metrics.map(function (x) { return x.metrics.conversions; }), [10, 0, 1], 'the platform rows: the day the customer came in');
+        ok(r.out.metrics.every(function (x) { return !('conversionsByConversionDate' in x.metrics); }), 'the reply keeps its old shape');
+        eq(r.out.storeMetrics.map(function (x) { return [x.adGroupAd.ad.id, x.metrics.conversions, x.metrics.conversionsValue]; }), [['9', 2, 200], ['9', 3, 300], ['8', 1, 100], ['5', 1, 100]],
+          'closest to the store: the order-day columns under the usual names');
+        // يوم الدخول كان هيقول إن ٧-٩ فجوة (١٠ قصاد ٥ مصنّفة) و٧-٨ لأ (١ قصاد ١) — والعكس هو الصح
+        eq(r.out.storeUncovered, [{ k: '7-8', p: 4, c: 1, a: 1 }], 'gaps against the order-day total of the same key');
+        eq(r.out.ads.map(function (x) { return x.adGroup.id + '-' + x.adGroupAd.ad.id; }), ['7-9', '7-8', '7-5'], 'the removed ad with an order and no spend is fetched');
+        ok(g.queries.some(function (q) { return /ad_group_ad\.ad\.id IN \(5\)/.test(q); }));
+        var storeQ = g.queries.filter(function (q) { return q.indexOf('conversion_attribution_event_type') > -1; });
+        ok(storeQ.length > 0 && storeQ.every(function (q) { return q.indexOf('metrics.conversions_by_conversion_date') > -1 && !/metrics\.conversions[,\s]/.test(q); }), storeQ[0]);
+        ok(g.queries.some(function (q) { return /FROM ad_group_ad/.test(q) && /metrics\.cost_micros/.test(q) && /metrics\.conversions,/.test(q) && q.indexOf('metrics.conversions_by_conversion_date') > -1; }),
+          'the platform query carries both');
+        // الكروت: ٧-٩ = ٥ عندنا و١٠ للمنصة، ٧-٨ فجوة = رقم المنصة من غير مقارنة، ٧-٥ = طلب عندنا وصفر للمنصة وصرف صفر
+        var cards = googleWholeOrders(transformGoogleRows(r.out.ads, r.out.metrics, DAYS_X, 'SAR', null, r.out.storeMetrics, null, null, null, null, googleExtra(r.out)));
+        eq(cards.map(function (c) { return [c.id, c.results, c.plat ? c.plat.results : null, c.spend]; }), [['g-7-9', 5, 10, 150], ['g-7-8', 1, null, 30], ['g-7-5', 1, 0, 0]]);
+        return g.call({ orders: 'purchase-primary' });
+      }).then(function (r) {
+        // الشراء: الفجوات بإجمالي يوم الطلب من صفوف الشراء نفسها (٧-٨ = ١ زي المصنّف) — مش من صفوف التكلفة (كانت هتقول ٤)
+        eq([r.code, r.out.orders, r.out.storeUncovered], [200, 'purchase-primary', []]);
+        eq(r.out.metrics.map(function (x) { return x.metrics.conversions; }), [10, 0, 1], 'the platform purchases: the day the customer came in');
+        ok(r.out.metrics.every(function (x) { return !('conversionsByConversionDate' in x.metrics); }));
+        odOff = true;
+        return g.call({ orders: 'conversion' });
+      }).then(function (r) {
+        g.restore();
+        eq([r.code, r.out.metrics.length, r.out.ads.length, r.out.storeMetrics, r.out.storeUncovered], [200, 3, 2, null, []], 'Google refused the columns: the ads load, no comparison');
+        ok(g.queries.some(function (q) { return /FROM ad_group_ad/.test(q) && /metrics\.cost_micros/.test(q) && /segments\.date/.test(q) && q.indexOf('_by_conversion_date') < 0; }), 'the same query without them');
+      }, function (e) { g.restore(); throw e; });
+    });
     // الملاحظة ١٣٣ (٣٠ نوفمبر ٢٠٢٦): «الطلب» في كروت Google = الشراء زي ملخص المتجر (google-diagnosis.js) وMeta وSnapchat — كان «التحويلات»
     // الأساسية بأي فئة (إضافة للسلة أو تسجيل لو اتعملت أساسية)
     testAsync('السيرفر — Google (١٣٣): الطلب = الشراء — استعلام شراء أخ لكل تكلفة، الأساسي أو «كل التحويلات»، الحساب من غير شراء زي الأول، وفشل الشراء خطأ واضح', function () {
@@ -1225,7 +1359,7 @@
       var pmCamp = { id: '55', name: 'PMax', status: 'ENABLED', primaryStatus: 'ELIGIBLE' };
       var segOf = function (i, cat, type, lag) { return { date: KEYS[i], conversionActionCategory: cat, conversionAttributionEventType: type, conversionLagBucket: lag }; };
       var m4 = function (c, a, v, av) { return { conversions: c, allConversions: a, conversionsValue: v, allConversionsValue: av }; };
-      window.fetch = function (url, opts) {
+      window.fetch = withOrderDay(function (url, opts) {
         if (String(url).indexOf('tokeninfo') > -1) return json({ aud: 'cid', scope: 'https://www.googleapis.com/auth/adwords' });
         var q = JSON.parse(opts.body).query, sec = !!ctl.secondary;
         queries.push(q);
@@ -1262,7 +1396,7 @@
           return rows([{ campaign: pmCamp, segments: { date: KEYS[5] }, metrics: { costMicros: String(80 * M), conversions: 8, conversionsValue: 800 } }]);
         }
         return rows([]);
-      };
+      });
       var restore = function () { window.fetch = realFetch; if (hadProcess) window.process = prevProcess; else delete window.process; };
       var run = function (body, set) {
         var out = null, code = 200;
@@ -1420,7 +1554,7 @@
       var realFetch = window.fetch, hadProcess = 'process' in window, prevProcess = window.process, queries = [], storeDown = false;
       window.process = { env: { GOOGLE_CLIENT_ID: 'cid' } };
       var rows = function (results) { return json([{ results: results }]); };
-      window.fetch = function (url, opts) {
+      window.fetch = withOrderDay(function (url, opts) {
         if (String(url).indexOf('tokeninfo') > -1) return json({ aud: 'cid', scope: 'https://www.googleapis.com/auth/adwords' });
         var q = JSON.parse(opts.body).query;
         queries.push(q);
@@ -1455,7 +1589,7 @@
         }
         if (/FROM campaign/.test(q)) return rows([{ campaign: { id: '55' }, segments: { date: '2026-11-19' }, metrics: { costMicros: '7000000', conversions: 0, conversionsValue: 0 } }]);
         return rows([]);
-      };
+      });
       var restore = function () { window.fetch = realFetch; if (hadProcess) window.process = prevProcess; else delete window.process; };
       var call = function (body) {
         var out = null, code = 200;
@@ -1598,6 +1732,89 @@
         ok(g.AD_TEXT_FIELDS.every(function (f) { return /^ad_group_ad\.ad\.[a-z_]+\.[a-z_]+$/.test(f); }), 'plain field paths only');
       });
     });
+    // يوم الطلب (١٨ ديسمبر ٢٠٢٦): أعمدة Google «by_conversion_date» بأسماء المقاييس العادية، وأساس المقارنة منها، والرد من غيرها، ورفضها مبيوقفش
+    testAsync('السيرفر: يوم الطلب — orderDayRows وorderDayRef وdropOrderDay وgaqlOd، وwholeSplit بحد، وmissingSpendKeys بطلب من غير صرف', function () {
+      var realFetch = window.fetch, queries = [], mode = 'od400';
+      var restore = function () { window.fetch = realFetch; };
+      return import('/api/_google.js').then(function (g) {
+        var row = { adGroup: { id: '7' }, adGroupAd: { ad: { id: '9' } }, segments: { date: '2026-12-10', conversionActionCategory: 'PURCHASE' },
+          metrics: { costMicros: '5000000', conversions: 1, conversionsValue: 50, allConversions: 2, allConversionsValue: 80, conversionsByConversionDate: 3,
+            conversionsValueByConversionDate: 150, allConversionsByConversionDate: 4, allConversionsValueByConversionDate: 190 } };
+        eq(g.orderDayRows([row])[0].metrics, { conversions: 3, conversionsValue: 150, allConversions: 4, allConversionsValue: 190 }, 'the order-day columns under the usual names');
+        eq(g.orderDayRows([{ metrics: {} }, {}]).map(function (r) { return r.metrics; }), [{ conversions: 0, conversionsValue: 0, allConversions: 0, allConversionsValue: 0 },
+          { conversions: 0, conversionsValue: 0, allConversions: 0, allConversionsValue: 0 }], 'Google leaves a zero out: zero');
+        eq([g.orderDayRows(null), row.metrics.conversions, g.orderDayRows([row])[0].segments.date], [null, 1, '2026-12-10'], 'no rows: as is; the row itself untouched; its keys kept');
+        eq(g.orderDayRef([row], null, 'conversion')[0].metrics.conversions, 3, 'conversion: the cost rows');
+        eq(g.orderDayRef([row], [row], 'purchase-all')[0].metrics, { conversions: 4, conversionsValue: 190 }, 'purchases (all): the purchase rows');
+        eq(g.orderDayRef([], [row], 'purchase-primary')[0].metrics, { conversions: 3, conversionsValue: 150 });
+        eq(g.orderDayRef([row], null, null)[0].metrics.conversions, 3, 'no kind (old caller): the cost rows');
+        eq(g.dropOrderDay([row])[0].metrics, { costMicros: '5000000', conversions: 1, conversionsValue: 50, allConversions: 2, allConversionsValue: 80 }, 'the reply keeps its old shape');
+        var plain = { metrics: { conversions: 1 } };
+        ok(g.dropOrderDay([plain])[0] === plain && g.dropOrderDay(null) === null && g.dropOrderDay([row])[0].adGroup === row.adGroup, 'rows without them pass as they are');
+        eq([g.wholeSplit([2.6, 1.4]), g.wholeSplit([2.6, 1.4], [2, Infinity]), g.wholeSplit([0.6, 0.6], [0, Infinity]), g.wholeSplit([0.6, 0.6], [0, 0])], [[3, 1], [2, 2], [0, 1], [0, 0]],
+          'a capped part takes nothing from the remainder');
+        var seg = function (k, type, n) { var p = k.split('-'); return { adGroup: { id: p[0] }, adGroupAd: { ad: { id: p[1] } }, segments: { conversionAttributionEventType: type, conversionLagBucket: 'TWO_TO_THREE_DAYS' }, metrics: { conversions: n } }; };
+        var have = [{ adGroup: { id: '7' }, adGroupAd: { ad: { id: '9' } } }];
+        eq(g.missingSpendKeys(have, [[{ adGroup: { id: '7' }, adGroupAd: { ad: { id: '8' } }, metrics: { costMicros: '0' } }], null],
+          [[seg('7-9', 'INTERACTION', 1), seg('7-5', 'INTERACTION', 1), seg('7-6', 'IMPRESSION', 2), seg('7-4', 'INTERACTION', 0)], null]),
+          { keys: ['7-5'], adIds: ['5'] }, 'a counted order with no spend is fetched; a view, a zero or a listed ad is not');
+        eq(g.missingSpendKeys(have, [[{ adGroup: { id: '3' }, adGroupAd: { ad: { id: '2' } }, metrics: { costMicros: '10' } }]]), { keys: ['3-2'], adIds: ['2'] }, 'an old caller: spend only');
+        // gaqlOd: Google رفض الأعمدة (٤٠٠) = نفس الاستعلام من غيرها وstate.off. خطأ تاني أو استعلام غلط في حاجة تانية = الخطأ نفسه من غير off
+        window.fetch = function (url, opts) {
+          var q = JSON.parse(opts.body).query;
+          queries.push(q);
+          var no = (mode === 'od400' && /_by_conversion_date/.test(q)) || /BROKEN/.test(q);
+          if (mode === 'down') return Promise.resolve({ ok: false, status: 500, json: function () { return Promise.resolve({ error: { message: 'internal' } }); } });
+          if (no) return Promise.resolve({ ok: false, status: 400, json: function () { return Promise.resolve({ error: { message: 'Unrecognized field' } }); } });
+          return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve([{ results: [{ metrics: { costMicros: '1' } }] }]); } });
+        };
+        var opts = { customerId: '1234567890', accessToken: 'x' }, s1 = { off: false };
+        return g.gaqlOd(opts, 'SELECT ad_group.id, metrics.cost_micros, ' + g.OD_METRICS + ' FROM ad_group_ad', s1).then(function (rows) {
+          eq([rows.length, s1.off, queries[1]], [1, true, 'SELECT ad_group.id, metrics.cost_micros FROM ad_group_ad'], 'the same query without them');
+          var s2 = { off: false };
+          return g.gaqlOd(opts, 'SELECT BROKEN, ' + g.OD_METRICS + ' FROM x', s2).then(function () { throw new Error('should fail'); }, function (err) {
+            eq([err.status, s2.off], [400, false], 'something else was wrong: the error itself');
+            mode = 'down'; queries.length = 0;
+            var s3 = { off: false };
+            return g.gaqlOd(opts, 'SELECT metrics.cost_micros, ' + g.OD_METRICS + ' FROM x', s3).then(function () { throw new Error('should fail'); }, function (e2) {
+              eq([e2.status, s3.off, queries.length], [500, false, 1], 'not a 400: no retry');
+              mode = 'ok'; queries.length = 0;
+              var s4 = { off: false };
+              return g.gaqlOd(opts, 'SELECT metrics.cost_micros, ' + g.OD_METRICS + ' FROM x', s4).then(function () { eq([s4.off, queries.length], [false, 1], 'accepted: one query'); });
+            });
+          });
+        });
+      }).then(restore, function (e) { restore(); throw e; });
+    });
+    // action=daily (لوحة «ما حققته» والقراءة اليومية): «الأقرب للمتجر» في يوم الطلب، والأيام برقم المنصة في يوم الدخول، والفجوات بإجمالي يوم الطلب
+    testAsync('السيرفر — Google action=daily: يوم الطلب للأقرب والفجوات، ويوم الدخول لرقم المنصة، ورفض الأعمدة = من غير «الأقرب للمتجر»', function () {
+      var odOff = false;
+      var g = mockGoogle(function (q) {
+        if (/conversion_attribution_event_type/.test(q)) {
+          var s = function (date) { return { date: date, conversionActionCategory: 'PURCHASE', conversionAttributionEventType: 'INTERACTION', conversionLagBucket: 'LESS_THAN_ONE_DAY' }; };
+          return /FROM ad_group_ad/.test(q) ? [{ adGroup: { id: '22' }, adGroupAd: { ad: { id: '33' } }, segments: s('2026-11-18'), metrics: { conversionsByConversionDate: 1, conversionsValueByConversionDate: 60 } }]
+            : [{ campaign: { id: '55' }, segments: s('2026-11-19'), metrics: { conversionsByConversionDate: 1, conversionsValueByConversionDate: 50 } }];
+        }
+        if (odOff && /_by_conversion_date/.test(q)) return 'bad';
+        // الإعلان: المنصة ٣ (يوم الدخول) ويوم الطلب ١ = مصنّف كله. الحملة: المنصة صفر ويوم الطلب ٤ (١ بس مصنّف) = فجوة
+        if (/FROM ad_group_ad/.test(q)) return [{ adGroup: { id: '22' }, adGroupAd: { ad: { id: '33' } }, segments: { date: '2026-11-18' },
+          metrics: { costMicros: '12500000', conversions: 3, conversionsValue: 300, conversionsByConversionDate: 1, conversionsValueByConversionDate: 60 } }];
+        if (/FROM campaign/.test(q)) return [{ campaign: { id: '55' }, segments: { date: '2026-11-19' },
+          metrics: { costMicros: '7000000', conversions: 0, conversionsValue: 0, conversionsByConversionDate: 4, conversionsValueByConversionDate: 200 } }];
+        return [];
+      });
+      var body = { action: 'daily', since: '2026-11-18', until: '2026-11-19', adKeys: ['22-33'], campaignIds: ['55'], orders: 'conversion' };
+      return g.call(body).then(function (r) {
+        eq(r.out.daily, { '22-33': { '2026-11-18': { spend: 12.5, results: 3, sales: 300 } }, '55': { '2026-11-19': { spend: 7, results: 0, sales: 0 } } }, 'the platform: the day the customer came in');
+        eq(r.out.store, { '22-33': { '2026-11-18': { results: 1, sales: 60 } }, '55': { '2026-11-19': { results: 1, sales: 50 } } }, 'closest to the store: the order day');
+        eq(r.out.gaps, ['55'], 'gaps against the order-day total (the entry day would have said the ad, not the campaign)');
+        odOff = true;
+        return g.call(body);
+      }).then(function (r) {
+        g.restore();
+        eq([r.code, r.out.store, r.out.gaps, r.out.daily['22-33']['2026-11-18'].results], [200, null, [], 3], 'refused: the days without closest to the store');
+      }, function (e) { g.restore(); throw e; });
+    });
 
     // التدقيق الشامل ١١ نوفمبر ٢٠٢٦ (ن٢٩): خطأ Google نفسه بيرجع بنصه ورمزه (الأداة بتشرحه)، وأي خطأ داخلي غير متوقع من غير نصه في الرد —
     // الملفين دول كانوا بيرجّعوا نص الخطأ الداخلي، وباقي ملفات الخادم رسالة عامة (OWASP ASVS 7.4.1)
@@ -1688,7 +1905,7 @@
     testAsync('السيرفر — Google: الأرقام اليومية والتقسيمات على كل مدى، ومن غير ساعة', function () {
       var realFetch = window.fetch, hadProcess = 'process' in window, prevProcess = window.process, queries = [];
       window.process = { env: { GOOGLE_CLIENT_ID: 'cid' } };
-      window.fetch = function (url, opts) {
+      window.fetch = withOrderDay(function (url, opts) {
         var u = String(url);
         if (u.indexOf('tokeninfo') > -1) return json({ aud: 'cid', scope: 'https://www.googleapis.com/auth/adwords' });
         var q = JSON.parse(opts.body).query, date = q.indexOf("'2025-") > -1 ? '2025-11-03' : '2026-11-03';
@@ -1697,7 +1914,7 @@
           return json([{ results: [{ segments: { date: date, conversionActionCategory: 'PURCHASE', conversionAttributionEventType: 'INTERACTION', conversionLagBucket: 'LESS_THAN_ONE_DAY' }, metrics: { conversions: 2, allConversions: 2, conversionsValue: 200, allConversionsValue: 200 } }] }]);
         }
         return json([{ results: [{ segments: { date: date }, metrics: { costMicros: '30000000', impressions: '900', clicks: '40' } }] }]);
-      };
+      });
       var restore = function () { window.fetch = realFetch; if (hadProcess) window.process = prevProcess; else delete window.process; };
       var out = null, code = null;
       var res = { setHeader: function () {}, status: function (c) { code = c; return this; }, json: function (b) { out = b; return this; }, end: function () {} };
@@ -1717,7 +1934,7 @@
     testAsync('السيرفر: لو Google رفض الفلتر في ملخص المتجر، الملخص كله بأرقام المنصة', function () {
       var realFetch = window.fetch, hadProcess = 'process' in window, prevProcess = window.process, queries = [];
       window.process = { env: { GOOGLE_CLIENT_ID: 'cid' } };
-      window.fetch = function (url, opts) {
+      window.fetch = withOrderDay(function (url, opts) {
         var u = String(url);
         if (u.indexOf('tokeninfo') > -1) return json({ aud: 'cid', scope: 'https://www.googleapis.com/auth/adwords' });
         var q = JSON.parse(opts.body).query;
@@ -1730,7 +1947,7 @@
           return json([{ results: [{ segments: { date: '2026-09-25' }, metrics: { costMicros: '80000000', impressions: '900', clicks: '40' } }] }]);
         }
         return json([{ results: [] }]);
-      };
+      });
       var restore = function () { window.fetch = realFetch; if (hadProcess) window.process = prevProcess; else delete window.process; };
       var out = null, code = null;
       var res = { setHeader: function () {}, status: function (c) { code = c; return this; }, json: function (b) { out = b; return this; }, end: function () {} };
@@ -1812,29 +2029,6 @@
         eq([g.wholeSplit([0, 0]), g.wholeSplit([])], [[0, 0], []]);
       });
     });
-    var mockGoogle = function (handler) {
-      var realFetch = window.fetch, hadProcess = 'process' in window, prevProcess = window.process, queries = [];
-      window.process = { env: { GOOGLE_CLIENT_ID: 'cid' } };
-      window.fetch = function (url, opts) {
-        if (String(url).indexOf('tokeninfo') > -1) return json({ aud: 'cid', scope: 'https://www.googleapis.com/auth/adwords' });
-        var q = JSON.parse(opts.body).query;
-        queries.push(q);
-        var rows = handler(q);
-        return rows === 'bad' ? bad() : json([{ results: rows || [] }]);
-      };
-      return {
-        queries: queries,
-        restore: function () { window.fetch = realFetch; if (hadProcess) window.process = prevProcess; else delete window.process; },
-        call: function (body) {
-          var out = null, code = 200;
-          queries.length = 0;
-          var res = { setHeader: function () {}, status: function (c) { code = c; return this; }, json: function (b) { out = b; return this; }, end: function () {} };
-          return import('/api/google-ads-fetch.js').then(function (m) {
-            return m.default({ method: 'POST', headers: {}, body: Object.assign({ accessToken: 'tok-gx', customerId: '1234567890', timeZone: 'Asia/Riyadh' }, body) }, res);
-          }).then(function () { return { code: code, out: out }; });
-        }
-      };
-    };
     testAsync('السيرفر — action=media: صور الإعلانات وPMax والتسوّق، ومواد العرض برقمها بس، وكل جزء فشله من غير صوره', function () {
       var failPmax = false;
       var g = mockGoogle(function (q) {
@@ -1873,8 +2067,16 @@
       }, function (e) { g.restore(); throw e; });
     });
     testAsync('السيرفر — action=details: مجموعات PMax بمحتواها وأرقامها («الأقرب للمتجر»، والمجموعة اللي Google مصنّفهاش برقمه)، والمنتجات بالشراء، والأرقام بس في الاستعلام', function () {
-      var noStore = false;
+      var noStore = false, more = false;
       var g = mockGoogle(function (q) {
+        // يوم الطلب (١٨ ديسمبر ٢٠٢٦): المجموعة ٥ عندنا ٦ في يوم الطلب والمنصة ٥ في يوم الدخول — من غير حد. والمجموعة ٦ طلبيها عند المنصة
+        // (يوم الدخول) مالهمش طلب في يومه جوه الفترة: صفر عندنا ومش فجوة (أساس الفجوات يوم الطلب — يوم الدخول كان هيقول فجوة ويعرض ٢)
+        if (more && /FROM asset_group WHERE/.test(q) && /conversion_attribution_event_type/.test(q)) return [
+          { assetGroup: { id: '5' }, segments: { conversionActionCategory: 'PURCHASE', conversionAttributionEventType: 'INTERACTION', conversionLagBucket: 'LESS_THAN_ONE_DAY' }, metrics: { conversions: 6, conversionsValue: 600, allConversions: 6, allConversionsValue: 600 } }];
+        if (more && /FROM asset_group WHERE/.test(q) && /conversion_action_category/.test(q)) return [
+          { assetGroup: { id: '5' }, segments: { date: '2026-11-05', conversionActionCategory: 'PURCHASE' }, metrics: { conversions: 5, conversionsValue: 500, allConversions: 6, allConversionsValue: 600 } },
+          { assetGroup: { id: '6' }, segments: { date: '2026-11-05', conversionActionCategory: 'PURCHASE' }, metrics: { conversions: 2, conversionsValue: 200, allConversions: 2, allConversionsValue: 200,
+            conversionsByConversionDate: 0, conversionsValueByConversionDate: 0, allConversionsByConversionDate: 0, allConversionsValueByConversionDate: 0 } }];
         if (/FROM asset_group_asset/.test(q)) return [
           { assetGroup: { id: '5' }, assetGroupAsset: { fieldType: 'HEADLINE' }, asset: { textAsset: { text: 'Big sale' } } },
           { assetGroup: { id: '5' }, assetGroupAsset: { fieldType: 'HEADLINE' }, asset: { textAsset: { text: 'Big sale' } } },
@@ -1916,6 +2118,15 @@
         return g.call(Object.assign({ action: 'details', kind: 'pmax', campaignId: '55', orders: 'purchase-primary' }, range));
       }).then(function (r) {
         eq(r.out.groups.map(function (x) { return [x.id, x.results, x.compared]; }), [['5', 5, false], ['6', 2, false]], 'the store query failed: platform numbers');
+        noStore = false; more = true;
+        ok(g.queries.some(function (q) { return /FROM asset_group WHERE/.test(q) && /metrics\.cost_micros/.test(q) && q.indexOf('metrics.conversions_by_conversion_date') > -1; }) &&
+          g.queries.some(function (q) { return /FROM asset_group WHERE/.test(q) && /conversion_attribution_event_type/.test(q) && q.indexOf('metrics.conversions_by_conversion_date') > -1 && !/metrics\.conversions[,\s]/.test(q); }),
+          'the cost query carries the order-day total, the store query is on the order day only');
+        return g.call(Object.assign({ action: 'details', kind: 'pmax', campaignId: '55', orders: 'purchase-primary' }, range));
+      }).then(function (r) {
+        eq(r.out.groups.map(function (x) { return [x.id, x.results, x.platResults, x.sales, x.platSales, x.compared]; }), [['5', 6, 5, 600, 500, true], ['6', 0, 2, 0, 200, true]],
+          'ours above the platform stays as it is (two different days); gaps against the order-day total');
+        more = false;
         return g.call(Object.assign({ action: 'details', kind: 'ad', campaignId: '3', adGroupId: '7', adId: '9' }, range));
       }).then(function (r) {
         eq(r.out, { kind: 'ad', headlines: ['H1', 'H2', 'Long one'], descriptions: ['D1'], images: ['https://tpc.googlesyndication.com/simgad/101'], videos: [] });
@@ -14957,7 +15168,7 @@
     window.process = { env: { GOOGLE_CLIENT_ID: 'cid' } };
     var rows = function (results) { return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve([{ results: results }]); } }); };
     var campaignQuery = '', queries = [];
-    window.fetch = function (url, opts) {
+    window.fetch = withOrderDay(function (url, opts) {
       var u = String(url);
       if (u.indexOf('tokeninfo') > -1) return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve({ aud: 'cid', scope: 'https://www.googleapis.com/auth/adwords' }); } });
       var q = JSON.parse(opts.body).query, conv = q.indexOf('conversion_action_category') > -1, date = '2026-09-25';
@@ -14982,7 +15193,7 @@
           { segments: seg({ conversionActionCategory: 'ADD_TO_CART' }), metrics: { conversions: 7, allConversions: 20 } },
           { segments: seg({ conversionActionCategory: 'BEGIN_CHECKOUT' }), metrics: { conversions: 0, allConversions: 9 } }]
         : [{ segments: seg(), metrics: { costMicros: '80000000', impressions: '900', clicks: '40' } }]);
-    };
+    });
     var out = null, code = null;
     var res = { setHeader: function () {}, status: function (c) { code = c; return this; }, json: function (b) { out = b; return this; }, end: function () {} };
     var restore = function () { window.fetch = realFetch; if (hadProcess) window.process = prevProcess; else delete window.process; };
@@ -15036,7 +15247,7 @@
     var search = { id: '11', name: 'Search', advertisingChannelType: 'SEARCH', biddingStrategyType: 'TARGET_ROAS' };
     var pmaxC = { id: '12', name: 'PMax', advertisingChannelType: 'PERFORMANCE_MAX', biddingStrategyType: 'MAXIMIZE_CONVERSION_VALUE' };
     var seg = function (type, lag) { return { date: date, conversionActionCategory: 'PURCHASE', conversionAttributionEventType: type, conversionLagBucket: lag }; };
-    window.fetch = function (url, opts) {
+    window.fetch = withOrderDay(function (url, opts) {
       var u = String(url);
       if (u.indexOf('tokeninfo') > -1) return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve({ aud: 'cid', scope: 'https://www.googleapis.com/auth/adwords' }); } });
       var q = JSON.parse(opts.body).query, conv = q.indexOf('conversion_action_category') > -1, split = q.indexOf('conversion_attribution_event_type') > -1;
@@ -15050,7 +15261,7 @@
       if (!conv) return rows([{ segments: { date: date }, metrics: { costMicros: '100000000', impressions: '1000', clicks: '40' } }]);
       return rows(split ? [{ segments: seg('INTERACTION', 'LESS_THAN_ONE_DAY'), metrics: pur(3, 300) }, { segments: seg('IMPRESSION', 'LESS_THAN_ONE_DAY'), metrics: pur(1, 100) }]
         : [{ segments: { date: date, conversionActionCategory: 'PURCHASE' }, metrics: pur(10, 1000) }]);
-    };
+    });
     var out = null, code = null;
     var res = { setHeader: function () {}, status: function (c) { code = c; return this; }, json: function (b) { out = b; return this; }, end: function () {} };
     var restore = function () { window.fetch = realFetch; if (hadProcess) window.process = prevProcess; else delete window.process; };
@@ -15068,6 +15279,69 @@
       var byKey = {}; camps.forEach(function (s) { byKey[s.key] = s.w[0].pur; });
       eq([byKey['11'], byKey['12']], [3, 6], 'the search campaign keeps its click-based 3, the PMax campaign gets Google\'s own 6');
       eq(out.plat, { pur: 10, rev: 1000 }, 'the platform line is Google\'s number');
+    }, function (e) { restore(); throw e; });
+  });
+
+  // يوم الطلب (١٨ ديسمبر ٢٠٢٦): الملخص على نفس أساس الكروت — «الأقرب للمتجر» والجهاز والدولة في يوم الطلب، ورقم Google نفسه (plat) في يوم الدخول
+  // زي لوحته. أعمدة يوم الطلب هنا غير أعمدة يوم الدخول عن قصد: أي استعلام بياخد من الجهة الغلط بيبان في الرقم
+  testAsync('Google — ملخص المتجر: يوم الطلب للأقرب والجهاز والدولة، ورقم Google في يوم الدخول، ورفض أعمدة يوم الطلب = أرقام المنصة زي الأول', function () {
+    var realFetch = window.fetch, hadProcess = 'process' in window, prevProcess = window.process, queries = [], odDown = false;
+    window.process = { env: { GOOGLE_CLIENT_ID: 'cid' } };
+    var rows = function (results) { return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve([{ results: results }]); } }); };
+    var bad = function () { return Promise.resolve({ ok: false, status: 400, json: function () { return Promise.resolve({ error: { message: 'Unrecognized field' } }); } }); };
+    var date = '2026-09-25', cost = { costMicros: '100000000', impressions: '1000', clicks: '40' };
+    var pur = function (n, v) { return { conversions: n, allConversions: n, conversionsValue: v, allConversionsValue: v }; };
+    var od = function (n, v) { return { conversionsByConversionDate: n, allConversionsByConversionDate: n, conversionsValueByConversionDate: v, allConversionsValueByConversionDate: v }; };
+    var seg = function (type) { return { date: date, conversionActionCategory: 'PURCHASE', conversionAttributionEventType: type, conversionLagBucket: 'LESS_THAN_ONE_DAY' }; };
+    var buy = { date: date, conversionActionCategory: 'PURCHASE' };
+    window.fetch = function (url, opts) {
+      var u = String(url);
+      if (u.indexOf('tokeninfo') > -1) return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve({ aud: 'cid', scope: 'https://www.googleapis.com/auth/adwords' }); } });
+      var q = JSON.parse(opts.body).query, conv = q.indexOf('conversion_action_category') > -1, split = q.indexOf('conversion_attribution_event_type') > -1;
+      var isOd = q.indexOf('_by_conversion_date') > -1;
+      queries.push(q);
+      if (isOd && (odDown || q.indexOf('user_location_view') > -1)) return bad();
+      if (q.indexOf('campaign.id') > -1 || q.indexOf('ad_network_type') > -1) return rows([]);
+      if (q.indexOf('segments.device') > -1) {
+        if (!conv) return rows([{ segments: { date: date, device: 'MOBILE' }, metrics: cost }]);
+        return rows([{ segments: Object.assign({ device: 'MOBILE' }, buy), metrics: isOd ? od(7, 700) : pur(10, 1000) }]);
+      }
+      if (q.indexOf('user_location_view') > -1) {
+        if (!conv) return rows([{ userLocationView: { countryCriterionId: '2682' }, segments: { date: date }, metrics: cost }]);
+        return rows([{ userLocationView: { countryCriterionId: '2682' }, segments: buy, metrics: pur(10, 1000) }]);
+      }
+      if (!conv) return rows([{ segments: { date: date }, metrics: cost }]);
+      if (split) return rows([{ segments: seg('INTERACTION'), metrics: od(5, 500) }, { segments: seg('IMPRESSION'), metrics: od(1, 100) }]);
+      return rows([{ segments: buy, metrics: isOd ? od(7, 700) : pur(10, 1000) }]);
+    };
+    var restore = function () { window.fetch = realFetch; if (hadProcess) window.process = prevProcess; else delete window.process; };
+    var ws = DX.windows('2026-09-21', '2026-09-27');
+    var run = function () {
+      var out = null, code = null;
+      queries.length = 0;
+      var res = { setHeader: function () {}, status: function (c) { code = c; return this; }, json: function (b) { out = b; return this; }, end: function () {} };
+      return import('/api/google-diagnosis.js').then(function (m) {
+        return m.default({ method: 'POST', headers: {}, body: { accessToken: 'tok-dx-od', customerId: '1234567890',
+          daily: { since: ws[ws.length - 1].since, until: '2026-09-27' }, windows: ws.slice(0, 3).map(function (w) { return { since: w.since, until: w.until }; }) } }, res);
+      }).then(function () { return { code: code, out: out }; });
+    };
+    var dimPur = function (out, id) { var d = out.dims.filter(function (x) { return x.id === id; })[0]; return d && d.segs[0] ? d.segs[0].w[0].pur : null; };
+    return run().then(function (r) {
+      eq([r.code, r.out.numbers, r.out.dimErrors], [200, 'store', []]);
+      var d = r.out.daily.filter(function (x) { return x.date === date; })[0];
+      // ٥ بالنقرة + (٧ في يوم الطلب − ٦ مصنّفة) = ٦، والقيمة ٥٠٠ + (٧٠٠ − ٦٠٠) = ٦٠٠ — أعمدة يوم الدخول (١٠) مدخلتش
+      eq([d.pur, d.rev], [6, 600], 'order-day columns on both sides of the merge');
+      eq(r.out.plat, { pur: 10, rev: 1000 }, 'Google\'s own number: the day the customer came in, as its dashboard');
+      eq([dimPur(r.out, 'gDevice'), dimPur(r.out, 'country')], [7, 10], 'the device on the order day; the country rejected it → the platform number for the country only, still there');
+      var splitQ = queries.filter(function (q) { return q.indexOf('conversion_attribution_event_type') > -1; });
+      ok(splitQ.length > 0 && splitQ.every(function (q) { return q.indexOf('metrics.conversions_by_conversion_date') > -1 && !/metrics\.conversions[,\s]/.test(q); }), splitQ[0]);
+      odDown = true;
+      return run();
+    }).then(function (r) {
+      restore();
+      var d = r.out.daily.filter(function (x) { return x.date === date; })[0];
+      eq([r.code, r.out.numbers, d.pur, r.out.plat, dimPur(r.out, 'gDevice'), dimPur(r.out, 'country')], [200, 'platform', 10, null, 10, 10],
+        'Google refused the order-day columns: the whole summary on the platform numbers, as when it refuses the split');
     }, function (e) { restore(); throw e; });
   });
 
@@ -16644,18 +16918,19 @@
       eq([c2.pd.results.join(), c2.period.results, c2.period.plat], ['4,0,0,2,0,0,0,0', 6, undefined]);
     });
 
-    test('Google: الفترة يوم بيوم — «الأقرب للمتجر» بحد المنصة في كل يوم زي الأسبوع، والمجموع والطلبات الصحيحة = مجموع الأيام', function () {
+    test('Google: الفترة يوم بيوم — «الأقرب للمتجر» في يوم الطلب من غير حد زي الأسبوع، والمجموع والطلبات الصحيحة = مجموع الأيام', function () {
       var M = 1000000, pr = { since: shiftKey(TODAY, -5), until: shiftKey(TODAY, -2) };
       var row = function (g, a) { return { adGroup: { id: g, name: 'AG', status: 'ENABLED' }, adGroupAd: { ad: { id: a, name: 'Ad ' + a }, status: 'ENABLED' }, campaign: { id: '3', name: 'S', status: 'ENABLED' } }; };
       var on = function (g, a, k, m) { return { adGroup: { id: g }, adGroupAd: { ad: { id: a } }, segments: { date: k }, metrics: m }; };
       var tot = function (g, a, m) { return { adGroup: { id: g }, adGroupAd: { ad: { id: a } }, metrics: m }; };
-      // اليوم الأول المتجر ٣ والمنصة ١ (الحد ١)، والتالت المتجر صفر والمنصة ٢: يوم بيوم = ١ — والإجمالي كان هيقول ٣
+      // اليوم الأول المتجر ٣ والمنصة ١ (يوم الطلب: الطلبين التانيين من دخول قبله — من ١٨ ديسمبر ٢٠٢٦ من غير حد)، والتالت المتجر صفر والمنصة ٢:
+      // يوم بيوم = ٣، ومجموعهم = الكارت
       var pDaily = [on('7', '9', pr.since, { costMicros: String(40 * M), conversions: 1, conversionsValue: 100 }), on('7', '9', shiftKey(pr.since, 2), { costMicros: String(60 * M), conversions: 2, conversionsValue: 200 })];
       var pStoreD = [on('7', '9', pr.since, { conversions: 3, conversionsValue: 300 })];
       var pTot = [tot('7', '9', { costMicros: String(100 * M), conversions: 3, conversionsValue: 300 })], pStoreT = [tot('7', '9', { conversions: 3, conversionsValue: 300 })];
       var c = googleWholeOrders(transformGoogleRows([row('7', '9')], [], DAYS_X, 'SAR', pTot, [], pStoreT, pDaily, pStoreD, pr))[0];
-      eq([c.pd.dates.length, c.pd.spend.join(), c.pd.results.join(), c.pd.sales.join()], [4, '40,0,60,0', '1,0,0,0', '100,0,0,0']);
-      eq([c.period.spend, c.period.results, c.period.sales, c.period.plat.results], [100, 1, 100, 3], 'the card = the sum of the days');
+      eq([c.pd.dates.length, c.pd.spend.join(), c.pd.results.join(), c.pd.sales.join()], [4, '40,0,60,0', '3,0,0,0', '300,0,0,0']);
+      eq([c.period.spend, c.period.results, c.period.sales, c.period.plat.results], [100, 3, 300, 3], 'the card = the sum of the days');
       var t2 = googleWholeOrders(transformGoogleRows([row('7', '9')], [], DAYS_X, 'SAR', pTot, [], pStoreT, null, null, pr))[0];
       eq([t2.pd, t2.period.results], [null, 3], 'no period days: the total as before');
       // كسور: إعلانين كل واحد ٠٫٦ طلب في يوم — إجمالي الحساب طلب واحد صحيح، وأيام كل إعلان بتتقسم على نصيبه هو

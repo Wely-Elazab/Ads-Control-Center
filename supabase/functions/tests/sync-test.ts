@@ -4820,7 +4820,7 @@ Deno.test('المُشغّل — «ما حققته» القراءة اليومي�
     assertEquals(w.errs, []);
   });
 });
-// أيام Google الأقدم (١٣ ديسمبر ٢٠٢٦): بتعريف كروت الحساب — «الأقرب للمتجر» (ومش أكبر من رقم المنصة) لو الكروت عليه، ورقم المنصة لو مش عليه أو المفتاح
+// أيام Google الأقدم (١٣ ديسمبر ٢٠٢٦): بتعريف كروت الحساب — «الأقرب للمتجر» (في يوم الطلب، من غير حد برقم المنصة من ١٨ ديسمبر) لو الكروت عليه، ورقم المنصة لو مش عليه أو المفتاح
 // اللي Google مصنّفش تحويلاته في الأيام دي، ونوع الطلب من الكروت، وحملات PMax برقم الحملة
 Deno.test('المُشغّل — «ما حققته» القراءة اليومية لحساب Google: الأيام الأقدم بتعريف الكروت («الأقرب للمتجر» أو رقم المنصة)، والمفتاح اللي Google مصنّفش تحويلاته برقم المنصة، وPMax برقم الحملة، وWorker قديم أو طلب فشل = الأيام زي ما هي', async () => {
   await withGoogleWorld(async (w) => {
@@ -4842,6 +4842,8 @@ Deno.test('المُشغّل — «ما حققته» القراءة اليومي�
     // صرف ٥٠ كل يوم من ١٦ أكتوبر؛ Google بيقول طلبين يوم ١٦ وطلب ونص يوم ١٧، و«الأقرب للمتجر» طلب واحد يوم ١٦ بس
     const plat = (k: string) => ({ spend: k >= '2026-10-16' ? 50 : 0, results: k === '2026-10-16' ? 2 : k === '2026-10-17' ? 1.5 : 0, sales: k === '2026-10-16' ? 300 : k === '2026-10-17' ? 200 : 0 });
     const shop = (k: string) => ({ results: k === '2026-10-16' ? 1 : 0, sales: k === '2026-10-16' ? 100 : 0 });
+    // يوم الطلب (١٨ ديسمبر ٢٠٢٦): يوم ١٦ عندنا ٣ طلبات بـ ٤٠٠ والمنصة ٢ بـ ٣٠٠ (عملاء دخلوا قبله) — بيفضل ٣ زي الكارت (الحد القديم كان بيخليه ٢)
+    const shopMore = (k: string) => ({ results: k === '2026-10-16' ? 3 : 0, sales: k === '2026-10-16' ? 400 : 0 });
     const asked: unknown[] = [], logFrom: unknown[] = [];
     let mode = 'ok';
     w.ctl.answer = (endpoint, p) => {
@@ -4851,7 +4853,7 @@ Deno.test('المُشغّل — «ما حققته» القراءة اليومي�
       if (mode === 'fail') return { status: 502, data: { error: 'down' } };
       const all = (f: (k: string) => Row) => Object.fromEntries(keys(p.since, p.until).map((k) => [k, f(k)]));
       const daily: Row = {}, store: Row = {};
-      (p.adKeys as string[]).concat(p.campaignIds as string[]).forEach((k) => { daily[k] = all(plat); store[k] = all(shop); });
+      (p.adKeys as string[]).concat(p.campaignIds as string[]).forEach((k) => { daily[k] = all(plat); store[k] = all(mode === 'more' ? shopMore : shop); });
       return { status: 200, data: mode === 'old' ? { daily } : { daily, store: mode === 'nostore' ? null : store, gaps: mode === 'gap' ? ['ag1-gw'] : [] } };
     };
     const day = (id: number, k: string) => w.st.value_problem_days.filter((d) => d.problem_id === id && d.day === k).map((d) => [d.spend, d.results, d.sales]);
@@ -4876,9 +4878,12 @@ Deno.test('المُشغّل — «ما حققته» القراءة اليومي�
       [['2026-10-10', '2026-11-10', ['ag1-gw'], ['777'], 'purchase-primary']]], 'one request for both kinds, with the cards\' order kind; a deleted ad is not guessed');
     assertEquals([day(1, '2026-10-16'), day(1, '2026-10-17'), day(3, '2026-10-17')], [[[50, 2, 300]], [[50, 2, 200]], [[50, 2, 200]]]);
     assertEquals((await read('nostore', {})).slice(2, 4), ['2026-10-18', '2026-10-18'], 'the cards do not use the store numbers: their failure does not matter');
-    // الكروت على «الأقرب للمتجر»: أيامها كمان، ومش أكبر من رقم المنصة في أي يوم — فالبداية يوم ١٧
+    // الكروت على «الأقرب للمتجر»: أيامها كمان — فالبداية يوم ١٧
     assertEquals(await read('ok', shopCards), [ok, 1, '2026-10-17', '2026-10-17', 28, 0, 28]);
     assertEquals([day(1, '2026-10-16'), day(1, '2026-10-17')], [[[50, 1, 100]], [[50, 0, 0]]]);
+    // وفي يوم الطلب ممكن تزيد عن رقم المنصة في اليوم: بتفضل زي ما هي (googleDays من غير حد)
+    await read('more', shopCards);
+    assertEquals([day(1, '2026-10-16'), day(3, '2026-10-16')], [[[50, 3, 400]], [[50, 3, 400]]], 'ours above the platform on a day stays as it is');
     assertEquals((await read('gap', shopCards)).slice(2, 4), ['2026-10-18', '2026-10-17'], 'the key Google did not classify: its platform numbers, the others stay on the store basis');
     // الإعلانات وحملات PMax كل واحدة على أساسها: «الأقرب للمتجر» للإعلانات فشل في الأسبوع والحملات لأ — والعكس
     assertEquals((await read('ok', { storePmax: pmax })).slice(2, 4), ['2026-10-18', '2026-10-17'], 'the ads on the platform numbers, PMax on the store basis');

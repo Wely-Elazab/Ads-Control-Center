@@ -10,12 +10,14 @@
 // لكن حساب الشراء فيه إجراء ثانوي لم يُختبر على حساب حقيقي بعد.
 //
 // التحويلات على «الأقرب للمتجر» زي الإعلانات (_google.js): الحساب يوم بيوم والحملات والشبكة. الجهاز والدولة Google
-// مبيسمحش فيهم بالتقسيمين، فبيفضلوا بأرقام المنصة — والمحرك بيوقف تحليل الطلبات عليهم لوحده لو مطلعوش مطابقين للإجمالي.
-// لو استعلام الحساب اليومي رفض التقسيمين، الملخص كله بيرجع لأرقام المنصة (قرار واحد عشان المصادر متتلخبطش).
+// مبيسمحش فيهم بالتقسيمين، فبيفضلوا بكل تحويلاتهم من غير شرط النقرة — والمحرك بيوقف تحليل الطلبات عليهم لوحده لو مطلعوش مطابقين للإجمالي.
+// لو استعلام الحساب اليومي رفض التقسيمين (أو أعمدة يوم الطلب)، الملخص كله بيرجع لأرقام المنصة (قرار واحد عشان المصادر متتلخبطش).
 // التحويلات اللي Google مبيصنّفهاش بالنوع والمدة (Performance Max — التدقيق الشامل ٢٦ نوفمبر ٢٠٢٦، حساب حقيقي) بتدخل بأرقام Google
-// نفسها (conv تحت) — زي كارت الحملة بالظبط
+// نفسها (conv تحت) — زي كارت الحملة بالظبط.
+// من ١٨ ديسمبر ٢٠٢٦ تحويلات «الأقرب للمتجر» في يوم الطلب زي الكروت (_google.js orderDayRows): الحساب يوم بيوم والحملات والشبكة، والجهاز والدولة
+// كمان (من غير التقسيمين) عشان مجموعهم يفضل على نفس أيام الإجمالي. رقم Google نفسه للفترة (plat) والملخص بأرقام المنصة في يوم الدخول زي لوحته
 
-import { gaql, STORE_SEGMENTS, storeRow, storeKnown } from './_google.js';
+import { gaql, STORE_SEGMENTS, storeRow, storeKnown, OD_ALL_METRICS, orderDayRows } from './_google.js';
 import { guardRequest } from './_cors.js';
 import { verifyGoogleToken, sendVerifyFailure } from './_verify.js';
 import { text, shaped, TOKEN_MAX, badRequest } from './_input.js';
@@ -79,19 +81,29 @@ export default async function handler(req, res) {
   const costQuery = function (select, from, r) {
     return 'SELECT segments.date, ' + (select ? select + ', ' : '') + 'metrics.cost_micros, metrics.impressions, metrics.clicks FROM ' + from + ' WHERE ' + between(r);
   };
-  const convQuery = function (select, from, r, store) {
+  // od = المقاييس في يوم الطلب (orderDayRows بيرجّعها بأسماء المقاييس العادية)
+  const convQuery = function (select, from, r, store, od) {
     return 'SELECT segments.date, ' + (select ? select + ', ' : '') + 'segments.conversion_action_category, ' + (store ? STORE_SEGMENTS + ', ' : '') +
-      'metrics.conversions, metrics.all_conversions, metrics.conversions_value, metrics.all_conversions_value FROM ' + from + ' WHERE ' + between(r) +
-      " AND segments.conversion_action_category IN ('PURCHASE', 'ADD_TO_CART', 'BEGIN_CHECKOUT')";
+      (od ? OD_ALL_METRICS : 'metrics.conversions, metrics.all_conversions, metrics.conversions_value, metrics.all_conversions_value') + ' FROM ' + from +
+      ' WHERE ' + between(r) + " AND segments.conversion_action_category IN ('PURCHASE', 'ADD_TO_CART', 'BEGIN_CHECKOUT')";
   };
+  const odRows = function (query) { return gaql(opts, query).then(orderDayRows); };
   // «الأقرب للمتجر» (التدقيق الشامل ٢٦ نوفمبر ٢٠٢٦، حساب حقيقي): الفلتر لوحده كان بيشيل تحويلات Performance Max من الملخص كله (Google
   // مبيصنّفهاش بالنوع والمدة) — حساب كل إنفاقه PMax ملخصه قال «٠ تحويلات» وGoogle قال ٨. دلوقتي لكل يوم ونوع تحويل وجزء (keyOf: الحملة أو
-  // الشبكة): المصنّف بالنقرة خلال ٧ أيام (storeRow) + اللي Google مصنّفوش بأرقامه هو (رقم المنصة ناقص المصنّف بأي نوع — storeKnown).
-  // الحساب اللي Google بيصنّف كل تحويلاته = نفس الرقم القديم بالظبط
+  // الشبكة): المصنّف بالنقرة خلال ٧ أيام (storeRow) + اللي Google مصنّفوش بأرقامه هو (الإجمالي ناقص المصنّف بأي نوع — storeKnown)، والاتنين
+  // في يوم الطلب. الحساب اللي Google بيصنّف كل تحويلاته = نفس الرقم القديم بالظبط.
+  // mode: 'store' = كده، 'od' = إجمالي يوم الطلب من غير التقسيمين (الجهاز والدولة — Google مبيسمحش فيهم بيهم؛ لو رفض أعمدة يوم الطلب
+  // هنا بنرجع لأرقام المنصة للتقسيم ده بس زي الأول بدل ما يختفي)، 'platform' = أرقام المنصة في يوم الدخول
   const MET = ['conversions', 'allConversions', 'conversionsValue', 'allConversionsValue'];
-  const conv = function (select, from, r, store, keyOf) {
-    if (!store) return gaql(opts, convQuery(select, from, r, false));
-    return Promise.all([gaql(opts, convQuery(select, from, r, true)), gaql(opts, convQuery(select, from, r, false))]).then(function (both) {
+  const conv = function (select, from, r, mode, keyOf) {
+    if (mode === 'platform') return gaql(opts, convQuery(select, from, r, false, false));
+    if (mode === 'od') {
+      return odRows(convQuery(select, from, r, false, true)).catch(function (err) {
+        if (err && err.status === 400) return gaql(opts, convQuery(select, from, r, false, false));
+        throw err;
+      });
+    }
+    return Promise.all([odRows(convQuery(select, from, r, true, true)), odRows(convQuery(select, from, r, false, true))]).then(function (both) {
       const groups = {}, order = [];
       const groupOf = function (row) {
         const s = row.segments || {}, id = s.date + '|' + s.conversionActionCategory + '|' + (keyOf ? keyOf(row) : '');
@@ -120,12 +132,13 @@ export default async function handler(req, res) {
     costDaily.catch(function () {});   // الخطأ بيتعامل معاه تحت (await) — ده بس عشان ميتسجّلش «رفض من غير معالجة» وإحنا مستنيين التحويلات
     const runDims = function (store) {
       return DIMS.map(function (d) {
-        return Promise.all([overRanges(spans, function (r) { return gaql(opts, costQuery(d.select, d.from, r)); }), overRanges(spans, function (r) { return conv(d.select, d.from, r, store && d.store, d.key); })])
+        const mode = store ? (d.store ? 'store' : 'od') : 'platform';
+        return Promise.all([overRanges(spans, function (r) { return gaql(opts, costQuery(d.select, d.from, r)); }), overRanges(spans, function (r) { return conv(d.select, d.from, r, mode, d.key); })])
           .catch(function (e) { return { error: String(e && e.message ? e.message : e) }; });
       });
     };
     let store = true, dimPs = runDims(true);
-    const convAll = function (flag) { return overRanges(ranges.daily, function (r) { return conv('', 'customer', r, flag); }); };
+    const convAll = function (flag) { return overRanges(ranges.daily, function (r) { return conv('', 'customer', r, flag ? 'store' : 'platform'); }); };
     let convDaily = await convAll(true).catch(function () { store = false; return null; });
     if (!store) { dimPs = runDims(false); convDaily = await convAll(false); }
     const dailyRes = [await costDaily, convDaily];
@@ -166,12 +179,12 @@ export default async function handler(req, res) {
     const daily = dxDaily(toRows(dailyRes[0], dailyRes[1]));
     wholeCounts(daily, dims, ['pur', 'atc', 'ic']);
     // رقم Google نفسه للفترة (الحساب كله) جنب «الأقرب للمتجر» في كل خانة من الملخص (js/diagnosis.js platTotals — «٣ أرقام في كل
-    // الأداة»، ٧ نوفمبر ٢٠٢٦): نفس تعريف الطلبات فوق (الشراء الأساسي، وإلا كل التحويلات) من غير شرط المتجر. الملخص نفسه بأرقام المنصة
-    // (numbers: 'platform') = الرقمين واحد. فشله = null والملخص بيكمّل من غيره
+    // الأداة»، ٧ نوفمبر ٢٠٢٦): نفس تعريف الطلبات فوق (الشراء الأساسي، وإلا كل التحويلات) من غير شرط المتجر، في يوم الدخول زي عمود
+    // Conversions في لوحة Google. الملخص نفسه بأرقام المنصة (numbers: 'platform') = الرقمين واحد. فشله = null والملخص بيكمّل من غيره
     let plat = null;
     if (store) {
       try {
-        const rows = await conv('', 'customer', ranges.windows[0], false);
+        const rows = await conv('', 'customer', ranges.windows[0], 'platform');
         let pur = 0, rev = 0;
         rows.forEach(function (r) {
           if (!r.segments || r.segments.conversionActionCategory !== 'PURCHASE') return;
