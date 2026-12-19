@@ -10,14 +10,16 @@
 // لكن حساب الشراء فيه إجراء ثانوي لم يُختبر على حساب حقيقي بعد.
 //
 // التحويلات على «الأقرب للمتجر» زي الإعلانات (_google.js): الحساب يوم بيوم والحملات والشبكة. الجهاز والدولة Google
-// مبيسمحش فيهم بالتقسيمين، فبيفضلوا بكل تحويلاتهم من غير شرط النقرة — والمحرك بيوقف تحليل الطلبات عليهم لوحده لو مطلعوش مطابقين للإجمالي.
-// لو استعلام الحساب اليومي رفض التقسيمين (أو أعمدة يوم الطلب)، الملخص كله بيرجع لأرقام المنصة (قرار واحد عشان المصادر متتلخبطش).
-// التحويلات اللي Google مبيصنّفهاش بالنوع والمدة (Performance Max — التدقيق الشامل ٢٦ نوفمبر ٢٠٢٦، حساب حقيقي) بتدخل بأرقام Google
+// مبيسمحش فيهم بالمدة، فبيفضلوا بكل تحويلاتهم من غير شرط الـ ٧ أيام — والمحرك بيوقف تحليل الطلبات عليهم لوحده لو مطلعوش مطابقين للإجمالي.
+// لو استعلام الحساب اليومي رفض المدة (أو أعمدة يوم الطلب)، الملخص كله بيرجع لأرقام المنصة (قرار واحد عشان المصادر متتلخبطش).
+// التحويلات اللي Google مبيقولش مدتها (Performance Max — التدقيق الشامل ٢٦ نوفمبر ٢٠٢٦، حساب حقيقي) بتدخل بأرقام Google
 // نفسها (conv تحت) — زي كارت الحملة بالظبط.
 // من ١٨ ديسمبر ٢٠٢٦ تحويلات «الأقرب للمتجر» في يوم الطلب زي الكروت (_google.js orderDayRows): الحساب يوم بيوم والحملات والشبكة، والجهاز والدولة
-// كمان (من غير التقسيمين) عشان مجموعهم يفضل على نفس أيام الإجمالي. رقم Google نفسه للفترة (plat) والملخص بأرقام المنصة في يوم الدخول زي لوحته
+// كمان (من غير المدة) عشان مجموعهم يفضل على نفس أيام الإجمالي. رقم Google نفسه للفترة (plat) والملخص بأرقام المنصة في يوم الدخول زي لوحته.
+// ومن ١٩ ديسمبر: Google مبيقسمش يوم الطلب بنوع النسبة، فالطلبات من غير نقرة (مشاهدة فيديو أو ظهور) بتتشاف للحساب كله في يوم الدخول
+// (_google.js viewsQuery وviewHeavy): فوق ١٠٪ من طلباته = الملخص كله بأرقام المنصة، زي رفض الاستعلام (القرار الواحد فوق)
 
-import { gaql, STORE_SEGMENTS, storeRow, storeKnown, OD_ALL_METRICS, orderDayRows, errText } from './_google.js';
+import { gaql, STORE_SEGMENTS, storeRow, storeKnown, OD_ALL_METRICS, orderDayRows, errText, viewsQuery, viewHeavy, purchaseKind } from './_google.js';
 import { guardRequest } from './_cors.js';
 import { verifyGoogleToken, sendVerifyFailure } from './_verify.js';
 import { text, shaped, TOKEN_MAX, badRequest } from './_input.js';
@@ -32,51 +34,6 @@ const COUNTRY_BY_CRITERION = {
   2250: 'FR', 2792: 'TR', 2356: 'IN', 2586: 'PK'
 };
 const CATEGORY_FIELD = { PURCHASE: 'pur', ADD_TO_CART: 'atc', BEGIN_CHECKOUT: 'ic' };
-
-// فحص مؤقت (١٩ ديسمبر ٢٠٢٦): Google رفض نوع النسبة (segments.conversion_attribution_event_type) مع أعمدة يوم الطلب في الحساب الحي، مع إن
-// الوثائق بتقول متاح. هنا بنجرّب «مدة التحويل» لوحدها مع أعمدة يوم الطلب على كل مستوى بنستعلم منه (الحساب والحملة والإعلان ومجموعة PMax)،
-// وإجمالي يوم الطلب من غير تقسيم (هل التقسيم بالمدة بيوقّع تحويلات؟)، وكام تحويل من غير نقرة في يوم الدخول من ٧ أيام قبل الفترة. النتيجة
-// أرقام مجمّعة بس (من غير أرقام حملات ولا إعلانات) أو رمز خطأ Google ونصه
-function storeProbe(opts, r) {
-  const shift = function (key, n) { const d = new Date(key + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
-  const between = function (since) { return " WHERE segments.date BETWEEN '" + since + "' AND '" + r.until + "'"; };
-  const r2 = function (n) { return Math.round(n * 100) / 100; };
-  const sumBy = function (keyOf, fields) {
-    return function (rows) {
-      const out = {};
-      rows.forEach(function (x) {
-        const k = keyOf(x.segments || {}, x.campaign || {}), m = x.metrics || {};
-        out[k] = out[k] || [];
-        fields.forEach(function (f, i) { out[k][i] = r2((out[k][i] || 0) + num(m[f])); });
-      });
-      return out;
-    };
-  };
-  const lagCat = function (s) { return (s.conversionLagBucket || '-') + '|' + (s.conversionActionCategory || '-'); };
-  const OD2 = ['conversionsByConversionDate', 'allConversionsByConversionDate'];
-  const one = function (name, query, sum) {
-    return gaql(opts, query).then(function (rows) {
-      try { return [name, { ok: true, rows: rows.length, sum: sum(rows) }]; } catch (e) { return [name, { ok: true, rows: rows.length, sumError: String(e) }]; }
-    }, function (e) { return [name, { ok: false, err: errText(e) }]; });
-  };
-  const ODM = 'metrics.conversions_by_conversion_date, metrics.all_conversions_by_conversion_date';
-  return Promise.all([
-    one('customer', 'SELECT segments.date, segments.conversion_action_category, segments.conversion_lag_bucket, ' + ODM + ' FROM customer' + between(r.since),
-      sumBy(lagCat, OD2)),
-    one('customerTotal', 'SELECT segments.date, segments.conversion_action_category, ' + ODM + ' FROM customer' + between(r.since),
-      sumBy(function (s) { return s.conversionActionCategory || '-'; }, OD2)),
-    one('campaign', 'SELECT campaign.id, segments.date, segments.conversion_action_category, segments.conversion_lag_bucket, ' + ODM + ' FROM campaign' + between(r.since),
-      sumBy(lagCat, OD2)),
-    one('ad', 'SELECT ad_group.id, ad_group_ad.ad.id, segments.date, segments.conversion_action_category, segments.conversion_lag_bucket, ' + ODM +
-      ', metrics.conversions_value_by_conversion_date FROM ad_group_ad' + between(r.since), sumBy(lagCat, OD2)),
-    one('assetGroup', 'SELECT asset_group.id, segments.conversion_action_category, segments.conversion_lag_bucket, ' + ODM + ' FROM asset_group' + between(r.since),
-      sumBy(lagCat, OD2)),
-    one('types', 'SELECT campaign.advertising_channel_type, segments.conversion_attribution_event_type, segments.conversion_action_category, metrics.conversions, ' +
-      'metrics.all_conversions FROM campaign' + between(shift(r.since, -7)),
-      sumBy(function (s, c) { return (c.advertisingChannelType || '-') + '|' + (s.conversionAttributionEventType || '-') + '|' + (s.conversionActionCategory || '-'); },
-        ['conversions', 'allConversions']))
-  ]).then(function (pairs) { const o = { since: r.since, until: r.until }; pairs.forEach(function (p) { o[p[0]] = p[1]; }); return o; });
-}
 
 function micros(v) { const n = Number(v); return isFinite(n) ? n / 1e6 : 0; }
 function num(v) { const n = Number(v); return isFinite(n) ? n : 0; }
@@ -123,8 +80,6 @@ export default async function handler(req, res) {
     loginCustomerId: shaped(body.loginCustomerId, CUSTOMER_ID) };
   const between = function (r) { return "segments.date BETWEEN '" + r.since + "' AND '" + r.until + "'"; };
   const spans = windowsSpans(ranges.windows);
-  // فحص مؤقت (١٩ ديسمبر ٢٠٢٦ — هيتشال في الكوميت اللي بعده): بمفتاح المطوّر الحقيقي بس (مش في الاختبارات)، ومبيأثرش على الملخص
-  const probe = opts.developerToken ? storeProbe(opts, ranges.windows[0]).catch(function (e) { return { failed: errText(e) }; }) : Promise.resolve(null);
   const costQuery = function (select, from, r) {
     return 'SELECT segments.date, ' + (select ? select + ', ' : '') + 'metrics.cost_micros, metrics.impressions, metrics.clicks FROM ' + from + ' WHERE ' + between(r);
   };
@@ -136,10 +91,10 @@ export default async function handler(req, res) {
   };
   const odRows = function (query) { return gaql(opts, query).then(orderDayRows); };
   // «الأقرب للمتجر» (التدقيق الشامل ٢٦ نوفمبر ٢٠٢٦، حساب حقيقي): الفلتر لوحده كان بيشيل تحويلات Performance Max من الملخص كله (Google
-  // مبيصنّفهاش بالنوع والمدة) — حساب كل إنفاقه PMax ملخصه قال «٠ تحويلات» وGoogle قال ٨. دلوقتي لكل يوم ونوع تحويل وجزء (keyOf: الحملة أو
-  // الشبكة): المصنّف بالنقرة خلال ٧ أيام (storeRow) + اللي Google مصنّفوش بأرقامه هو (الإجمالي ناقص المصنّف بأي نوع — storeKnown)، والاتنين
-  // في يوم الطلب. الحساب اللي Google بيصنّف كل تحويلاته = نفس الرقم القديم بالظبط.
-  // mode: 'store' = كده، 'od' = إجمالي يوم الطلب من غير التقسيمين (الجهاز والدولة — Google مبيسمحش فيهم بيهم؛ لو رفض أعمدة يوم الطلب
+  // مكانش بيصنّفها) — حساب كل إنفاقه PMax ملخصه قال «٠ تحويلات» وGoogle قال ٨. دلوقتي لكل يوم ونوع تحويل وجزء (keyOf: الحملة أو
+  // الشبكة): اللي خلال ٧ أيام (storeRow) + اللي Google مقالش مدته بأرقامه هو (الإجمالي ناقص اللي ليه مدة — storeKnown)، والاتنين
+  // في يوم الطلب. الحساب اللي Google بيقول مدة كل تحويلاته = اللي خلال ٧ أيام بالظبط.
+  // mode: 'store' = كده، 'od' = إجمالي يوم الطلب من غير المدة (الجهاز والدولة — Google مبيسمحش فيهم بيها؛ لو رفض أعمدة يوم الطلب
   // هنا بنرجع لأرقام المنصة للتقسيم ده بس زي الأول بدل ما يختفي)، 'platform' = أرقام المنصة في يوم الدخول
   const MET = ['conversions', 'allConversions', 'conversionsValue', 'allConversionsValue'];
   const conv = function (select, from, r, mode, keyOf) {
@@ -186,9 +141,18 @@ export default async function handler(req, res) {
     };
     let store = true, dimPs = runDims(true);
     const convAll = function (flag) { return overRanges(ranges.daily, function (r) { return conv('', 'customer', r, flag ? 'store' : 'platform'); }); };
-    // storeError = خطأ Google اللي رجّع الملخص لأرقام المنصة (أول مفتاح في الرد عشان يبان في أي قراءة مختصرة)
+    // الطلبات من غير نقرة للحساب كله على نفس الأيام (من ٧ أيام قبل كل مدى — _google.js viewsQuery) بنفس تعريف الطلب (الشراء الأساسي، وإلا كل
+    // التحويلات — purchaseKind زي usePrimary تحت)
+    const views = overRanges(ranges.daily, function (r) { return gaql(opts, viewsQuery(r.since, r.until)); });
+    views.catch(function () {});
+    // storeError = ليه الملخص رجع لأرقام المنصة: خطأ Google، أو «views: من غير نقرة من كل الطلبات» (أول مفتاح في الرد عشان يبان في أي قراءة مختصرة)
     let storeError = null;
     let convDaily = await convAll(true).catch(function (e) { store = false; storeError = errText(e); return null; });
+    if (store) {
+      const vrows = await views.catch(function (e) { store = false; storeError = 'views: ' + errText(e); return null; });
+      const heavy = vrows ? viewHeavy(vrows, purchaseKind(null, [vrows]), function () { return 'all'; }) : null;
+      if (heavy && heavy.length) { store = false; storeError = 'views: ' + heavy[0].v + ' of ' + heavy[0].n; }
+    }
     if (!store) { dimPs = runDims(false); convDaily = await convAll(false); }
     const dailyRes = [await costDaily, convDaily];
     const dimRes = await Promise.all(dimPs);
@@ -244,10 +208,8 @@ export default async function handler(req, res) {
         plat = { pur: Math.round(pur), rev: rev };
       } catch (e) { plat = null; }
     }
-    const storeProbe = await probe;
     res.status(200).json({
       storeError: storeError,
-      storeProbe: storeProbe,
       daily: daily,
       dims: dims,
       plat: plat,

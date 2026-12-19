@@ -1,35 +1,38 @@
 // أدوات Google Ads مشتركة بين google-list-accounts و google-ads-fetch
 // الاسم بيبدأ بـ "_" فمش endpoint
 
+import { shiftDateKey } from './_dates.js';
+
 export const GOOGLE_ADS_API = 'https://googleads.googleapis.com/v24';
 
-// «الأقرب للمتجر» (قرار ٦ أكتوبر ٢٠٢٦): التحويلات اللي Google بينسبها لنقرة على الإعلان (مش ظهور ولا مشاهدة فيديو)
-// وحصلت خلال ٧ أيام منها — ومن ١٨ ديسمبر ٢٠٢٦ محسوبة في يوم الطلب نفسه زي المتجر (orderDayRows تحت). التقسيمين دول بيتطلبوا مع مقاييس
-// التحويلات بس (مش الصرف والنقرات)، ومش متاحين مع الجهاز (segments.device) ولا الدولة (user_location_view). «آخر نقرة» مش ممكنة من الاستعلام:
-// نموذج الإسناد متحدد على إجراء التحويل نفسه. Google بيقول إن الأيام محسوبة «من الظهور» (وثائق ConversionLagBucket)
+// «الأقرب للمتجر» (قرار ٦ أكتوبر ٢٠٢٦): التحويلات اللي Google بينسبها لإعلان وحصلت خلال ٧ أيام منه — ومن ١٨ ديسمبر ٢٠٢٦ محسوبة في يوم
+// الطلب نفسه زي المتجر (orderDayRows تحت). التقسيم بالمدة بس (segments.conversion_lag_bucket): Google بيرفض «نوع النسبة»
+// (segments.conversion_attribution_event_type) مع أعمدة يوم الطلب — فحص حي ١٨ ديسمبر ٢٠٢٦: PROHIBITED_SEGMENT_IN_SELECT_OR_WHERE_CLAUSE على
+// CUSTOMER وAD_GROUP_AD، مع إن الوثائق بتقول متاح — والمدة لوحدها اتقبلت على كل مستوى بنستعلم منه (فحص حي ١٩ ديسمبر: الحساب والحملة والإعلان
+// ومجموعة PMax، وكل التحويلات رجعت بمدتها). الطلبات اللي Google بينسبها لمشاهدة فيديو أو ظهور (مش نقرة) بتتشاف لوحدها في يوم الدخول لكل
+// حملة (viewsQuery وviewHeavy تحت). المدة بتتطلب مع مقاييس التحويلات بس (مش الصرف والنقرات)، ومش متاحة مع الجهاز (segments.device) ولا الدولة
+// (user_location_view). «آخر نقرة» مش ممكنة من الاستعلام: نموذج الإسناد متحدد على إجراء التحويل نفسه. Google بيقول إن الأيام محسوبة
+// «من الظهور» (وثائق ConversionLagBucket)
 export const STORE_LAGS = ['LESS_THAN_ONE_DAY', 'ONE_TO_TWO_DAYS', 'TWO_TO_THREE_DAYS', 'THREE_TO_FOUR_DAYS', 'FOUR_TO_FIVE_DAYS', 'FIVE_TO_SIX_DAYS', 'SIX_TO_SEVEN_DAYS'];
-export const STORE_SEGMENTS = 'segments.conversion_attribution_event_type, segments.conversion_lag_bucket';
-// الصف يتحسب في «الأقرب للمتجر» بس لو نوعه نقرة ومدته ٧ أيام أو أقل. الفلترة هنا في الكود مش في WHERE (التدقيق الشامل ٢٦ نوفمبر ٢٠٢٦،
-// الملاحظة ١٢٨، حسابين حقيقيين): الفلتر في WHERE كان بيرجّع «صفر» لحملات Performance Max (حملة Google بيقول عنها ٨ تحويلات وحملة تانية
-// ١٬٢٣٧) وحملات البحث والتطبيقات مطابقة؛ ومن غير الفلتر Google صنّف تحويلات الحملتين وظهرت المقارنة عليهم. فالصفوف بتيجي كلها، وstoreGaps
-// شبكة أمان للمفتاح اللي Google مصنّفش تحويلاته
+export const STORE_SEGMENTS = 'segments.conversion_lag_bucket';
+// الصف يتحسب في «الأقرب للمتجر» بس لو مدته ٧ أيام أو أقل. الفلترة هنا في الكود مش في WHERE (التدقيق الشامل ٢٦ نوفمبر ٢٠٢٦، الملاحظة ١٢٨،
+// حسابين حقيقيين): الفلتر في WHERE كان بيرجّع «صفر» لحملات Performance Max (حملة Google بيقول عنها ٨ تحويلات وحملة تانية ١٬٢٣٧) وحملات
+// البحث والتطبيقات مطابقة؛ ومن غير الفلتر Google صنّف تحويلات الحملتين وظهرت المقارنة عليهم. فالصفوف بتيجي كلها، وstoreGaps شبكة أمان للمفتاح
+// اللي Google مقالش مدة تحويلاته
 export function storeRow(row) {
   const s = (row && row.segments) || {};
-  return s.conversionAttributionEventType === 'INTERACTION' && STORE_LAGS.indexOf(s.conversionLagBucket) > -1;
+  return STORE_LAGS.indexOf(s.conversionLagBucket) > -1;
 }
-// الأنواع اللي Google بيسمّيها فعلاً (وثائق ConversionAttributionEventType v24): نقرة، ظهور، مشاهدة ١٠ ثواني. UNKNOWN وUNSPECIFIED = مش مصنّف
-const STORE_TYPES = ['INTERACTION', 'IMPRESSION', 'ENGAGED_VIEW'];
-// صف «مصنّف»: Google قال نوعه ومدته — سواء اتحسب في «الأقرب للمتجر» أو لأ
+// صف «مصنّف»: Google قال مدته — سواء اتحسب في «الأقرب للمتجر» أو لأ. UNKNOWN وUNSPECIFIED = مش مصنّف
 export function storeKnown(row) {
-  const s = (row && row.segments) || {};
-  const lag = s.conversionLagBucket;
-  return STORE_TYPES.indexOf(s.conversionAttributionEventType) > -1 && !!lag && lag !== 'UNKNOWN' && lag !== 'UNSPECIFIED';
+  const lag = row && row.segments && row.segments.conversionLagBucket;
+  return !!lag && lag !== 'UNKNOWN' && lag !== 'UNSPECIFIED';
 }
 function convOf(row) { const n = Number(row && row.metrics && row.metrics.conversions); return isFinite(n) && n > 0 ? n : 0; }
 function round2(n) { return Math.round(n * 100) / 100; }
 // المفاتيح اللي Google مصنّفش أغلب تحويلاتها: رقم المنصة (platRows) ناقص المصنّف من نفس المفتاح والمدى (segRows) أكبر من ١٠٪ (ونص تحويل
 // على الأقل — كسور Google). المفتاح ده الأداة بتعرض رقم المنصة بتاعه من غير مقارنة، بدل «صفر» غلط. c = المصنّف، a = كل صفوفه المقسّمة
-// (a = صفر يعني Google مرجّعش صفوف مقسّمة خالص للمفتاح ده، وa أكبر من c يعني رجّعها من غير نوع أو مدة)
+// (a = صفر يعني Google مرجّعش صفوف مقسّمة خالص للمفتاح ده، وa أكبر من c يعني رجّعها من غير مدة)
 export function storeGaps(platRows, segRows, keyOf) {
   const plat = {}, known = {}, all = {};
   const add = function (map, k, v) { map[k] = (map[k] || 0) + v; };
@@ -46,11 +49,39 @@ export function storeGaps(platRows, segRows, keyOf) {
   }).map(function (k) { return { k: k, p: round2(plat[k]), c: round2(known[k] || 0), a: round2(all[k] || 0) }; });
 }
 
+// ---------- الطلبات من غير نقرة (١٩ ديسمبر ٢٠٢٦) ----------
+// Google بيحسب في «التحويلات» طلبات بينسبها لمشاهدة فيديو YouTube (ENGAGED_VIEW) أو لظهور (IMPRESSION) — فحص حي ١٩ ديسمبر: ٢ من ٢٤٫٥ طلب
+// لحملة PMax في أسبوعين، وصفر للبحث. أعمدة يوم الطلب مبتتقسمش بالنوع (فوق)، فالنوع بيتشاف في يوم الدخول لكل حملة، من ٧ أيام قبل الفترة لآخرها
+// (أي طلب في الفترة جه خلال ٧ أيام من إعلانه = إعلانه في المدى ده). الحملة اللي طلباتها من غير نقرة أكتر من ١٠٪ من طلباتها (ونص طلب على الأقل —
+// كسور Google، نفس حد storeGaps) رقمها بيتعرض من غير مقارنة بدل «الأقرب للمتجر» فيه طلبات مش من نقرة؛ والأقل من كده بيفضل جواه (مفيش طريقة
+// نفصله في يوم الطلب). UNKNOWN مش محسوب منها: Google بيرجّع النقرات UNKNOWN لما المدة مش متطلبة معاه (نفس الفحص) — النوعين دول بس
+// اللي بيتسمّوا صريح (وثائق ConversionAttributionEventType v24)
+export const VIEW_TYPES = ['IMPRESSION', 'ENGAGED_VIEW'];
+export function viewsQuery(since, until, where) {
+  return 'SELECT campaign.id, segments.conversion_attribution_event_type, segments.conversion_action_category, metrics.conversions, metrics.all_conversions ' +
+    "FROM campaign WHERE segments.date BETWEEN '" + shiftDateKey(since, -7) + "' AND '" + until + "'" + (where || '');
+}
+// الحملات (keyOf تاني: الحساب كله مثلاً) اللي طلباتها من غير نقرة فوق الحد، بطلبات نوع الحساب (kind — الشراء أو «التحويل»).
+// ← [{ k, v: من غير نقرة, n: كل طلباتها }] — صفوف مش متاحة = null (الفحص فشل: مفيش مقارنة خالص، مش متأكدين)
+export function viewHeavy(rows, kind, keyOf) {
+  if (!Array.isArray(rows)) return null;
+  const list = kind && kind !== 'conversion' ? buyRows(rows, kind) : rows;
+  const all = {}, views = {}, key = keyOf || campKey;
+  list.forEach(function (r) {
+    const k = key(r), v = convOf(r);
+    if (!k || !v) return;
+    all[k] = (all[k] || 0) + v;
+    if (VIEW_TYPES.indexOf(r.segments && r.segments.conversionAttributionEventType) > -1) views[k] = (views[k] || 0) + v;
+  });
+  return Object.keys(views).filter(function (k) { return views[k] > Math.max(0.5, 0.1 * all[k]); })
+    .map(function (k) { return { k: String(k), v: round2(views[k]), n: round2(all[k]) }; });
+}
+
 // ---------- يوم الطلب (١٨ ديسمبر ٢٠٢٦ — بموافقة صاحب المنتج) ----------
 // أعمدة Google العادية (metrics.conversions وأخواتها) بتسجّل الطلب في يوم دخول العميل من الإعلان، والمتجر بيسجّله في يومه: عميل دخل ٥ ديسمبر
 // واشترى ١٠ = طلب يوم ٥ عند Google ويوم ١٠ في المتجر، وطلبات آخر أيام الفترة كانت بتيجي من دخول جواها بس فشرط الـ ٧ أيام مكانش بيستبعد حاجة.
 // فـ«الأقرب للمتجر» من أعمدة «يوم التحويل» (وثائق metrics v24: «When this column is selected with date, the values in date column means the
-// conversion date») بنفس التقسيمات: النوع والمدة والفئة. رقم المنصة بيفضل من الأعمدة العادية = عمود Conversions في Google Ads بالظبط، فالأساسين
+// conversion date») بالمدة والفئة (النوع مش متاح معاها — فوق). رقم المنصة بيفضل من الأعمدة العادية = عمود Conversions في Google Ads بالظبط، فالأساسين
 // مختلفين و«الأقرب» ممكن يزيد عن رقم المنصة في يوم أو لإعلان (عميل دخل قبل الفترة واشترى فيها) — زي Snapchat
 export const OD_METRICS = 'metrics.conversions_by_conversion_date, metrics.conversions_value_by_conversion_date';
 export const OD_ALL_METRICS = 'metrics.conversions_by_conversion_date, metrics.all_conversions_by_conversion_date, metrics.conversions_value_by_conversion_date, ' +
@@ -66,7 +97,7 @@ export function orderDayRows(rows) {
       allConversions: num(m.allConversionsByConversionDate), allConversionsValue: num(m.allConversionsValueByConversionDate) } });
   });
 }
-// إجمالي يوم الطلب لكل مفتاح (من غير النوع والمدة): الأساس اللي storeGaps بيقارن بيه المصنّف — صفوف الشراء لو الطلب شراء (kind)، وإلا صفوف
+// إجمالي يوم الطلب لكل مفتاح (من غير المدة): الأساس اللي storeGaps بيقارن بيه المصنّف — صفوف الشراء لو الطلب شراء (kind)، وإلا صفوف
 // التكلفة. الاتنين فيهم أعمدة يوم الطلب جنب أرقام المنصة (buyQuery واستعلامات التكلفة)
 export function orderDayRef(costRows, buys, kind) {
   return kind && kind !== 'conversion' ? buyRows(orderDayRows(buys), kind) : orderDayRows(costRows);
@@ -401,7 +432,7 @@ export function groupCostQuery(campId, since, until) {
   return 'SELECT asset_group.id, metrics.cost_micros, metrics.conversions, metrics.conversions_value, ' + OD_METRICS + ' FROM asset_group WHERE campaign.id = ' + campId +
     " AND segments.date BETWEEN '" + since + "' AND '" + until + "'";
 }
-// «الأقرب للمتجر» لكل مجموعة بنفس تعريف الكارت (التقسيمين بلا فلتر — storeRow، في يوم الطلب — orderDayRows)، بالشراء لو الطلب شراء
+// «الأقرب للمتجر» لكل مجموعة بنفس تعريف الكارت (المدة بلا فلتر — storeRow، في يوم الطلب — orderDayRows)، بالشراء لو الطلب شراء
 export function groupStoreQuery(campId, since, until, buy) {
   return 'SELECT asset_group.id, ' + STORE_SEGMENTS + ', ' + (buy ? OD_BUY_METRICS : OD_METRICS) + ' FROM asset_group WHERE campaign.id = ' + campId +
     " AND segments.date BETWEEN '" + since + "' AND '" + until + "'" + (buy ? PURCHASE_ONLY : '');

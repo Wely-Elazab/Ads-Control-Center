@@ -1213,25 +1213,38 @@
       }).then(restore, function (e) { restore(); throw e; });
     });
 
-    testAsync('السيرفر: استعلامات «الأقرب للمتجر» بالنقرة وخلال ٧ أيام، وأي صف بنوع تاني بيتشال، وفشلها مبيوقفش الإعلانات', function () {
-      var realFetch = window.fetch, hadProcess = 'process' in window, prevProcess = window.process, queries = [], failStore = false;
+    // من ١٩ ديسمبر ٢٠٢٦ التقسيم بالمدة بس (Google رفض نوع النسبة مع أعمدة يوم الطلب — فحص حي)، والطلبات من غير نقرة بتتشاف لكل حملة في استعلام
+    // لوحده (viewsQuery) من ٧ أيام قبل الفترة: الحملة اللي فوق الحد هي وإعلاناتها من غير مقارنة، وفشل الفحص = من غير مقارنة خالص
+    testAsync('السيرفر: استعلامات «الأقرب للمتجر» بالمدة وخلال ٧ أيام، والحملة اللي طلباتها من غير نقرة فوق الحد من غير مقارنة، وفشلهم مبيوقفش الإعلانات', function () {
+      var realFetch = window.fetch, hadProcess = 'process' in window, prevProcess = window.process, queries = [], failStore = false, failViews = false, heavySearch = false, periodOnly = false;
       window.process = { env: { GOOGLE_CLIENT_ID: 'cid' } };
       var rows = function (results) { return json([{ results: results }]); };
-      // حملة PMax: Google بيقول ٨ تحويلات ومبيرجّعش ليها صفوف مقسّمة (اللي اتشاف في حساب حقيقي ٢٦ نوفمبر ٢٠٢٦)
+      var bad = function () { return Promise.resolve({ ok: false, status: 400, json: function () { return Promise.resolve({ error: { message: 'bad' } }); } }); };
+      // حملة PMax: Google بيقول ٨ تحويلات (اللي اتشاف في حساب حقيقي ٢٦ نوفمبر ٢٠٢٦) — ومدتهم معروفة هنا، فمش فجوة «مش مصنّف»
       var pmCamp = { id: '55', name: 'PMax', status: 'ENABLED', primaryStatus: 'ELIGIBLE' };
+      var vrow = function (c, type, n) { return { campaign: { id: c }, segments: { conversionAttributionEventType: type, conversionActionCategory: 'PURCHASE' }, metrics: { conversions: n, allConversions: n } }; };
       window.fetch = withOrderDay(function (url, opts) {
         var u = String(url);
         if (u.indexOf('tokeninfo') > -1) return json({ aud: 'cid', scope: 'https://www.googleapis.com/auth/adwords' });
+        // طلب مش لـ Google Ads (طلب متأخر من اختبار قبله — زي «فصل» الملخص) مش بتاع الاختبار ده: بيعدّي زي ما هو ومبيدخلش في الاستعلامات
+        if (u.indexOf('googleads.googleapis.com') < 0) return realFetch.apply(this, arguments);
         var q = JSON.parse(opts.body).query;
         queries.push(q);
+        // الطلبات من غير نقرة لكل حملة (يوم الدخول): البحث (٣) ١ من ١١ = جوه السماح، وPMax (٥٥) ٣ من ٨ = فوق الحد
+        // periodOnly: PMax فوق الحد في الفترة المختارة بس (سبتمبر — من ٧ أيام قبلها)، والأسبوع جوه السماح
         if (q.indexOf('conversion_attribution_event_type') > -1) {
-          if (failStore) return Promise.resolve({ ok: false, status: 400, json: function () { return Promise.resolve({ error: { message: 'bad' } }); } });
-          if (/FROM campaign/.test(q)) return rows([]);
+          if (failStore || failViews) return bad();
+          var pmViews = periodOnly && q.indexOf("BETWEEN '2026-08-25' AND '2026-09-07'") < 0 ? 0 : 3;
+          return rows([vrow('3', 'UNKNOWN', heavySearch ? 6 : 10), vrow('3', 'ENGAGED_VIEW', heavySearch ? 5 : 1), vrow('55', 'UNKNOWN', 5), vrow('55', 'IMPRESSION', pmViews)]);
+        }
+        if (q.indexOf('conversion_lag_bucket') > -1) {
+          if (failStore) return bad();
+          if (/FROM campaign/.test(q)) return rows([{ campaign: { id: '55' }, segments: { date: KEYS[5], conversionLagBucket: 'LESS_THAN_ONE_DAY' }, metrics: { conversions: 8, conversionsValue: 800 } }]);
           return rows([
-            Object.assign({ segments: { date: KEYS[5], conversionAttributionEventType: 'INTERACTION', conversionLagBucket: 'LESS_THAN_ONE_DAY' }, metrics: { conversions: 6, conversionsValue: 600 } }, who),
-            Object.assign({ segments: { date: KEYS[5], conversionAttributionEventType: 'ENGAGED_VIEW', conversionLagBucket: 'LESS_THAN_ONE_DAY' }, metrics: { conversions: 4, conversionsValue: 400 } }, who),
-            // نقرة بعد ١٠ أيام: مصنّفة (مش فجوة) بس مش في «الأقرب للمتجر»
-            Object.assign({ segments: { date: KEYS[6], conversionAttributionEventType: 'INTERACTION', conversionLagBucket: 'TEN_TO_ELEVEN_DAYS' }, metrics: { conversions: 4, conversionsValue: 400 } }, who)
+            Object.assign({ segments: { date: KEYS[5], conversionLagBucket: 'LESS_THAN_ONE_DAY' }, metrics: { conversions: 6, conversionsValue: 600 } }, who),
+            Object.assign({ segments: { date: KEYS[5], conversionLagBucket: 'ONE_TO_TWO_DAYS' }, metrics: { conversions: 4, conversionsValue: 400 } }, who),
+            // طلب بعد ١٠ أيام: مصنّف (مش فجوة) بس مش في «الأقرب للمتجر»
+            Object.assign({ segments: { date: KEYS[6], conversionLagBucket: 'TEN_TO_ELEVEN_DAYS' }, metrics: { conversions: 4, conversionsValue: 400 } }, who)
           ]);
         }
         if (q.indexOf('ad_group_ad.ad.name') > -1) return rows(adRows);
@@ -1247,43 +1260,69 @@
         return rows([]);
       });
       var restore = function () { window.fetch = realFetch; if (hadProcess) window.process = prevProcess; else delete window.process; };
-      var run = function () {
+      var run = function (extra) {
         var out = null;
         queries = [];
         var res = { setHeader: function () {}, status: function () { return this; }, json: function (b) { out = b; return this; }, end: function () {} };
         return import('/api/google-ads-fetch.js').then(function (m) {
-          return m.default({ method: 'POST', headers: {}, body: { accessToken: 'tok-store', customerId: '1234567890' } }, res);
+          return m.default({ method: 'POST', headers: {}, body: Object.assign({ accessToken: 'tok-store', customerId: '1234567890' }, extra || {}) }, res);
         }).then(function () { return out; });
       };
       return run().then(function (out) {
         // الحساب هنا مفيهوش شراء (لا إجراء شراء ولا صفوف شراء — الملاحظة ١٣٣): الكروت على «التحويل» زي الأول، و«الأقرب للمتجر» بيتطلب
         // تاني من غير فئة الشراء بعد ما ده بان (الستة بالشراء اتطلبوا جنب الباقي — أغلب حسابات المتاجر فيها شراء)
-        eq(out.orders, 'conversion');
-        eq(queries.filter(function (x) { return x.indexOf('conversion_attribution_event_type') > -1 && x.indexOf("conversion_action_category = 'PURCHASE'") > -1; }).length, 6, 'the purchase variant went out first');
-        var storeQ = queries.filter(function (x) { return x.indexOf('conversion_attribution_event_type') > -1 && x.indexOf('conversion_action_category') < 0; });
+        eq([out.orders, out.storeError], ['conversion', null]);
+        eq(queries.filter(function (x) { return x.indexOf('conversion_lag_bucket') > -1 && x.indexOf("conversion_action_category = 'PURCHASE'") > -1; }).length, 6, 'the purchase variant went out first');
+        var storeQ = queries.filter(function (x) { return x.indexOf('conversion_lag_bucket') > -1 && x.indexOf('conversion_action_category') < 0; });
         // ستة: الإعلانات وPMax للنافذة اليومية، ونفسهم لمجموع الفترة (آخر ٧ أيام بتتجاب لوحدها من ١٠ أكتوبر ٢٠٢٦)، ونفسهم
         // للفترة يوم بيوم (٣ نوفمبر ٢٠٢٦ — تقييم الإعلان والحملة على أيام الفترة)
         eq(storeQ.length, 6, 'ads + PMax for the daily window, for the period total and for the period day by day');
-        eq(storeQ.filter(function (x) { return /FROM ad_group_ad/.test(x) && /segments.date, segments.conversion_attribution_event_type/.test(x); }).length, 2, 'ads: the week and the period by day');
-        eq(storeQ.filter(function (x) { return /FROM campaign/.test(x) && /segments.date, segments.conversion_attribution_event_type/.test(x); }).length, 2, 'PMax: the week and the period by day');
+        eq(storeQ.filter(function (x) { return /FROM ad_group_ad/.test(x) && /segments.date, segments.conversion_lag_bucket/.test(x); }).length, 2, 'ads: the week and the period by day');
+        eq(storeQ.filter(function (x) { return /FROM campaign/.test(x) && /segments.date, segments.conversion_lag_bucket/.test(x); }).length, 2, 'PMax: the week and the period by day');
         // وأرقام المنصة لحملات PMax يوم بيوم للنافذة وللفترة
-        eq(queries.filter(function (x) { return /FROM campaign/.test(x) && x.indexOf('conversion_attribution_event_type') < 0 && x.indexOf('conversion_action_category') < 0 && /segments\.date,/.test(x); }).length, 2, 'PMax platform rows by day: week and period');
-        // التدقيق الشامل ٢٦ نوفمبر ٢٠٢٦: النوع والمدة بيتطلبوا ومبيتفلتروش في WHERE — الفلترة في الكود (storeRow) والفجوات (storeGaps)
+        eq(queries.filter(function (x) { return /FROM campaign/.test(x) && x.indexOf('conversion_lag_bucket') < 0 && x.indexOf('conversion_action_category') < 0 && /segments\.date,/.test(x); }).length, 2, 'PMax platform rows by day: week and period');
+        // التدقيق الشامل ٢٦ نوفمبر ٢٠٢٦: المدة بتتطلب ومبتتفلترش في WHERE — الفلترة في الكود (storeRow) والفجوات (storeGaps). ونوع النسبة مش معاها أبداً
         ok(storeQ.every(function (x) {
-          return /segments\.conversion_attribution_event_type, segments\.conversion_lag_bucket/.test(x) && x.indexOf("= 'INTERACTION'") < 0 &&
+          return /segments\.conversion_lag_bucket, metrics\.conversions_by_conversion_date/.test(x) && x.indexOf('conversion_attribution_event_type') < 0 &&
             x.indexOf('conversion_lag_bucket IN') < 0 && x.indexOf('metrics.cost_micros') < 0;
         }), storeQ[0]);
-        eq(out.storeMetrics.length, 1, 'the engaged-view row and the 10-day click are dropped in code');
-        eq(out.storeMetrics[0].metrics.conversions, 6);
-        // الإعلان: Google صنّف كل تحويلاته (نقرة ومشاهدة ونقرة بعد ١٠ أيام = ١٤ زي رقم المنصة) = مفيش فجوة.
-        // حملة PMax: ٨ تحويلات ومفيش ولا صف مقسّم = فجوة (مرة واحدة رغم إنها في الأسبوع والفترة)
-        eq(out.storeUncovered, [{ k: '55', p: 8, c: 0, a: 0 }]);
+        // فحص الطلبات من غير نقرة: الأسبوع والفترة، من ٧ أيام قبل كل واحد، في يوم الدخول (من غير أعمدة يوم الطلب)
+        var viewQ = queries.filter(function (x) { return x.indexOf('conversion_attribution_event_type') > -1; });
+        eq(viewQ.length, 2, 'the week and the period');
+        ok(viewQ.every(function (x) { return /FROM campaign/.test(x) && /metrics\.conversions, metrics\.all_conversions/.test(x) && x.indexOf('_by_conversion_date') < 0; }), viewQ[0]);
+        var spanOf = function (r) { return "BETWEEN '" + shiftKey(r.since, -7) + "' AND '" + r.until + "'"; };
+        ok(viewQ.some(function (x) { return x.indexOf(spanOf(out.range)) > -1; }) && viewQ.some(function (x) { return x.indexOf(spanOf(out.period)) > -1; }), viewQ.join(' || '));
+        eq(out.storeMetrics.map(function (x) { return x.metrics.conversions; }), [6, 4], 'within 7 days of any kind; the 10-day order is dropped in code');
+        // الإعلان: مدة كل تحويلاته معروفة (١٤ زي رقم المنصة) = مفيش فجوة، وحملته ١ من ١١ من غير نقرة = جوه السماح.
+        // حملة PMax: مدة تحويلاتها معروفة، بس ٣ من ٨ من غير نقرة = من غير مقارنة (مرة واحدة رغم إنها في الأسبوع والفترة)
+        eq(out.storeUncovered, [{ k: '55', views: 3, of: 8 }]);
         eq(out.adTexts, { '7-9': 'App title' }, 'the text of a non-search ad');
+        heavySearch = true;
+        return run();
+      }).then(function (out) {
+        // حملة البحث نفسها فوق الحد (٥ من ١١): هي وإعلانها من غير مقارنة، والأرقام نفسها بتفضل (الكارت بيعرض رقم المنصة)
+        eq(out.storeUncovered, [{ k: '3', views: 5, of: 11 }, { k: '55', views: 3, of: 8 }, { k: '7-9', views: 5, of: 11 }]);
+        eq(out.storeMetrics.length, 2);
+        heavySearch = false;
+        periodOnly = true;
+        return run({ period: { preset: 'custom', since: '2026-09-01', until: '2026-09-07' } });
+      }).then(function (out) {
+        // فوق الحد في الفترة المختارة بس: برضه من غير مقارنة (الكارت بيعرض الأسبوع والفترة)
+        eq([out.period.since, out.storeUncovered], ['2026-09-01', [{ k: '55', views: 3, of: 8 }]], 'the selected period counts too');
+        periodOnly = false;
+        failViews = true;
+        return run();
+      }).then(function (out) {
+        // الفحص فشل: مش متأكدين إن الرقم من نقرات = من غير «الأقرب للمتجر» خالص، والسبب في الرد
+        eq([out.ads.length, out.storeMetrics, out.storePmax, out.storeUncovered], [1, null, null, []], 'the check failed: no comparison');
+        eq([out.storeError, Object.keys(out)[0]], ['views: bad', 'storeError']);
+        failViews = false;
         failStore = true;
         return run();
       }).then(function (out) {
         restore();
         eq([out.ads.length, out.storeMetrics, out.storePmax, out.storeUncovered, out.adTexts], [1, null, null, [], {}], 'ads still load, no comparison, no texts');
+        ok(/^store: bad \| views: bad$/.test(out.storeError), out.storeError);
       }, function (e) { restore(); throw e; });
     });
     // يوم الطلب (١٨ ديسمبر ٢٠٢٦): «الأقرب للمتجر» من أعمدة يوم الطلب، ورقم المنصة من أعمدة يوم الدخول، والفجوات بإجمالي يوم الطلب لنفس المفتاح.
@@ -1297,7 +1336,7 @@
           conversionsByConversionDate: od, conversionsValueByConversionDate: od * 100 } }, key(k));
       };
       var odRow = function (k, d, lag, n) {
-        return Object.assign({ segments: { date: KEYS[d], conversionActionCategory: 'PURCHASE', conversionAttributionEventType: 'INTERACTION', conversionLagBucket: lag },
+        return Object.assign({ segments: { date: KEYS[d], conversionActionCategory: 'PURCHASE', conversionLagBucket: lag },
           metrics: { conversionsByConversionDate: n, conversionsValueByConversionDate: n * 100 } }, key(k));
       };
       var buyRow = function (k, d, click, od) {
@@ -1306,7 +1345,9 @@
       };
       var g = mockGoogle(function (q) {
         if (/ad_group_ad\.ad\.name/.test(q)) return /ad_group_ad\.ad\.id IN \(5\)/.test(q) ? [listRow('7-5', 'REMOVED')] : [listRow('7-9', 'ENABLED'), listRow('7-8', 'ENABLED')];
-        if (/conversion_attribution_event_type/.test(q)) {
+        // الطلبات من غير نقرة: مفيش
+        if (/conversion_attribution_event_type/.test(q)) return [];
+        if (/conversion_lag_bucket/.test(q)) {
           if (/FROM campaign/.test(q)) return [];
           return [odRow('7-9', 5, 'LESS_THAN_ONE_DAY', 2), odRow('7-9', 6, 'ONE_TO_TWO_DAYS', 3), odRow('7-8', 5, 'LESS_THAN_ONE_DAY', 1), odRow('7-5', 6, 'TWO_TO_THREE_DAYS', 1)];
         }
@@ -1329,8 +1370,10 @@
         eq(r.out.storeUncovered, [{ k: '7-8', p: 4, c: 1, a: 1 }], 'gaps against the order-day total of the same key');
         eq(r.out.ads.map(function (x) { return x.adGroup.id + '-' + x.adGroupAd.ad.id; }), ['7-9', '7-8', '7-5'], 'the removed ad with an order and no spend is fetched');
         ok(g.queries.some(function (q) { return /ad_group_ad\.ad\.id IN \(5\)/.test(q); }));
-        var storeQ = g.queries.filter(function (q) { return q.indexOf('conversion_attribution_event_type') > -1; });
-        ok(storeQ.length > 0 && storeQ.every(function (q) { return q.indexOf('metrics.conversions_by_conversion_date') > -1 && !/metrics\.conversions[,\s]/.test(q); }), storeQ[0]);
+        var storeQ = g.queries.filter(function (q) { return q.indexOf('conversion_lag_bucket') > -1; });
+        ok(storeQ.length > 0 && storeQ.every(function (q) {
+          return q.indexOf('metrics.conversions_by_conversion_date') > -1 && !/metrics\.conversions[,\s]/.test(q) && q.indexOf('conversion_attribution_event_type') < 0;
+        }), storeQ[0]);
         ok(g.queries.some(function (q) { return /FROM ad_group_ad/.test(q) && /metrics\.cost_micros/.test(q) && /metrics\.conversions,/.test(q) && q.indexOf('metrics.conversions_by_conversion_date') > -1; }),
           'the platform query carries both');
         // الكروت: ٧-٩ = ٥ عندنا و١٠ للمنصة، ٧-٨ فجوة = رقم المنصة من غير مقارنة، ٧-٥ = طلب عندنا وصفر للمنصة وصرف صفر
@@ -1366,13 +1409,15 @@
         var q = JSON.parse(opts.body).query, sec = !!ctl.secondary;
         queries.push(q);
         if (/FROM conversion_action /.test(q)) return ctl.actionFail ? bad() : rows(ctl.action ? [{ conversionAction: { id: '1' } }] : []);
-        var cat = q.indexOf('conversion_action_category') > -1, seg = q.indexOf('conversion_attribution_event_type') > -1;
+        // الطلبات من غير نقرة لكل حملة: مفيش (الفحص نفسه في اختبار «الأقرب للمتجر» فوق)
+        if (q.indexOf('conversion_attribution_event_type') > -1) return rows([]);
+        var cat = q.indexOf('conversion_action_category') > -1, seg = q.indexOf('conversion_lag_bucket') > -1;
         if (cat && seg) {
           if (/FROM campaign/.test(q)) return rows([]);
-          // نقرة خلال يوم (في «الأقرب للمتجر») + ظهور (مصنّف ومش في «الأقرب للمتجر») + إضافة للسلة رجعت رغم الفلتر (مبتتحسبش)
+          // خلال يوم (في «الأقرب للمتجر») + بعد ١٠ أيام (مصنّف ومش في «الأقرب للمتجر») + إضافة للسلة رجعت رغم الفلتر (مبتتحسبش)
           return rows([
             Object.assign({ segments: segOf(5, 'PURCHASE', 'INTERACTION', 'LESS_THAN_ONE_DAY'), metrics: m4(sec ? 0 : 3, 4, sec ? 0 : 300, 400) }, who),
-            Object.assign({ segments: segOf(5, 'PURCHASE', 'IMPRESSION', 'ONE_TO_TWO_DAYS'), metrics: m4(sec ? 0 : 1, 1, sec ? 0 : 100, 100) }, who),
+            Object.assign({ segments: segOf(5, 'PURCHASE', 'IMPRESSION', 'TEN_TO_ELEVEN_DAYS'), metrics: m4(sec ? 0 : 1, 1, sec ? 0 : 100, 100) }, who),
             Object.assign({ segments: segOf(5, 'ADD_TO_CART', 'INTERACTION', 'LESS_THAN_ONE_DAY'), metrics: m4(7, 7, 0, 0) }, who)
           ]);
         }
@@ -1390,7 +1435,7 @@
             Object.assign({ segments: { date: KEYS[5], conversionActionCategory: 'ADD_TO_CART' }, metrics: m4(9, 9, 0, 0) }, who)
           ]);
         }
-        if (seg) return rows(/FROM campaign/.test(q) ? [] : [Object.assign({ segments: { date: KEYS[5], conversionAttributionEventType: 'INTERACTION', conversionLagBucket: 'LESS_THAN_ONE_DAY' }, metrics: { conversions: 6, conversionsValue: 600 } }, who)]);
+        if (seg) return rows(/FROM campaign/.test(q) ? [] : [Object.assign({ segments: { date: KEYS[5], conversionLagBucket: 'LESS_THAN_ONE_DAY' }, metrics: { conversions: 6, conversionsValue: 600 } }, who)]);
         if (q.indexOf('ad_group_ad.ad.name') > -1) return rows(adRows);
         if (q.indexOf('app_ad.headlines') > -1) return rows([]);
         if (q.indexOf('FROM ad_group_ad') > -1) return rows(plat);
@@ -1411,8 +1456,10 @@
       };
       // صفوف الإعلان بالأيام: [التاريخ، الصرف بالمايكرو، الطلبات، القيمة]
       var days = function (list) { return (list || []).map(function (r) { return [r.segments && r.segments.date, String(r.metrics.costMicros), r.metrics.conversions, r.metrics.conversionsValue]; }); };
-      var buyQ = function () { return queries.filter(function (x) { return x.indexOf('conversion_action_category') > -1 && x.indexOf('conversion_attribution_event_type') < 0; }); };
-      var classicStore = function () { return queries.filter(function (x) { return x.indexOf('conversion_attribution_event_type') > -1 && x.indexOf('conversion_action_category') < 0; }); };
+      var buyQ = function () {
+        return queries.filter(function (x) { return x.indexOf('conversion_action_category') > -1 && x.indexOf('conversion_lag_bucket') < 0 && x.indexOf('conversion_attribution_event_type') < 0; });
+      };
+      var classicStore = function () { return queries.filter(function (x) { return x.indexOf('conversion_lag_bucket') > -1 && x.indexOf('conversion_action_category') < 0; }); };
       // ١) إجراء شراء مفعّل وشراء أساسي: الكروت بالشراء الأساسي بس (الإضافة للسلة برّه)، ونفس التكلفة
       return run({}, { action: true }).then(function (r) {
         var out = r.out;
@@ -1424,9 +1471,9 @@
         eq(out.periodMetrics.map(function (x) { return [x.metrics.costMicros, x.metrics.conversions, x.metrics.conversionsValue]; }),
           [[String(100 * M), 4, 400], [String(50 * M), 0, 0]], 'period totals from the purchase days, never doubled');
         eq(days(out.periodDaily), [[KEYS[5], String(100 * M), 3, 300], [KEYS[6], String(50 * M), 0, 0], [KEYS[4], '0', 1, 100]]);
-        // «الأقرب للمتجر» بالشراء: النقرة خلال يوم بس (٣)، والإضافة للسلة اتشالت
+        // «الأقرب للمتجر» بالشراء: اللي خلال يوم بس (٣) — اللي بعد ١٠ أيام والإضافة للسلة اتشالوا
         eq(out.storeMetrics.map(function (x) { return [x.segments.conversionActionCategory, x.metrics.conversions, x.metrics.conversionsValue]; }), [['PURCHASE', 3, 300]]);
-        // الفجوة على الطلبات: الإعلان ٤ بالمنصة و٤ مصنّفة (نقرة وظهور) = مفيش؛ PMax ٥ طلبات ومفيش صفوف مقسّمة = فجوة بالطلبات (مش ٨ تحويلات)
+        // الفجوة على الطلبات: الإعلان ٤ بالمنصة و٤ مصنّفة (خلال يوم وبعد ١٠ أيام) = مفيش؛ PMax ٥ طلبات ومفيش صفوف مقسّمة = فجوة بالطلبات (مش ٨ تحويلات)
         eq(out.storeUncovered, [{ k: '55', p: 5, c: 0, a: 0 }]);
         var bq = buyQ();
         eq(bq.length, 4, 'ads and PMax, the week and the period: ' + bq.join(' || '));
@@ -1560,16 +1607,18 @@
         if (String(url).indexOf('tokeninfo') > -1) return json({ aud: 'cid', scope: 'https://www.googleapis.com/auth/adwords' });
         var q = JSON.parse(opts.body).query;
         queries.push(q);
-        // «الأقرب للمتجر» يوم بيوم (١٢ ديسمبر ٢٠٢٦ — القراءة اليومية لـ«ما حققته»): التحويلات مقسّمة بالنوع والمدة. 22-33: نص بالنقرة (محسوب) ونص بالظهور
-        // (مصنّف ومش محسوب)، و99-33 مش مطلوب، والحملة 55 من غير تصنيف (UNKNOWN). storeDown = الاستعلام وقع
-        if (q.indexOf('conversion_attribution_event_type') > -1) {
+        // الطلبات من غير نقرة لكل حملة: مفيش (الفحص نفسه في اختبار action=daily بيوم الطلب)
+        if (q.indexOf('conversion_attribution_event_type') > -1) return rows([]);
+        // «الأقرب للمتجر» يوم بيوم (١٢ ديسمبر ٢٠٢٦ — القراءة اليومية لـ«ما حققته»): التحويلات مقسّمة بالمدة. 22-33: نص خلال يوم (محسوب) ونص بعد ٨ أيام
+        // (مصنّف ومش محسوب)، و99-33 مش مطلوب، والحملة 55 من غير مدة (UNKNOWN). storeDown = الاستعلام وقع
+        if (q.indexOf('conversion_lag_bucket') > -1) {
           // استعلام الحملات بس اللي بيقع: الاتنين لازم ينجحوا (من غير الحملات أيامها كانت هتتحسب برقم المنصة والكارت بـ«الأقرب للمتجر»)
           if (storeDown && /FROM campaign/.test(q)) return Promise.reject(new Error('store query down'));
-          var at = function (date, type) { return { date: date, conversionAttributionEventType: type, conversionLagBucket: type === 'UNKNOWN' ? 'UNKNOWN' : 'LESS_THAN_ONE_DAY', conversionActionCategory: 'PURCHASE' }; };
+          var at = function (date, lag) { return { date: date, conversionLagBucket: lag, conversionActionCategory: 'PURCHASE' }; };
           if (/FROM ad_group_ad/.test(q)) {
-            return rows([{ adGroup: { id: '22' }, adGroupAd: { ad: { id: '33' } }, segments: at('2026-11-18', 'INTERACTION'), metrics: { conversions: 0.5, allConversions: 1.5, conversionsValue: 20, allConversionsValue: 60 } },
-              { adGroup: { id: '22' }, adGroupAd: { ad: { id: '33' } }, segments: at('2026-11-18', 'IMPRESSION'), metrics: { conversions: 0.5, allConversions: 0.5, conversionsValue: 20, allConversionsValue: 20 } },
-              { adGroup: { id: '99' }, adGroupAd: { ad: { id: '33' } }, segments: at('2026-11-18', 'INTERACTION'), metrics: { conversions: 3, allConversions: 3, conversionsValue: 99, allConversionsValue: 99 } }]);
+            return rows([{ adGroup: { id: '22' }, adGroupAd: { ad: { id: '33' } }, segments: at('2026-11-18', 'LESS_THAN_ONE_DAY'), metrics: { conversions: 0.5, allConversions: 1.5, conversionsValue: 20, allConversionsValue: 60 } },
+              { adGroup: { id: '22' }, adGroupAd: { ad: { id: '33' } }, segments: at('2026-11-18', 'EIGHT_TO_NINE_DAYS'), metrics: { conversions: 0.5, allConversions: 0.5, conversionsValue: 20, allConversionsValue: 20 } },
+              { adGroup: { id: '99' }, adGroupAd: { ad: { id: '33' } }, segments: at('2026-11-18', 'LESS_THAN_ONE_DAY'), metrics: { conversions: 3, allConversions: 3, conversionsValue: 99, allConversionsValue: 99 } }]);
           }
           return rows([{ campaign: { id: '55' }, segments: at('2026-11-19', 'UNKNOWN'), metrics: { conversions: 1, allConversions: 1, conversionsValue: 70, allConversionsValue: 70 } }]);
         }
@@ -1613,10 +1662,13 @@
       }).then(function (r) {
         eq(r.out.daily, { '22-33': { '2026-11-18': { spend: 12.5, results: 1, sales: 40 } }, '55': { '2026-11-19': { spend: 7, results: 0, sales: 0 } } }, 'only the keys asked, in currency units');
         eq([r.out.store, r.out.gaps], [{ '22-33': { '2026-11-18': { results: 0.5, sales: 20 } } }, []], 'the store numbers: a click within 7 days only, the keys asked only');
-        ok(queries.some(function (x) { return /FROM ad_group_ad/.test(x) && x.indexOf('segments.conversion_attribution_event_type, segments.conversion_lag_bucket') > -1 && /ad_group_ad\.ad\.id IN \(33\)$/.test(x); }) &&
+        ok(queries.some(function (x) { return /FROM ad_group_ad/.test(x) && x.indexOf('segments.date, segments.conversion_lag_bucket') > -1 && /ad_group_ad\.ad\.id IN \(33\)$/.test(x); }) &&
           queries.some(function (x) { return /FROM campaign/.test(x) && x.indexOf('segments.conversion_lag_bucket') > -1 && /campaign\.id IN \(55\)$/.test(x); }), queries.join(' || '));
         ok(queries.some(function (x) { return /ad_group_ad\.ad\.id IN \(33\)/.test(x); }) && queries.some(function (x) { return /campaign\.id IN \(55\)/.test(x); }), queries.join(' || '));
-        eq(queries.filter(function (x) { return x.indexOf('conversion_action_category') > -1; }).length, 0, 'no kind from the tool (or conversion): no purchase queries');
+        // (فحص الطلبات من غير نقرة بيطلب الفئة عشان يحسب الشراء لما يبقى الطلب شراء — مش استعلام شراء، وبيتطلب مرة واحدة)
+        eq(queries.filter(function (x) { return x.indexOf('conversion_action_category') > -1 && x.indexOf('conversion_attribution_event_type') < 0; }).length, 0,
+          'no kind from the tool (or conversion): no purchase queries');
+        eq(queries.filter(function (x) { return x.indexOf('conversion_attribution_event_type') > -1; }).length, 1, 'the no-click check, once');
         // نوع كروت الحساب (الملاحظة ١٣٣): الأيام بالشراء بنفس التعريف — «كل التحويلات» للثانوي، والأساسي للأساسي
         queries.length = 0;
         return call({ action: 'daily', since: '2026-11-18', until: '2026-11-19', adKeys: ['22-33'], campaignIds: ['55'], orders: 'purchase-all' });
@@ -1720,18 +1772,54 @@
         var r = function (k, type, lag, n) { return { k: k, segments: { conversionAttributionEventType: type, conversionLagBucket: lag }, metrics: { conversions: n } }; };
         var p = function (k, n) { return { k: k, metrics: { conversions: n } }; };
         var keyOf = function (x) { return x.k; };
-        var gaps = g.storeGaps([p('a', 10), p('b', 10), p('c', 10), p('d', 0.4), p('e', 0), p('f', 10)],
+        // من ١٩ ديسمبر ٢٠٢٦ «مصنّف» = Google قال المدة بس (النوع مش متاح مع أعمدة يوم الطلب — _google.js): نوع مجهول ومدته معروفة = مصنّف
+        var gaps = g.storeGaps([p('a', 10), p('b', 10), p('c', 10), p('d', 0.4), p('e', 0), p('f', 10), p('h', 10)],
           [r('a', 'INTERACTION', 'LESS_THAN_ONE_DAY', 6), r('a', 'IMPRESSION', 'ONE_TO_TWO_DAYS', 4),   // مصنّف كله
-            r('b', 'UNKNOWN', 'LESS_THAN_ONE_DAY', 10),                                                 // نوع مجهول
+            r('b', 'UNKNOWN', 'UNSPECIFIED', 10),                                                       // مدة مش محددة
             r('c', 'INTERACTION', 'UNKNOWN', 9.5),                                                      // مدة مجهولة
-            r('f', 'INTERACTION', 'LESS_THAN_ONE_DAY', 9.2)], keyOf);                                   // ٠٫٨ = جوه السماح (١٠٪)
-        eq(gaps, [{ k: 'b', p: 10, c: 0, a: 10 }, { k: 'c', p: 10, c: 0, a: 9.5 }], 'unknown type or lag = a gap; within 10% or half an order = none');
-        eq(g.storeKnown(r('x', 'ENGAGED_VIEW', 'SIX_TO_SEVEN_DAYS', 1)) && !g.storeKnown(r('x', 'UNSPECIFIED', 'LESS_THAN_ONE_DAY', 1)) && !g.storeKnown({}), true);
+            r('f', 'INTERACTION', 'LESS_THAN_ONE_DAY', 9.2),                                            // ٠٫٨ = جوه السماح (١٠٪)
+            r('h', undefined, 'TEN_TO_ELEVEN_DAYS', 10)], keyOf);                                       // من غير نوع ومدته معروفة = مصنّف
+        eq(gaps, [{ k: 'b', p: 10, c: 0, a: 10 }, { k: 'c', p: 10, c: 0, a: 9.5 }], 'an unknown lag = a gap; within 10% or half an order = none; the type is not needed');
+        eq([g.storeKnown(r('x', 'ENGAGED_VIEW', 'SIX_TO_SEVEN_DAYS', 1)), g.storeKnown(r('x', undefined, 'LESS_THAN_ONE_DAY', 1)), g.storeKnown(r('x', 'INTERACTION', 'UNSPECIFIED', 1)),
+          g.storeKnown(r('x', 'INTERACTION', undefined, 1)), g.storeKnown({})], [true, true, false, false, false]);
+        // «الأقرب للمتجر» = خلال ٧ أيام بس، بأي نوع (Google مبيقسمش يوم الطلب بالنوع — الطلبات من غير نقرة بتتشاف لكل حملة: viewHeavy)
+        eq([g.storeRow(r('x', undefined, 'SIX_TO_SEVEN_DAYS', 1)), g.storeRow(r('x', 'ENGAGED_VIEW', 'LESS_THAN_ONE_DAY', 1)), g.storeRow(r('x', 'INTERACTION', 'SEVEN_TO_EIGHT_DAYS', 1)),
+          g.storeRow(r('x', 'INTERACTION', 'UNKNOWN', 1)), g.storeRow({})], [true, true, false, false, false]);
+        eq(g.STORE_SEGMENTS, 'segments.conversion_lag_bucket', 'the lag only: Google refuses the attribution type with the order-day columns');
         eq([g.adText({ responsiveDisplayAd: { headlines: [{ text: 'D' }] } }), g.adText({ responsiveDisplayAd: { longHeadline: { text: 'L' } } }),
           g.adText({ videoResponsiveAd: { headlines: [{ text: 'V' }] } }), g.adText({ demandGenMultiAssetAd: { headlines: [{ text: 'M' }] } }),
           g.adText({ demandGenVideoResponsiveAd: { headlines: [{ text: 'VR' }] } }), g.adText({ demandGenCarouselAd: { headline: { text: 'C' } } }),
           g.adText({ demandGenProductAd: { headline: { text: 'P' } } }), g.adText({}), g.adText(null)], ['D', 'L', 'V', 'M', 'VR', 'C', 'P', '', '']);
         ok(g.AD_TEXT_FIELDS.every(function (f) { return /^ad_group_ad\.ad\.[a-z_]+\.[a-z_]+$/.test(f); }), 'plain field paths only');
+      });
+    });
+    // الطلبات من غير نقرة (١٩ ديسمبر ٢٠٢٦ — فحص حي: Google رفض نوع النسبة مع أعمدة يوم الطلب): النوع في يوم الدخول لكل حملة من ٧ أيام قبل الفترة،
+    // والحملة اللي طلباتها من غير نقرة أكتر من ١٠٪ (ونص طلب على الأقل) = من غير مقارنة
+    testAsync('السيرفر: الطلبات من غير نقرة لكل حملة (viewsQuery وviewHeavy) — من ٧ أيام قبل الفترة، بطلبات نوع الحساب، وفوق ١٠٪ ونص طلب بس', function () {
+      return import('/api/_google.js').then(function (g) {
+        eq(g.viewsQuery('2026-12-12', '2026-12-18', ' AND campaign.id = 5'),
+          'SELECT campaign.id, segments.conversion_attribution_event_type, segments.conversion_action_category, metrics.conversions, metrics.all_conversions ' +
+          "FROM campaign WHERE segments.date BETWEEN '2026-12-05' AND '2026-12-18' AND campaign.id = 5", 'the click day, from 7 days before the period, no order-day columns');
+        ok(g.viewsQuery('2026-03-01', '2026-03-02').indexOf("BETWEEN '2026-02-22' AND '2026-03-02'") > -1, 'across a month');
+        var v = function (c, type, cat, n, all) {
+          return { campaign: { id: c }, segments: { conversionAttributionEventType: type, conversionActionCategory: cat }, metrics: { conversions: n, allConversions: all == null ? n : all } };
+        };
+        var rows = [
+          v('1', 'UNKNOWN', 'PURCHASE', 9), v('1', 'ENGAGED_VIEW', 'PURCHASE', 1),            // ١ من ١٠ = ١٠٪ بالظبط: مش فوق الحد
+          v('2', 'UNKNOWN', 'PURCHASE', 8), v('2', 'ENGAGED_VIEW', 'PURCHASE', 2),            // ٢ من ١٠ = فوق الحد
+          v('3', 'INTERACTION', 'PURCHASE', 0.5), v('3', 'IMPRESSION', 'PURCHASE', 0.5),      // ٥٠٪ بس نص طلب = مش فوق الحد
+          v('4', 'IMPRESSION', 'PAGE_VIEW', 0, 40), v('4', 'UNKNOWN', 'PURCHASE', 5),         // ظهور في زيارة صفحة (مش طلب)
+          v('5', 'UNKNOWN', 'PURCHASE', 0, 3), v('5', 'ENGAGED_VIEW', 'PURCHASE', 0, 2),      // الشراء ثانوي: ٢ من ٥ في «كل التحويلات»
+          v('6', 'IMPRESSION', 'PURCHASE', 0.6), v('6', 'UNKNOWN', 'ADD_TO_CART', 30),        // «التحويل»: السلة بتتحسب معاه
+          v('7', 'UNKNOWN', 'PURCHASE', 22.5), v('7', 'ENGAGED_VIEW', 'PURCHASE', 2)];        // حملة PMax في الحساب الحي: ٢ من ٢٤٫٥ (٨٪)
+        eq(g.viewHeavy(rows, 'purchase-primary'), [{ k: '2', v: 2, n: 10 }, { k: '6', v: 0.6, n: 0.6 }], 'primary purchases');
+        eq(g.viewHeavy(rows, 'purchase-all'), [{ k: '2', v: 2, n: 10 }, { k: '5', v: 2, n: 5 }, { k: '6', v: 0.6, n: 0.6 }], 'all purchases: the secondary purchase counts, a page view does not');
+        eq(g.viewHeavy(rows, 'conversion').map(function (h) { return h.k; }), ['2'], 'conversions of every category: the cart outweighs one view');
+        var acct = function () { return 'all'; };
+        eq(g.viewHeavy([v('1', 'UNKNOWN', 'PURCHASE', 30), v('2', 'ENGAGED_VIEW', 'PURCHASE', 2)], 'purchase-primary', acct), [], 'the whole account: 2 of 32 is within 10%');
+        eq(g.viewHeavy([v('1', 'UNKNOWN', 'PURCHASE', 26), v('2', 'ENGAGED_VIEW', 'PURCHASE', 4)], 'purchase-primary', acct), [{ k: 'all', v: 4, n: 30 }], '4 of 30 is not');
+        eq([g.viewHeavy(null, 'purchase-primary'), g.viewHeavy([], null)], [null, []], 'no rows = the check failed (null); none = nothing heavy');
+        eq(g.VIEW_TYPES, ['IMPRESSION', 'ENGAGED_VIEW']);
       });
     });
     // يوم الطلب (١٨ ديسمبر ٢٠٢٦): أعمدة Google «by_conversion_date» بأسماء المقاييس العادية، وأساس المقارنة منها، والرد من غيرها، ورفضها مبيوقفش
@@ -1755,11 +1843,11 @@
         ok(g.dropOrderDay([plain])[0] === plain && g.dropOrderDay(null) === null && g.dropOrderDay([row])[0].adGroup === row.adGroup, 'rows without them pass as they are');
         eq([g.wholeSplit([2.6, 1.4]), g.wholeSplit([2.6, 1.4], [2, Infinity]), g.wholeSplit([0.6, 0.6], [0, Infinity]), g.wholeSplit([0.6, 0.6], [0, 0])], [[3, 1], [2, 2], [0, 1], [0, 0]],
           'a capped part takes nothing from the remainder');
-        var seg = function (k, type, n) { var p = k.split('-'); return { adGroup: { id: p[0] }, adGroupAd: { ad: { id: p[1] } }, segments: { conversionAttributionEventType: type, conversionLagBucket: 'TWO_TO_THREE_DAYS' }, metrics: { conversions: n } }; };
+        var seg = function (k, lag, n) { var p = k.split('-'); return { adGroup: { id: p[0] }, adGroupAd: { ad: { id: p[1] } }, segments: { conversionLagBucket: lag }, metrics: { conversions: n } }; };
         var have = [{ adGroup: { id: '7' }, adGroupAd: { ad: { id: '9' } } }];
         eq(g.missingSpendKeys(have, [[{ adGroup: { id: '7' }, adGroupAd: { ad: { id: '8' } }, metrics: { costMicros: '0' } }], null],
-          [[seg('7-9', 'INTERACTION', 1), seg('7-5', 'INTERACTION', 1), seg('7-6', 'IMPRESSION', 2), seg('7-4', 'INTERACTION', 0)], null]),
-          { keys: ['7-5'], adIds: ['5'] }, 'a counted order with no spend is fetched; a view, a zero or a listed ad is not');
+          [[seg('7-9', 'TWO_TO_THREE_DAYS', 1), seg('7-5', 'TWO_TO_THREE_DAYS', 1), seg('7-6', 'TEN_TO_ELEVEN_DAYS', 2), seg('7-4', 'TWO_TO_THREE_DAYS', 0)], null]),
+          { keys: ['7-5'], adIds: ['5'] }, 'a counted order with no spend is fetched; one after 7 days, a zero or a listed ad is not');
         eq(g.missingSpendKeys(have, [[{ adGroup: { id: '3' }, adGroupAd: { ad: { id: '2' } }, metrics: { costMicros: '10' } }]]), { keys: ['3-2'], adIds: ['2'] }, 'an old caller: spend only');
         // gaqlOd: Google رفض الأعمدة (٤٠٠) = نفس الاستعلام من غيرها وstate.off. خطأ تاني أو استعلام غلط في حاجة تانية = الخطأ نفسه من غير off
         window.fetch = function (url, opts) {
@@ -1789,17 +1877,23 @@
       }).then(restore, function (e) { restore(); throw e; });
     });
     // action=daily (لوحة «ما حققته» والقراءة اليومية): «الأقرب للمتجر» في يوم الطلب، والأيام برقم المنصة في يوم الدخول، والفجوات بإجمالي يوم الطلب
-    testAsync('السيرفر — Google action=daily: يوم الطلب للأقرب والفجوات، ويوم الدخول لرقم المنصة، ورفض الأعمدة = من غير «الأقرب للمتجر»', function () {
-      var odOff = false;
+    testAsync('السيرفر — Google action=daily: يوم الطلب للأقرب والفجوات، ويوم الدخول لرقم المنصة، والحملة اللي طلباتها من غير نقرة فوق الحد، ورفض الأعمدة أو فشل الفحص = من غير «الأقرب للمتجر»', function () {
+      var odOff = false, views = 'none';
       var g = mockGoogle(function (q) {
+        // الطلبات من غير نقرة لكل حملة في يوم الدخول (١٩ ديسمبر ٢٠٢٦): heavy = حملة الإعلان (٣) ٢ من ٣ من غير نقرة، down = الفحص وقع
         if (/conversion_attribution_event_type/.test(q)) {
-          var s = function (date) { return { date: date, conversionActionCategory: 'PURCHASE', conversionAttributionEventType: 'INTERACTION', conversionLagBucket: 'LESS_THAN_ONE_DAY' }; };
-          return /FROM ad_group_ad/.test(q) ? [{ adGroup: { id: '22' }, adGroupAd: { ad: { id: '33' } }, segments: s('2026-11-18'), metrics: { conversionsByConversionDate: 1, conversionsValueByConversionDate: 60 } }]
+          if (views === 'down') return 'bad';
+          var v = function (c, type, n) { return { campaign: { id: c }, segments: { conversionAttributionEventType: type, conversionActionCategory: 'PURCHASE' }, metrics: { conversions: n, allConversions: n } }; };
+          return views === 'heavy' ? [v('3', 'UNKNOWN', 1), v('3', 'ENGAGED_VIEW', 2), v('55', 'UNKNOWN', 4)] : [v('3', 'UNKNOWN', 3), v('55', 'UNKNOWN', 4)];
+        }
+        if (/conversion_lag_bucket/.test(q)) {
+          var s = function (date) { return { date: date, conversionActionCategory: 'PURCHASE', conversionLagBucket: 'LESS_THAN_ONE_DAY' }; };
+          return /FROM ad_group_ad/.test(q) ? [{ campaign: { id: '3' }, adGroup: { id: '22' }, adGroupAd: { ad: { id: '33' } }, segments: s('2026-11-18'), metrics: { conversionsByConversionDate: 1, conversionsValueByConversionDate: 60 } }]
             : [{ campaign: { id: '55' }, segments: s('2026-11-19'), metrics: { conversionsByConversionDate: 1, conversionsValueByConversionDate: 50 } }];
         }
         if (odOff && /_by_conversion_date/.test(q)) return 'bad';
         // الإعلان: المنصة ٣ (يوم الدخول) ويوم الطلب ١ = مصنّف كله. الحملة: المنصة صفر ويوم الطلب ٤ (١ بس مصنّف) = فجوة
-        if (/FROM ad_group_ad/.test(q)) return [{ adGroup: { id: '22' }, adGroupAd: { ad: { id: '33' } }, segments: { date: '2026-11-18' },
+        if (/FROM ad_group_ad/.test(q)) return [{ campaign: { id: '3' }, adGroup: { id: '22' }, adGroupAd: { ad: { id: '33' } }, segments: { date: '2026-11-18' },
           metrics: { costMicros: '12500000', conversions: 3, conversionsValue: 300, conversionsByConversionDate: 1, conversionsValueByConversionDate: 60 } }];
         if (/FROM campaign/.test(q)) return [{ campaign: { id: '55' }, segments: { date: '2026-11-19' },
           metrics: { costMicros: '7000000', conversions: 0, conversionsValue: 0, conversionsByConversionDate: 4, conversionsValueByConversionDate: 200 } }];
@@ -1810,6 +1904,23 @@
         eq(r.out.daily, { '22-33': { '2026-11-18': { spend: 12.5, results: 3, sales: 300 } }, '55': { '2026-11-19': { spend: 7, results: 0, sales: 0 } } }, 'the platform: the day the customer came in');
         eq(r.out.store, { '22-33': { '2026-11-18': { results: 1, sales: 60 } }, '55': { '2026-11-19': { results: 1, sales: 50 } } }, 'closest to the store: the order day');
         eq(r.out.gaps, ['55'], 'gaps against the order-day total (the entry day would have said the ad, not the campaign)');
+        var vq = g.queries.filter(function (q) { return /conversion_attribution_event_type/.test(q); });
+        eq(vq.length, 1);
+        ok(/FROM campaign WHERE segments\.date BETWEEN '2026-11-11' AND '2026-11-19'$/.test(vq[0]) && vq[0].indexOf('_by_conversion_date') < 0, 'the click day, from 7 days before: ' + vq[0]);
+        ok(g.queries.some(function (q) { return /^SELECT campaign\.id, ad_group\.id, ad_group_ad\.ad\.id, segments\.date, segments\.conversion_lag_bucket/.test(q); }), 'the ads with their campaign');
+        views = 'heavy';
+        return g.call(body);
+      }).then(function (r) {
+        // حملة الإعلان (مش مطلوبة) فوق الحد: الإعلان المطلوب منها فجوة، وأرقامه بتفضل في الرد
+        eq([r.out.gaps, r.out.store['22-33']['2026-11-18'].results], [['55', '22-33'], 1], 'the ad of a campaign over the limit');
+        return g.call(Object.assign({}, body, { orders: 'purchase-primary' }));
+      }).then(function (r) {
+        eq(r.out.gaps.indexOf('22-33') > -1, true, 'purchases too');
+        views = 'down';
+        return g.call(body);
+      }).then(function (r) {
+        eq([r.code, r.out.store, r.out.gaps, r.out.daily['22-33']['2026-11-18'].results], [200, null, [], 3], 'the check failed: the days without closest to the store');
+        views = 'none';
         odOff = true;
         return g.call(body);
       }).then(function (r) {
@@ -1913,7 +2024,7 @@
         var q = JSON.parse(opts.body).query, date = q.indexOf("'2025-") > -1 ? '2025-11-03' : '2026-11-03';
         queries.push(q);
         if (q.indexOf('conversion_action_category') > -1) {
-          return json([{ results: [{ segments: { date: date, conversionActionCategory: 'PURCHASE', conversionAttributionEventType: 'INTERACTION', conversionLagBucket: 'LESS_THAN_ONE_DAY' }, metrics: { conversions: 2, allConversions: 2, conversionsValue: 200, allConversionsValue: 200 } }] }]);
+          return json([{ results: [{ segments: { date: date, conversionActionCategory: 'PURCHASE', conversionLagBucket: 'LESS_THAN_ONE_DAY' }, metrics: { conversions: 2, allConversions: 2, conversionsValue: 200, allConversionsValue: 200 } }] }]);
         }
         return json([{ results: [{ segments: { date: date }, metrics: { costMicros: '30000000', impressions: '900', clicks: '40' } }] }]);
       });
@@ -1941,7 +2052,9 @@
         if (u.indexOf('tokeninfo') > -1) return json({ aud: 'cid', scope: 'https://www.googleapis.com/auth/adwords' });
         var q = JSON.parse(opts.body).query;
         queries.push(q);
-        if (q.indexOf('conversion_attribution_event_type') > -1) return Promise.resolve({ ok: false, status: 400, json: function () { return Promise.resolve({ error: { message: 'bad' } }); } });
+        // الرفض على تقسيم المدة نفسه (فحص الطلبات من غير نقرة بينجح ومفيهوش حاجة — فشله له اختبار لوحده تحت «يوم الطلب»)
+        if (q.indexOf('conversion_lag_bucket') > -1) return Promise.resolve({ ok: false, status: 400, json: function () { return Promise.resolve({ error: { message: 'bad' } }); } });
+        if (q.indexOf('conversion_attribution_event_type') > -1) return json([{ results: [] }]);
         if (q.indexOf('conversion_action_category') > -1 && q.indexOf('FROM customer') > -1 && q.indexOf('segments.device') < 0 && q.indexOf('ad_network_type') < 0) {
           return json([{ results: [{ segments: { date: '2026-09-25', conversionActionCategory: 'PURCHASE' }, metrics: { conversions: 4, allConversions: 4, conversionsValue: 400, allConversionsValue: 400 } }] }]);
         }
@@ -1959,7 +2072,7 @@
           daily: { since: ws[ws.length - 1].since, until: '2026-09-27' }, windows: ws.slice(0, 3).map(function (w) { return { since: w.since, until: w.until }; }) } }, res);
       }).then(function () {
         restore();
-        eq([code, out.numbers], [200, 'platform']);
+        eq([code, out.numbers, out.storeError], [200, 'platform', 'bad']);
         eq(out.daily.filter(function (d) { return d.date === '2026-09-25'; })[0].pur, 4, 'the summary still works');
       }, function (e) { restore(); throw e; });
     });
@@ -2069,12 +2182,21 @@
       }, function (e) { g.restore(); throw e; });
     });
     testAsync('السيرفر — action=details: مجموعات PMax بمحتواها وأرقامها («الأقرب للمتجر»، والمجموعة اللي Google مصنّفهاش برقمه)، والمنتجات بالشراء، والأرقام بس في الاستعلام', function () {
-      var noStore = false, more = false;
+      var noStore = false, more = false, views = 'none';
       var g = mockGoogle(function (q) {
+        // الطلبات من غير نقرة في الحملة (١٩ ديسمبر ٢٠٢٦ — يوم الدخول): heavy = ٢ من ٧ من غير نقرة (فوق الحد)، other = حملة تانية فوق الحد
+        // (الاستعلام متفلتر بالحملة فمش المفروض ترجع — بس لو رجعت متأثرش)، down = الفحص وقع
+        if (/conversion_attribution_event_type/.test(q)) {
+          if (views === 'down') return 'bad';
+          var vr = function (c, type, n) { return { campaign: { id: c }, segments: { conversionAttributionEventType: type, conversionActionCategory: 'PURCHASE' }, metrics: { conversions: n, allConversions: n } }; };
+          if (views === 'heavy') return [vr('55', 'UNKNOWN', 5), vr('55', 'ENGAGED_VIEW', 2)];
+          if (views === 'other') return [vr('55', 'UNKNOWN', 7), vr('56', 'ENGAGED_VIEW', 2)];
+          return [vr('55', 'UNKNOWN', 7)];
+        }
         // يوم الطلب (١٨ ديسمبر ٢٠٢٦): المجموعة ٥ عندنا ٦ في يوم الطلب والمنصة ٥ في يوم الدخول — من غير حد. والمجموعة ٦ طلبيها عند المنصة
         // (يوم الدخول) مالهمش طلب في يومه جوه الفترة: صفر عندنا ومش فجوة (أساس الفجوات يوم الطلب — يوم الدخول كان هيقول فجوة ويعرض ٢)
-        if (more && /FROM asset_group WHERE/.test(q) && /conversion_attribution_event_type/.test(q)) return [
-          { assetGroup: { id: '5' }, segments: { conversionActionCategory: 'PURCHASE', conversionAttributionEventType: 'INTERACTION', conversionLagBucket: 'LESS_THAN_ONE_DAY' }, metrics: { conversions: 6, conversionsValue: 600, allConversions: 6, allConversionsValue: 600 } }];
+        if (more && /FROM asset_group WHERE/.test(q) && /conversion_lag_bucket/.test(q)) return [
+          { assetGroup: { id: '5' }, segments: { conversionActionCategory: 'PURCHASE', conversionLagBucket: 'LESS_THAN_ONE_DAY' }, metrics: { conversions: 6, conversionsValue: 600, allConversions: 6, allConversionsValue: 600 } }];
         if (more && /FROM asset_group WHERE/.test(q) && /conversion_action_category/.test(q)) return [
           { assetGroup: { id: '5' }, segments: { date: '2026-11-05', conversionActionCategory: 'PURCHASE' }, metrics: { conversions: 5, conversionsValue: 500, allConversions: 6, allConversionsValue: 600 } },
           { assetGroup: { id: '6' }, segments: { date: '2026-11-05', conversionActionCategory: 'PURCHASE' }, metrics: { conversions: 2, conversionsValue: 200, allConversions: 2, allConversionsValue: 200,
@@ -2086,9 +2208,10 @@
           { assetGroup: { id: '5' }, assetGroupAsset: { fieldType: 'MARKETING_IMAGE' }, asset: { imageAsset: { fullSize: { url: 'https://img.example/m.jpg' } } } },
           { assetGroup: { id: '5' }, assetGroupAsset: { fieldType: 'LOGO' }, asset: { imageAsset: { fullSize: { url: 'https://img.example/logo.png' } } } },
           { assetGroup: { id: '5' }, assetGroupAsset: { fieldType: 'YOUTUBE_VIDEO' }, asset: { youtubeVideoAsset: { youtubeVideoId: 'dQw4w9WgXcQ', youtubeVideoTitle: 'Ad' } } }];
-        if (/FROM asset_group WHERE/.test(q) && /conversion_attribution_event_type/.test(q)) return noStore ? 'bad' : [
-          { assetGroup: { id: '5' }, segments: { conversionActionCategory: 'PURCHASE', conversionAttributionEventType: 'INTERACTION', conversionLagBucket: 'LESS_THAN_ONE_DAY' }, metrics: { conversions: 3, conversionsValue: 300, allConversions: 3, allConversionsValue: 300 } },
-          { assetGroup: { id: '5' }, segments: { conversionActionCategory: 'PURCHASE', conversionAttributionEventType: 'IMPRESSION', conversionLagBucket: 'ONE_TO_TWO_DAYS' }, metrics: { conversions: 2, conversionsValue: 200, allConversions: 2, allConversionsValue: 200 } }];
+        // المجموعة ٥: ٣ خلال يوم (محسوبين) و٢ بعد ١٠ أيام (مصنّفين ومش محسوبين)
+        if (/FROM asset_group WHERE/.test(q) && /conversion_lag_bucket/.test(q)) return noStore ? 'bad' : [
+          { assetGroup: { id: '5' }, segments: { conversionActionCategory: 'PURCHASE', conversionLagBucket: 'LESS_THAN_ONE_DAY' }, metrics: { conversions: 3, conversionsValue: 300, allConversions: 3, allConversionsValue: 300 } },
+          { assetGroup: { id: '5' }, segments: { conversionActionCategory: 'PURCHASE', conversionLagBucket: 'TEN_TO_ELEVEN_DAYS' }, metrics: { conversions: 2, conversionsValue: 200, allConversions: 2, allConversionsValue: 200 } }];
         if (/FROM asset_group WHERE/.test(q) && /conversion_action_category/.test(q)) return [
           { assetGroup: { id: '5' }, segments: { date: '2026-11-05', conversionActionCategory: 'PURCHASE' }, metrics: { conversions: 5, conversionsValue: 500, allConversions: 6, allConversionsValue: 600 } },
           { assetGroup: { id: '6' }, segments: { date: '2026-11-05', conversionActionCategory: 'PURCHASE' }, metrics: { conversions: 2, conversionsValue: 200, allConversions: 2, allConversionsValue: 200 } }];
@@ -2112,7 +2235,10 @@
             results: 3, platResults: 5 },
           { id: '6', name: 'Old', status: 'PAUSED', primaryStatus: null, strength: 'POOR', url: null, spend: 100, sales: 200, platSales: 200, compared: false,
             headlines: [], descriptions: [], images: [], logos: [], videos: [], results: 2, platResults: 2 }
-        ], 'the click within 7 days for the main group, the platform number for the group Google did not classify, the bigger spender first');
+        ], 'within 7 days for the main group, the platform number for the group Google did not classify, the bigger spender first');
+        var vq = g.queries.filter(function (q) { return /conversion_attribution_event_type/.test(q); });
+        eq(vq.length, 1);
+        ok(/FROM campaign WHERE segments\.date BETWEEN '2026-10-25' AND '2026-11-07' AND campaign\.id = 55$/.test(vq[0]) && vq[0].indexOf('_by_conversion_date') < 0, 'the campaign, from 7 days before: ' + vq[0]);
         eq(r.out.products, [{ id: 'A1', title: 'Bag', img: 'https://img.example/bag.jpg', price: 150, currency: 'SAR', spend: 80, clicks: 12, results: 2, sales: 300 }], 'orders = purchases, matched case-insensitively');
         ok(g.queries.every(function (q) { return !/campaign\.id = /.test(q) || /campaign\.id = 55( |$)/.test(q); }), 'the campaign id as a number');
         ok(g.queries.some(function (q) { return /FROM shopping_performance_view/.test(q) && /conversion_action_category = 'PURCHASE'/.test(q); }), 'product purchases asked');
@@ -2122,13 +2248,29 @@
         eq(r.out.groups.map(function (x) { return [x.id, x.results, x.compared]; }), [['5', 5, false], ['6', 2, false]], 'the store query failed: platform numbers');
         noStore = false; more = true;
         ok(g.queries.some(function (q) { return /FROM asset_group WHERE/.test(q) && /metrics\.cost_micros/.test(q) && q.indexOf('metrics.conversions_by_conversion_date') > -1; }) &&
-          g.queries.some(function (q) { return /FROM asset_group WHERE/.test(q) && /conversion_attribution_event_type/.test(q) && q.indexOf('metrics.conversions_by_conversion_date') > -1 && !/metrics\.conversions[,\s]/.test(q); }),
-          'the cost query carries the order-day total, the store query is on the order day only');
+          g.queries.some(function (q) {
+            return /FROM asset_group WHERE/.test(q) && /conversion_lag_bucket/.test(q) && q.indexOf('metrics.conversions_by_conversion_date') > -1 && !/metrics\.conversions[,\s]/.test(q) &&
+              q.indexOf('conversion_attribution_event_type') < 0;
+          }), 'the cost query carries the order-day total, the store query is on the order day only (by lag)');
         return g.call(Object.assign({ action: 'details', kind: 'pmax', campaignId: '55', orders: 'purchase-primary' }, range));
       }).then(function (r) {
         eq(r.out.groups.map(function (x) { return [x.id, x.results, x.platResults, x.sales, x.platSales, x.compared]; }), [['5', 6, 5, 600, 500, true], ['6', 0, 2, 0, 200, true]],
           'ours above the platform stays as it is (two different days); gaps against the order-day total');
         more = false;
+        views = 'heavy';
+        return g.call(Object.assign({ action: 'details', kind: 'pmax', campaignId: '55', orders: 'purchase-primary' }, range));
+      }).then(function (r) {
+        // الحملة طلباتها من غير نقرة فوق الحد (زي كارتها): المجموعات بأرقام المنصة من غير مقارنة
+        eq(r.out.groups.map(function (x) { return [x.id, x.results, x.compared]; }), [['5', 5, false], ['6', 2, false]], 'the campaign is over the limit: platform numbers');
+        views = 'down';
+        return g.call(Object.assign({ action: 'details', kind: 'pmax', campaignId: '55', orders: 'purchase-primary' }, range));
+      }).then(function (r) {
+        eq([r.out.numbers, r.out.groups.map(function (x) { return [x.id, x.results, x.compared]; })], [true, [['5', 5, false], ['6', 2, false]]], 'the check failed: platform numbers');
+        views = 'other';
+        return g.call(Object.assign({ action: 'details', kind: 'pmax', campaignId: '55', orders: 'purchase-primary' }, range));
+      }).then(function (r) {
+        eq(r.out.groups.map(function (x) { return [x.id, x.results, x.compared]; }), [['5', 3, true], ['6', 2, false]], 'another campaign does not count');
+        views = 'none';
         return g.call(Object.assign({ action: 'details', kind: 'ad', campaignId: '3', adGroupId: '7', adId: '9' }, range));
       }).then(function (r) {
         eq(r.out, { kind: 'ad', headlines: ['H1', 'H2', 'Long one'], descriptions: ['D1'], images: ['https://tpc.googlesyndication.com/simgad/101'], videos: [] });
@@ -15175,9 +15317,14 @@
       if (u.indexOf('tokeninfo') > -1) return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve({ aud: 'cid', scope: 'https://www.googleapis.com/auth/adwords' }); } });
       var q = JSON.parse(opts.body).query, conv = q.indexOf('conversion_action_category') > -1, date = '2026-09-25';
       queries.push(q);
-      // «الأقرب للمتجر»: Google بيرجّع الصفوف مقسّمة بنوع الإسناد والمدة لما بنطلبهم
-      var store = q.indexOf('conversion_attribution_event_type') > -1;
-      var seg = function (extra) { return Object.assign({ date: date }, store ? { conversionAttributionEventType: 'INTERACTION', conversionLagBucket: 'ONE_TO_TWO_DAYS' } : {}, extra || {}); };
+      // الطلبات من غير نقرة للحساب (١٩ ديسمبر ٢٠٢٦ — يوم الدخول): ٠٫٣ من ٤ بمشاهدة فيديو (جوه السماح)، وزيارة صفحة بالظهور (مش طلب — مبتتحسبش)
+      if (q.indexOf('conversion_attribution_event_type') > -1) {
+        var vs = function (type, cat, n, all) { return { campaign: { id: '11' }, segments: { conversionAttributionEventType: type, conversionActionCategory: cat }, metrics: { conversions: n, allConversions: all } }; };
+        return rows([vs('UNKNOWN', 'PURCHASE', 3.7, 3.7), vs('ENGAGED_VIEW', 'PURCHASE', 0.3, 0.3), vs('IMPRESSION', 'PAGE_VIEW', 0, 13)]);
+      }
+      // «الأقرب للمتجر»: Google بيرجّع الصفوف مقسّمة بالمدة لما بنطلبها
+      var store = q.indexOf('conversion_lag_bucket') > -1;
+      var seg = function (extra) { return Object.assign({ date: date }, store ? { conversionLagBucket: 'ONE_TO_TWO_DAYS' } : {}, extra || {}); };
       var base = function (extra) { return Object.assign({ segments: seg(extra && extra.segments) }, extra || {}); };
       if (q.indexOf('campaign.id') > -1) {
         campaignQuery = q;
@@ -15216,20 +15363,27 @@
       eq(camp.goal, 'traffic');
       eq(out.dims.filter(function (x) { return x.id === 'country'; })[0].segs[0].key, 'SA', 'criterion 2682 = Saudi Arabia');
       // التحويلات على «الأقرب للمتجر»: الحساب والحملات والشبكة بالفلتر، والجهاز والدولة (Google مبيسمحش) من غيره
-      eq(out.numbers, 'store');
-      var convQ = queries.filter(function (x) { return x.indexOf('conversion_action_category') > -1; });
+      eq([out.numbers, out.storeError], ['store', null]);
+      var viewQ = queries.filter(function (x) { return x.indexOf('conversion_attribution_event_type') > -1; });
+      var convQ = queries.filter(function (x) { return x.indexOf('conversion_action_category') > -1 && viewQ.indexOf(x) < 0; });
       // رقم Google نفسه للفترة: طلب واحد للحساب على مدى الفترة من غير فلتر المتجر (نفس تعريف الطلبات — الأساسي)
-      var platQ = convQ.filter(function (x) { return x.indexOf('FROM customer') > -1 && x.indexOf("BETWEEN '" + ws[0].since + "' AND '" + ws[0].until + "'") > -1 && x.indexOf('conversion_attribution_event_type') < 0; });
+      var platQ = convQ.filter(function (x) { return x.indexOf('FROM customer') > -1 && x.indexOf("BETWEEN '" + ws[0].since + "' AND '" + ws[0].until + "'") > -1 && x.indexOf('conversion_lag_bucket') < 0; });
       eq([platQ.length, out.plat], [1, { pur: 4, rev: 400 }], 'the platform number for the period, without the store filter');
-      // «الأقرب للمتجر» (التدقيق الشامل ٢٦ نوفمبر ٢٠٢٦): الحساب والحملات والشبكة بيطلبوا التقسيمين من غير فلتر في WHERE، وكل واحد معاه نفس
-      // الاستعلام من غيرهم (رقم المنصة — اللي Google مصنّفوش بيدخل بأرقامه). الجهاز والدولة من غيرهم خالص
-      var segQ = convQ.filter(function (x) { return x.indexOf('conversion_attribution_event_type') > -1; });
+      // «الأقرب للمتجر» (التدقيق الشامل ٢٦ نوفمبر ٢٠٢٦): الحساب والحملات والشبكة بيطلبوا المدة من غير فلتر في WHERE، وكل واحد معاه نفس
+      // الاستعلام من غيرها (رقم المنصة — اللي Google مقالش مدته بيدخل بأرقامه). الجهاز والدولة من غيرها خالص. ونوع النسبة مش معاها أبداً
+      // (١٩ ديسمبر ٢٠٢٦: Google بيرفضه مع أعمدة يوم الطلب)
+      var segQ = convQ.filter(function (x) { return x.indexOf('conversion_lag_bucket') > -1; });
       ok(segQ.length >= 3 && segQ.every(function (x) { return x.indexOf("= 'INTERACTION'") < 0 && x.indexOf('conversion_lag_bucket IN') < 0; }), 'no filter in WHERE: ' + segQ[0]);
-      ok(segQ.every(function (x) { return convQ.indexOf(x.replace('segments.conversion_attribution_event_type, segments.conversion_lag_bucket, ', '')) > -1; }), 'each one has its platform twin');
+      ok(segQ.every(function (x) { return convQ.indexOf(x.replace('segments.conversion_lag_bucket, ', '')) > -1; }), 'each one has its platform twin');
       var isAcct = function (x) { return x.indexOf('FROM customer') > -1 && x.indexOf('ad_network_type') < 0 && x.indexOf('segments.device') < 0; };
       ok(segQ.some(isAcct) && segQ.some(function (x) { return x.indexOf('campaign.id') > -1; }) && segQ.some(function (x) { return x.indexOf('ad_network_type') > -1; }), 'account, campaigns and network');
       ok(convQ.filter(function (x) { return x.indexOf('segments.device') > -1 || x.indexOf('user_location_view') > -1; })
-        .every(function (x) { return x.indexOf('conversion_attribution_event_type') < 0; }), 'device and country without it');
+        .every(function (x) { return x.indexOf('conversion_lag_bucket') < 0; }), 'device and country without it');
+      // فحص الطلبات من غير نقرة: لكل مدى يومي للحساب واحد في يوم الدخول من ٧ أيام قبله
+      var acctSpans = segQ.filter(isAcct).map(function (x) { return x.match(/BETWEEN '([\d-]+)' AND '([\d-]+)'/).slice(1); });
+      eq(viewQ.map(function (x) { return x.match(/BETWEEN '([\d-]+)' AND '([\d-]+)'/).slice(1).join(' '); }).sort(),
+        acctSpans.map(function (s) { return shiftKey(s[0], -7) + ' ' + s[1]; }).sort(), 'one per daily range, from 7 days before');
+      ok(viewQ.every(function (x) { return /FROM campaign WHERE/.test(x) && x.indexOf('_by_conversion_date') < 0; }), viewQ[0]);
       return import('/api/google-diagnosis.js');
     }).then(function (m) {
       var g = m.googleGoal;
@@ -15239,29 +15393,32 @@
         ['awareness', 'awareness', 'app', 'sales', 'sales', 'sales', 'sales']);
     }).then(null, function (e) { restore(); throw e; });
   });
-  // حساب حقيقي (التدقيق الشامل ٢٦ نوفمبر ٢٠٢٦): كل إنفاقه Performance Max، وGoogle مبيصنّفش تحويلاتها بالنوع والمدة — الفلتر لوحده كان بيخلّي
-  // ملخصه «٠ تحويلات» وGoogle بيقول ٨. هنا حملة بحث مصنّفة (٣ بالنقرة + ١ بالظهور) وحملة PMax ٦ تحويلات من غير ولا صف مقسّم
-  testAsync('Google — ملخص المتجر: اللي Google مصنّفوش بيدخل بأرقامه هو، والمصنّف على «الأقرب للمتجر» زي ما هو', function () {
+  // حساب حقيقي (التدقيق الشامل ٢٦ نوفمبر ٢٠٢٦): كل إنفاقه Performance Max، وGoogle مبيقولش مدة تحويلاتها — الفلتر لوحده كان بيخلّي
+  // ملخصه «٠ تحويلات» وGoogle بيقول ٨. هنا حملة بحث مدتها معروفة (٣ خلال يوم + ١ بعد ١٠ أيام) وحملة PMax ٦ تحويلات من غير ولا صف مقسّم
+  testAsync('Google — ملخص المتجر: اللي Google مقالش مدته بيدخل بأرقامه هو، واللي مدته معروفة على «الأقرب للمتجر» زي ما هو', function () {
     var realFetch = window.fetch, hadProcess = 'process' in window, prevProcess = window.process;
     window.process = { env: { GOOGLE_CLIENT_ID: 'cid' } };
     var rows = function (results) { return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve([{ results: results }]); } }); };
     var date = '2026-09-25', pur = function (n, v) { return { conversions: n, allConversions: n, conversionsValue: v, allConversionsValue: v }; };
     var search = { id: '11', name: 'Search', advertisingChannelType: 'SEARCH', biddingStrategyType: 'TARGET_ROAS' };
     var pmaxC = { id: '12', name: 'PMax', advertisingChannelType: 'PERFORMANCE_MAX', biddingStrategyType: 'MAXIMIZE_CONVERSION_VALUE' };
-    var seg = function (type, lag) { return { date: date, conversionActionCategory: 'PURCHASE', conversionAttributionEventType: type, conversionLagBucket: lag }; };
+    var seg = function (lag) { return { date: date, conversionActionCategory: 'PURCHASE', conversionLagBucket: lag }; };
+    var vs = function (c, type, n) { return { campaign: c, segments: { conversionAttributionEventType: type, conversionActionCategory: 'PURCHASE' }, metrics: pur(n, n * 100) }; };
     window.fetch = withOrderDay(function (url, opts) {
       var u = String(url);
       if (u.indexOf('tokeninfo') > -1) return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve({ aud: 'cid', scope: 'https://www.googleapis.com/auth/adwords' }); } });
-      var q = JSON.parse(opts.body).query, conv = q.indexOf('conversion_action_category') > -1, split = q.indexOf('conversion_attribution_event_type') > -1;
+      var q = JSON.parse(opts.body).query, conv = q.indexOf('conversion_action_category') > -1, split = q.indexOf('conversion_lag_bucket') > -1;
+      // الطلبات من غير نقرة للحساب: PMax فيها ٠٫٥ بمشاهدة فيديو — ٠٫٥ من ١٠ للحساب كله (٥٪) = جوه السماح، فالملخص على «الأقرب للمتجر»
+      if (q.indexOf('conversion_attribution_event_type') > -1) return rows([vs(search, 'UNKNOWN', 4), vs(pmaxC, 'UNKNOWN', 5.5), vs(pmaxC, 'ENGAGED_VIEW', 0.5)]);
       if (q.indexOf('segments.device') > -1 || q.indexOf('ad_network_type') > -1 || q.indexOf('user_location_view') > -1) return rows([]);
       if (q.indexOf('campaign.id') > -1) {
         if (!conv) return rows([{ campaign: search, segments: { date: date }, metrics: { costMicros: '40000000', impressions: '100', clicks: '10' } },
           { campaign: pmaxC, segments: { date: date }, metrics: { costMicros: '60000000', impressions: '900', clicks: '30' } }]);
-        return rows(split ? [{ campaign: search, segments: seg('INTERACTION', 'LESS_THAN_ONE_DAY'), metrics: pur(3, 300) }, { campaign: search, segments: seg('IMPRESSION', 'LESS_THAN_ONE_DAY'), metrics: pur(1, 100) }]
+        return rows(split ? [{ campaign: search, segments: seg('LESS_THAN_ONE_DAY'), metrics: pur(3, 300) }, { campaign: search, segments: seg('TEN_TO_ELEVEN_DAYS'), metrics: pur(1, 100) }]
           : [{ campaign: search, segments: { date: date, conversionActionCategory: 'PURCHASE' }, metrics: pur(4, 400) }, { campaign: pmaxC, segments: { date: date, conversionActionCategory: 'PURCHASE' }, metrics: pur(6, 600) }]);
       }
       if (!conv) return rows([{ segments: { date: date }, metrics: { costMicros: '100000000', impressions: '1000', clicks: '40' } }]);
-      return rows(split ? [{ segments: seg('INTERACTION', 'LESS_THAN_ONE_DAY'), metrics: pur(3, 300) }, { segments: seg('IMPRESSION', 'LESS_THAN_ONE_DAY'), metrics: pur(1, 100) }]
+      return rows(split ? [{ segments: seg('LESS_THAN_ONE_DAY'), metrics: pur(3, 300) }, { segments: seg('TEN_TO_ELEVEN_DAYS'), metrics: pur(1, 100) }]
         : [{ segments: { date: date, conversionActionCategory: 'PURCHASE' }, metrics: pur(10, 1000) }]);
     });
     var out = null, code = null;
@@ -15273,13 +15430,13 @@
         daily: { since: ws[ws.length - 1].since, until: '2026-09-27' }, windows: ws.slice(0, 3).map(function (w) { return { since: w.since, until: w.until }; }) } }, res);
     }).then(function () {
       restore();
-      eq([code, out.numbers], [200, 'store']);
+      eq([code, out.numbers, out.storeError], [200, 'store', null]);
       var d = out.daily.filter(function (x) { return x.date === date; })[0];
-      // ٣ بالنقرة + (١٠ عند Google − ٤ مصنّفة) = ٩، والقيمة ٣٠٠ + (١٠٠٠ − ٤٠٠) = ٩٠٠
-      eq([d.pur, d.rev], [9, 900], 'the click-based part + what Google could not split');
+      // ٣ خلال ٧ أيام + (١٠ عند Google − ٤ مدتهم معروفة) = ٩، والقيمة ٣٠٠ + (١٠٠٠ − ٤٠٠) = ٩٠٠
+      eq([d.pur, d.rev], [9, 900], 'the within-7-days part + what Google could not split');
       var camps = out.dims.filter(function (x) { return x.id === 'campaign'; })[0].segs;
       var byKey = {}; camps.forEach(function (s) { byKey[s.key] = s.w[0].pur; });
-      eq([byKey['11'], byKey['12']], [3, 6], 'the search campaign keeps its click-based 3, the PMax campaign gets Google\'s own 6');
+      eq([byKey['11'], byKey['12']], [3, 6], 'the search campaign keeps its 3 within 7 days, the PMax campaign gets Google\'s own 6');
       eq(out.plat, { pur: 10, rev: 1000 }, 'the platform line is Google\'s number');
     }, function (e) { restore(); throw e; });
   });
@@ -15287,21 +15444,30 @@
   // يوم الطلب (١٨ ديسمبر ٢٠٢٦): الملخص على نفس أساس الكروت — «الأقرب للمتجر» والجهاز والدولة في يوم الطلب، ورقم Google نفسه (plat) في يوم الدخول
   // زي لوحته. أعمدة يوم الطلب هنا غير أعمدة يوم الدخول عن قصد: أي استعلام بياخد من الجهة الغلط بيبان في الرقم
   testAsync('Google — ملخص المتجر: يوم الطلب للأقرب والجهاز والدولة، ورقم Google في يوم الدخول، ورفض أعمدة يوم الطلب = أرقام المنصة زي الأول', function () {
-    var realFetch = window.fetch, hadProcess = 'process' in window, prevProcess = window.process, queries = [], odDown = false;
+    var realFetch = window.fetch, hadProcess = 'process' in window, prevProcess = window.process, queries = [], odDown = false, views = 'none';
     window.process = { env: { GOOGLE_CLIENT_ID: 'cid' } };
     var rows = function (results) { return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve([{ results: results }]); } }); };
     var bad = function () { return Promise.resolve({ ok: false, status: 400, json: function () { return Promise.resolve({ error: { message: 'Unrecognized field' } }); } }); };
     var date = '2026-09-25', cost = { costMicros: '100000000', impressions: '1000', clicks: '40' };
     var pur = function (n, v) { return { conversions: n, allConversions: n, conversionsValue: v, allConversionsValue: v }; };
     var od = function (n, v) { return { conversionsByConversionDate: n, allConversionsByConversionDate: n, conversionsValueByConversionDate: v, allConversionsValueByConversionDate: v }; };
-    var seg = function (type) { return { date: date, conversionActionCategory: 'PURCHASE', conversionAttributionEventType: type, conversionLagBucket: 'LESS_THAN_ONE_DAY' }; };
+    var seg = function (lag) { return { date: date, conversionActionCategory: 'PURCHASE', conversionLagBucket: lag }; };
     var buy = { date: date, conversionActionCategory: 'PURCHASE' };
+    // الطلبات من غير نقرة للحساب كله (١٩ ديسمبر ٢٠٢٦ — يوم الدخول): none = ٠٫٥ من ١٠ (جوه السماح) + زيارة صفحة بالظهور (مش طلب)،
+    // heavy = ٢ من ١٠، heavyAll = ٢ من ١٠ والشراء كله ثانوي («كل التحويلات» — الأساسي صفر)، down = الفحص وقع
+    var vs = function (type, cat, m) { return { campaign: { id: '11' }, segments: { conversionAttributionEventType: type, conversionActionCategory: cat }, metrics: m }; };
+    var viewRows = function () {
+      if (views === 'heavy') return [vs('UNKNOWN', 'PURCHASE', pur(8, 800)), vs('ENGAGED_VIEW', 'PURCHASE', pur(2, 200))];
+      if (views === 'heavyAll') return [vs('UNKNOWN', 'PURCHASE', { conversions: 0, allConversions: 8 }), vs('ENGAGED_VIEW', 'PURCHASE', { conversions: 0, allConversions: 2 })];
+      return [vs('UNKNOWN', 'PURCHASE', pur(9.5, 950)), vs('ENGAGED_VIEW', 'PURCHASE', pur(0.5, 50)), vs('IMPRESSION', 'PAGE_VIEW', { conversions: 0, allConversions: 13 })];
+    };
     window.fetch = function (url, opts) {
       var u = String(url);
       if (u.indexOf('tokeninfo') > -1) return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve({ aud: 'cid', scope: 'https://www.googleapis.com/auth/adwords' }); } });
-      var q = JSON.parse(opts.body).query, conv = q.indexOf('conversion_action_category') > -1, split = q.indexOf('conversion_attribution_event_type') > -1;
+      var q = JSON.parse(opts.body).query, conv = q.indexOf('conversion_action_category') > -1, split = q.indexOf('conversion_lag_bucket') > -1;
       var isOd = q.indexOf('_by_conversion_date') > -1;
       queries.push(q);
+      if (q.indexOf('conversion_attribution_event_type') > -1) return views === 'down' ? bad() : rows(viewRows());
       if (isOd && (odDown || q.indexOf('user_location_view') > -1)) return bad();
       if (q.indexOf('campaign.id') > -1 || q.indexOf('ad_network_type') > -1) return rows([]);
       if (q.indexOf('segments.device') > -1) {
@@ -15313,7 +15479,7 @@
         return rows([{ userLocationView: { countryCriterionId: '2682' }, segments: buy, metrics: pur(10, 1000) }]);
       }
       if (!conv) return rows([{ segments: { date: date }, metrics: cost }]);
-      if (split) return rows([{ segments: seg('INTERACTION'), metrics: od(5, 500) }, { segments: seg('IMPRESSION'), metrics: od(1, 100) }]);
+      if (split) return rows([{ segments: seg('LESS_THAN_ONE_DAY'), metrics: od(5, 500) }, { segments: seg('TEN_TO_ELEVEN_DAYS'), metrics: od(1, 100) }]);
       return rows([{ segments: buy, metrics: isOd ? od(7, 700) : pur(10, 1000) }]);
     };
     var restore = function () { window.fetch = realFetch; if (hadProcess) window.process = prevProcess; else delete window.process; };
@@ -15331,20 +15497,39 @@
     return run().then(function (r) {
       eq([r.code, r.out.numbers, r.out.dimErrors, r.out.storeError], [200, 'store', [], null]);
       var d = r.out.daily.filter(function (x) { return x.date === date; })[0];
-      // ٥ بالنقرة + (٧ في يوم الطلب − ٦ مصنّفة) = ٦، والقيمة ٥٠٠ + (٧٠٠ − ٦٠٠) = ٦٠٠ — أعمدة يوم الدخول (١٠) مدخلتش
+      // ٥ خلال ٧ أيام + (٧ في يوم الطلب − ٦ مدتهم معروفة) = ٦، والقيمة ٥٠٠ + (٧٠٠ − ٦٠٠) = ٦٠٠ — أعمدة يوم الدخول (١٠) مدخلتش
       eq([d.pur, d.rev], [6, 600], 'order-day columns on both sides of the merge');
       eq(r.out.plat, { pur: 10, rev: 1000 }, 'Google\'s own number: the day the customer came in, as its dashboard');
       eq([dimPur(r.out, 'gDevice'), dimPur(r.out, 'country')], [7, 10], 'the device on the order day; the country rejected it → the platform number for the country only, still there');
-      var splitQ = queries.filter(function (q) { return q.indexOf('conversion_attribution_event_type') > -1; });
-      ok(splitQ.length > 0 && splitQ.every(function (q) { return q.indexOf('metrics.conversions_by_conversion_date') > -1 && !/metrics\.conversions[,\s]/.test(q); }), splitQ[0]);
+      var splitQ = queries.filter(function (q) { return q.indexOf('conversion_lag_bucket') > -1; });
+      ok(splitQ.length > 0 && splitQ.every(function (q) {
+        return q.indexOf('metrics.conversions_by_conversion_date') > -1 && !/metrics\.conversions[,\s]/.test(q) && q.indexOf('conversion_attribution_event_type') < 0;
+      }), splitQ[0]);
       odDown = true;
       return run();
     }).then(function (r) {
-      restore();
       var d = r.out.daily.filter(function (x) { return x.date === date; })[0];
       eq([r.code, r.out.numbers, d.pur, r.out.plat, dimPur(r.out, 'gDevice'), dimPur(r.out, 'country')], [200, 'platform', 10, null, 10, 10],
         'Google refused the order-day columns: the whole summary on the platform numbers, as when it refuses the split');
       eq([r.out.storeError, Object.keys(r.out)[0]], ['Unrecognized field', 'storeError'], 'why, first in the reply');
+      odDown = false;
+      views = 'heavy';
+      return run();
+    }).then(function (r) {
+      // الطلبات من غير نقرة فوق الحد للحساب كله: نفس القرار الواحد — الملخص كله بأرقام المنصة، والسبب بالأرقام
+      var d = r.out.daily.filter(function (x) { return x.date === date; })[0];
+      eq([r.code, r.out.numbers, d.pur, r.out.plat, dimPur(r.out, 'gDevice'), dimPur(r.out, 'country'), r.out.storeError], [200, 'platform', 10, null, 10, 10, 'views: 2 of 10'],
+        'over the limit: the whole summary on the platform numbers');
+      views = 'heavyAll';
+      return run();
+    }).then(function (r) {
+      eq([r.out.numbers, r.out.storeError], ['platform', 'views: 2 of 10'], 'secondary purchases only: measured on all conversions, as the summary counts them');
+      views = 'down';
+      return run();
+    }).then(function (r) {
+      restore();
+      var d = r.out.daily.filter(function (x) { return x.date === date; })[0];
+      eq([r.code, r.out.numbers, d.pur, r.out.storeError, Object.keys(r.out)[0]], [200, 'platform', 10, 'views: Unrecognized field', 'storeError'], 'the check failed: platform numbers');
     }, function (e) { restore(); throw e; });
   });
 
