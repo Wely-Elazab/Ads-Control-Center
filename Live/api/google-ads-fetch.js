@@ -130,7 +130,7 @@ export default async function handler(req, res) {
   // وللفترة المختارة. فشلها = null، والأداة بتعرض رقم المنصة زي الأول من غير مقارنة.
   // من غير فلتر المدة في WHERE (التدقيق الشامل ٢٦ نوفمبر ٢٠٢٦): الصفوف كلها بتيجي، وstoreRow بيفلترها هنا (onlyStore)،
   // وstoreGaps بيقارنها بإجمالي يوم الطلب لنفس المفتاح (orderDayRef) — المفتاح اللي Google مصنّفش تحويلاته بيرجع في storeUncovered،
-  // وكمان إعلانات وحملات الحملة اللي طلباتها من غير نقرة فوق الحد (viewsOf تحت — _google.js viewHeavy).
+  // وكمان إعلانات وحملات الحملة اللي طلباتها من غير نقرة فوق الحد (viewsOf تحت — _google.js viewHeavy)، كل واحد بالمدى بتاعه (on).
   // buy = الطلب شراء (الملاحظة ١٣٣): فئة الشراء بس، بمقاييس الأساسي و«كل التحويلات» (buyRows بيختار منهم حسب نوع الحساب).
   // المقاييس في يوم الطلب (١٨ ديسمبر ٢٠٢٦ — _google.js orderDayRows بيرجّعها بأسماء المقاييس العادية)
   const storeQuery = (from, select, since, until, daily, where, buy) => `
@@ -242,30 +242,46 @@ export default async function handler(req, res) {
       }
     }
 
-    // المفاتيح اللي Google مصنّفش أغلب تحويلاتها في الأسبوع أو في الفترة (_google.js storeGaps): الإعلانات بمفتاح المجموعة-الإعلان،
-    // وحملات PMax برقم الحملة (مفيش تداخل: مفتاح الإعلان فيه شرطة). الأسبوع الأول لو المفتاح اتكرر. بالطلبات لو الطلب شراء (الجهتين).
+    // المفاتيح اللي Google مصنّفش أغلب تحويلاتها (_google.js storeGaps) — كل مدى لوحده: الأسبوع (آخر ٧ أيام: الأيام والتنبيهات) والفترة
+    // المختارة. الإعلانات بمفتاح المجموعة-الإعلان، وحملات PMax برقم الحملة (مفيش تداخل: مفتاح الإعلان فيه شرطة). بالطلبات لو الطلب شراء (الجهتين).
     // المصنّف بيتقارن بإجمالي يوم الطلب لنفس المفتاح (orderDayRef: صفوف الشراء لو الطلب شراء، وإلا صفوف التكلفة) — مش برقم المنصة: الفرق بين
     // يوم الدخول ويوم الطلب كان هيبان كأنه تحويلات مش مصنّفة
     const b4 = Array.isArray(b) ? b : [];
-    const gaps = [].concat(
+    const week = [].concat(
       st[0] ? storeGaps(orderDayRef(metrics, b4[0], kind), st[0], adKey) : [],
+      st[2] && Array.isArray(pmax) ? storeGaps(orderDayRef(pmax, b4[2], kind), st[2], campOf) : []
+    );
+    const inPeriod = [].concat(
       st[1] && Array.isArray(periodTotals) ? storeGaps(orderDayRef(periodTotals, b4[1], kind), st[1], adKey) : [],
-      st[2] && Array.isArray(pmax) ? storeGaps(orderDayRef(pmax, b4[2], kind), st[2], campOf) : [],
       st[3] && Array.isArray(pmaxTotals) ? storeGaps(orderDayRef(pmaxTotals, b4[3], kind), st[3], campOf) : []
     );
-    // الحملة اللي طلباتها من غير نقرة (مشاهدة فيديو أو ظهور) فوق الحد في الأسبوع أو الفترة (_google.js viewHeavy): الحملة نفسها (PMax) وكل
-    // إعلاناتها بأرقام المنصة من غير مقارنة — views = طلباتها من غير نقرة، of = كل طلباتها في مدى الفحص
+    // الحملة اللي طلباتها من غير نقرة (مشاهدة فيديو أو ظهور) فوق الحد في مدى فحصها (_google.js viewHeavy): الحملة نفسها (PMax) وكل إعلاناتها
+    // بأرقام المنصة من غير مقارنة في المدى ده بس — views = طلباتها من غير نقرة، of = كل طلباتها في مدى الفحص.
+    // قبل كده الفحصين كانوا بيتجمعوا: حملة فترتها فوق الحد كانت بتشيل «الأقرب للمتجر» من آخر ٧ أيام كمان، فتنبيه «آخر ٧ أيام» كان رقمه
+    // بيتغيّر مع الفترة المعروضة (PMax حقيقية ١٩ ديسمبر ٢٠٢٦: ٨١ ر.س على «آخر ٧ أيام» و٨٥ ر.س لما الفترة ٥–١١ ديسمبر)
     if (st.some(Array.isArray)) {
-      const heavy = {};
-      [].concat(viewHeavy(vw[0], kind) || [], custom ? viewHeavy(vw[1], kind) || [] : []).forEach(function (h) { if (!heavy[h.k]) heavy[h.k] = h; });
-      Object.keys(heavy).forEach(function (id) { gaps.push({ k: id, views: heavy[id].v, of: heavy[id].n }); });
-      ads.forEach(function (row) {
-        const h = heavy[String(campOf(row))], k = adKey(row);
-        if (h && k) gaps.push({ k: k, views: h.v, of: h.n });
-      });
+      const addHeavy = function (rows, out) {
+        const heavy = {};
+        (viewHeavy(rows, kind) || []).forEach(function (h) { heavy[h.k] = h; });
+        Object.keys(heavy).forEach(function (id) { out.push({ k: id, views: heavy[id].v, of: heavy[id].n }); });
+        ads.forEach(function (row) {
+          const h = heavy[String(campOf(row))], k = adKey(row);
+          if (h && k) out.push({ k: k, views: h.v, of: h.n });
+        });
+      };
+      addHeavy(vw[0], week);
+      if (custom) addHeavy(vw[1], inPeriod);
     }
-    const gapSeen = {};
-    const storeUncovered = gaps.filter(function (g) { if (gapSeen[g.k]) return false; gapSeen[g.k] = true; return true; });
+    // كل مفتاح مرة واحدة (أول سبب ليه)، ومعاه on = المدى اللي اتشال منه «الأقرب للمتجر»: week و/أو period (js/google.js googleExtra).
+    // الأداة القبلها بتشيل المفتاح من الاتنين — الجانب الآمن لو صفحة قديمة قابلت الخادم ده
+    const byKey = {}, storeUncovered = [];
+    [[week, 'week'], [inPeriod, 'period']].forEach(function (pair) {
+      pair[0].forEach(function (g) {
+        let e = byKey[g.k];
+        if (!e) { e = byKey[g.k] = Object.assign({}, g, { on: [] }); storeUncovered.push(e); }
+        if (e.on.indexOf(pair[1]) < 0) e.on.push(pair[1]);
+      });
+    });
     const adTexts = {};
     (results[9] || []).forEach(function (row) {
       const k = adKey(row), txt = adText(row.adGroupAd && row.adGroupAd.ad);

@@ -533,18 +533,26 @@
     return { active: true, level: null, reason: null };
   }
   // ---------- «الأقرب للمتجر» (api/_google.js) ----------
-  // إضافات الرد (التدقيق الشامل ٢٦ نوفمبر ٢٠٢٦): gaps = مفاتيح Google مصنّفش تحويلاتها (رقم المنصة من غير مقارنة بدل «صفر» غلط —
-  // حملات Performance Max في حساب حقيقي)، وtexts = نص الإعلانات اللي مش بحث (بدل «Google #رقم»).
+  // إضافات الرد (التدقيق الشامل ٢٦ نوفمبر ٢٠٢٦): gaps = مفاتيح من غير «الأقرب للمتجر» (Google مصنّفش تحويلاتها، أو حملة طلباتها من غير نقرة
+  // فوق الحد) — رقم المنصة من غير مقارنة بدل «صفر» غلط، وtexts = نص الإعلانات اللي مش بحث (بدل «Google #رقم»).
+  // كل مفتاح بالمدى بتاعه (on — ١٩ ديسمبر ٢٠٢٦): gaps = آخر ٧ أيام (الأيام والتنبيهات)، وgapsP = الفترة المختارة. رد من غير مدى معروف = الاتنين
   // orders = نوع «الطلب» في الحساب (api/_google.js purchaseKind — الملاحظة ١٣٣، ٣٠ نوفمبر ٢٠٢٦): الشراء زي ملخص المتجر وMeta وSnapchat، و«التحويل»
   // بكل فئاته للحساب اللي مفيهوش شراء أصلاً (أو رد قديم من غير النوع) — resultKey بتاع الكروت منه
   var GOOGLE_ORDER_KINDS = { 'purchase-primary': 1, 'purchase-all': 1, conversion: 1 };
   function googleExtra(payload) {
-    var gaps = {}, texts = {};
-    (payload && Array.isArray(payload.storeUncovered) ? payload.storeUncovered : []).forEach(function (g) { if (g && g.k != null) gaps[String(g.k)] = true; });
+    var gaps = {}, gapsP = {}, texts = {};
+    (payload && Array.isArray(payload.storeUncovered) ? payload.storeUncovered : []).forEach(function (g) {
+      if (!g || g.k == null) return;
+      var on = Array.isArray(g.on) ? g.on : [], k = String(g.k);
+      var week = on.indexOf('week') > -1, period = on.indexOf('period') > -1;
+      if (!week && !period) week = period = true; // من غير مدى معروف = الاتنين (الجانب الآمن)
+      if (week) gaps[k] = true;
+      if (period) gapsP[k] = true;
+    });
     var raw = payload && payload.adTexts;
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) Object.keys(raw).forEach(function (k) { if (typeof raw[k] === 'string' && raw[k]) texts[k] = raw[k]; });
     var orders = payload && typeof payload.orders === 'string' && Object.prototype.hasOwnProperty.call(GOOGLE_ORDER_KINDS, payload.orders) ? payload.orders : 'conversion';
-    return { gaps: gaps, texts: texts, orders: orders, resultKey: orders === 'conversion' ? 'conversion' : 'purchase' };
+    return { gaps: gaps, gapsP: gapsP, texts: texts, orders: orders, resultKey: orders === 'conversion' ? 'conversion' : 'purchase' };
   }
   // نوع الطلب لكل حساب من آخر تحميل لإعلاناته: بيتبعت مع مقارنة الفترة وأرقام الأيام، فالتعريف واحد في الكارت ومقارنته ولوحة «ما حققته»
   var googleOrders = {};
@@ -692,9 +700,9 @@
   // dailyRows: صف لكل حملة × يوم فيه صرف (آخر ٧ أيام) — periodRows: صف لكل حملة في الفترة المختارة
   // storeDaily/storePeriod: «الأقرب للمتجر» لنفس الحملات (null = مفيش مقارنة)
   // pDaily/storePDaily = الفترة يوم بيوم لكل حملة، وpRange = مداها (٣ نوفمبر ٢٠٢٦ — زي الإعلانات في transformGoogleRows)
-  // extra = googleExtra: الحملة اللي Google مصنّفش تحويلاتها بتاخد رقم المنصة من غير مقارنة
+  // extra = googleExtra: الحملة اللي من غير «الأقرب للمتجر» بتاخد رقم المنصة من غير مقارنة — gaps لآخر ٧ أيام وgapsP للفترة (من غيره = gaps)
   function transformGooglePmax(dailyRows, periodRows, days, currency, storeDaily, storePeriod, pDaily, storePDaily, pRange, extra) {
-    var gaps = (extra && extra.gaps) || {};
+    var gaps = (extra && extra.gaps) || {}, gapsP = (extra && extra.gapsP) || gaps;
     var campOf = function (row) { return ggPick(row, 'campaign.id'); };
     var storeByDate = googleStoreSums(storeDaily, campOf, true);
     var storeTotals = Array.isArray(periodRows) ? googleStoreSums(storePeriod, campOf, false) : null;
@@ -739,9 +747,10 @@
     }
     return order.map(function (campId) {
       var e = byCamp[campId], camp = e.camp;
-      // Google مصنّفش تحويلات الحملة دي (api/_google.js storeGaps): من غير «الأقرب للمتجر» خالص — رقم المنصة هو رقم الكارت
-      var gap = !!gaps[String(campId)];
-      var sDay = gap ? null : storeByDate, sTot = gap ? null : storeTotals, sPDay = gap ? null : pStoreByDate;
+      // الحملة من غير «الأقرب للمتجر» في المدى ده (api/google-ads-fetch.js storeUncovered): رقم المنصة هو رقم الكارت فيه —
+      // آخر ٧ أيام (الأيام والتنبيهات) لوحدها والفترة لوحدها
+      var gap = !!gaps[String(campId)], gapP = !!gapsP[String(campId)];
+      var sDay = gap ? null : storeByDate, sTot = gapP ? null : storeTotals, sPDay = gapP ? null : pStoreByDate;
       var pg = pDays ? googleDays(pDays, e.pPerDay || {}, sPDay && (sPDay[campId] || {})) : null;
       var pd = pg ? googlePd(pg, pDays) : null;
       var id = 'gp-' + campId;
@@ -789,9 +798,9 @@
   // المفتاح adGroupId-adId لأن نفس الإعلان ممكن يتكرر في أكتر من مجموعة إعلانية
   // storeRows/storePeriodRows: «الأقرب للمتجر» لنفس الإعلانات (null = مفيش مقارنة)
   // pDaily/storePDaily = صفوف الفترة يوم بيوم، وpRange = مداها (٣ نوفمبر ٢٠٢٦ — تقييم الفترة في ui.js من أيامها pd)
-  // extra = googleExtra: مفاتيح من غير «الأقرب للمتجر» (Google مصنّفش تحويلاتها) ونص الإعلانات اللي مش بحث
+  // extra = googleExtra: مفاتيح من غير «الأقرب للمتجر» (gaps لآخر ٧ أيام وgapsP للفترة — من غيره = gaps) ونص الإعلانات اللي مش بحث
   function transformGoogleRows(adRows, metricRows, days, currency, periodRows, storeRows, storePeriodRows, pDaily, storePDaily, pRange, extra) {
-    var gaps = (extra && extra.gaps) || {}, texts = (extra && extra.texts) || {};
+    var gaps = (extra && extra.gaps) || {}, gapsP = (extra && extra.gapsP) || gaps, texts = (extra && extra.texts) || {};
     var adKeyOf = function (row) { var g = ggPick(row, 'adGroup.id'), a = ggPick(row, 'adGroupAd.ad.id'); return g && a ? g + '-' + a : null; };
     var storeByDate = googleStoreSums(storeRows, adKeyOf, true);
     var storeTotals = Array.isArray(periodRows) ? googleStoreSums(storePeriodRows, adKeyOf, false) : null;
@@ -837,9 +846,9 @@
     return adRows.map(function (row) {
       var ad = ggPick(row, 'adGroupAd.ad') || {};
       var key = ggPick(row, 'adGroup.id') + '-' + ad.id;
-      // Google مصنّفش تحويلات الإعلان ده (api/_google.js storeGaps): رقم المنصة من غير مقارنة
-      var gap = !!gaps[key];
-      var sDay = gap ? null : storeByDate, sTot = gap ? null : storeTotals, sPDay = gap ? null : pStoreByDate;
+      // الإعلان من غير «الأقرب للمتجر» في المدى ده (api/google-ads-fetch.js storeUncovered): رقم المنصة من غير مقارنة — كل مدى لوحده
+      var gap = !!gaps[key], gapP = !!gapsP[key];
+      var sDay = gap ? null : storeByDate, sTot = gapP ? null : storeTotals, sPDay = gapP ? null : pStoreByDate;
       var pg = pByDate ? googleDays(pDays, pByDate[key] || {}, sPDay && (sPDay[key] || {})) : null;
       var pd = pg ? googlePd(pg, pDays) : null;
       var id = 'g-' + key;

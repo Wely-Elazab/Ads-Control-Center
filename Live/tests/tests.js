@@ -997,7 +997,49 @@
       eq([pd.period.results, pd.period.plat, pd.pd.results], [8, undefined, [0, 8, 0]]);
       var adC = transformGoogleRows(adRows, plat, DAYS_X, 'SAR', null, [], null, null, null, null, googleExtra({ storeUncovered: [{ k: '7-9' }] }))[0];
       eq([adC.results, adC.plat], [14, null], 'ads follow the same rule');
-      eq(googleExtra({ storeUncovered: 'x', adTexts: [1] }), { gaps: {}, texts: {}, orders: 'conversion', resultKey: 'conversion' }, 'a strange reply is ignored');
+      eq(googleExtra({ storeUncovered: 'x', adTexts: [1] }), { gaps: {}, gapsP: {}, texts: {}, orders: 'conversion', resultKey: 'conversion' }, 'a strange reply is ignored');
+    });
+    // ١٩ ديسمبر ٢٠٢٦ (PMax حقيقية): الحملة اللي فترتها فوق حد الطلبات من غير نقرة كانت بتفقد «الأقرب للمتجر» في آخر ٧ أيام كمان، فتنبيه
+    // «آخر ٧ أيام» كان رقمه بيتغيّر مع الفترة المعروضة (٨١ ر.س على «آخر ٧ أيام» و٨٥ ر.س على ٥–١١ ديسمبر). كل مفتاح دلوقتي بالمدى بتاعه (on)
+    test('مفتاح من غير «الأقرب للمتجر» بيتشال من المدى بتاعه بس (آخر ٧ أيام أو الفترة)، ومن غير مدى معروف = الاتنين', function () {
+      var x = googleExtra({ storeUncovered: [{ k: '1', on: ['week'] }, { k: '2', on: ['period'] }, { k: 3 }, { k: '4', on: ['period', 'week'] },
+        { k: '5', on: [] }, { k: '6', on: ['other'] }, { k: '7', on: 'week' }, null, { on: ['week'] }] });
+      eq([Object.keys(x.gaps).sort(), Object.keys(x.gapsP).sort()], [['1', '3', '4', '5', '6', '7'], ['2', '3', '4', '5', '6', '7']]);
+      var camp = { id: '21', name: 'PMax', status: 'ENABLED', primaryStatus: 'ELIGIBLE' };
+      var rows = [{ campaign: camp, segments: { date: KEYS[5] }, metrics: { costMicros: String(80 * M), conversions: 8, conversionsValue: 800 } }];
+      var pRows = [{ campaign: camp, metrics: { costMicros: String(90 * M), conversions: 9, conversionsValue: 900 } }];
+      var sWeek = [{ campaign: { id: '21' }, segments: { date: KEYS[5] }, metrics: { conversions: 5, conversionsValue: 500 } }];
+      var sPer = [{ campaign: { id: '21' }, metrics: { conversions: 6, conversionsValue: 600 } }];
+      var pmax = function (on, extra) {
+        var p = transformGooglePmax(rows, pRows, DAYS_X, 'SAR', sWeek, sPer, null, null, null, extra || googleExtra({ storeUncovered: [{ k: '21', views: 3, of: 9, on: on }] }))[0];
+        return [p.results, p.plat ? p.plat.results : null, p.period.results, p.period.plat ? p.period.plat.results : null];
+      };
+      eq(pmax(['period']), [5, 8, 9, null], 'the period over the line: last 7 days keep the comparison');
+      eq(pmax(['week']), [8, null, 6, 9], 'last 7 days over the line: the period keeps it');
+      eq(pmax(['week', 'period']), [8, null, 9, null]);
+      eq(pmax(null, googleExtra({})), [5, 8, 6, 9], 'no gap: both compared');
+      // extra من غير gapsP (نداء قديم) = gaps للاتنين
+      eq(pmax(null, { gaps: { 21: true } }), [8, null, 9, null]);
+      // أيام الفترة (pd) بتمشي مع الفترة، وأيام آخر ٧ أيام مع الأسبوع
+      var pr = { since: KEYS[4], until: KEYS[6] };
+      var pDaily = [{ campaign: camp, segments: { date: KEYS[5] }, metrics: { costMicros: String(80 * M), conversions: 8, conversionsValue: 800 } }];
+      var sPDaily = [{ campaign: { id: '21' }, segments: { date: KEYS[5] }, metrics: { conversions: 5, conversionsValue: 500 } }];
+      var days = function (on) {
+        var p = transformGooglePmax(rows, pRows, DAYS_X, 'SAR', sWeek, sPer, pDaily, sPDaily, pr, googleExtra({ storeUncovered: [{ k: '21', on: on }] }))[0];
+        return [p.results, p.dailyResults[5], p.period.results, p.pd.results];
+      };
+      eq(days(['week']), [8, 8, 5, [0, 5, 0]]);
+      eq(days(['period']), [5, 5, 8, [0, 8, 0]]);
+      // الإعلانات بنفس القاعدة
+      var pPlat = [Object.assign({ metrics: { costMicros: String(300 * M), conversions: 20, conversionsValue: 2000 } }, who)];
+      var pStore = [Object.assign({ metrics: { conversions: 15, conversionsValue: 1500 } }, who)];
+      var ad = function (on) {
+        var c = transformGoogleRows(adRows, plat, DAYS_X, 'SAR', pPlat, store, pStore, null, null, null, googleExtra({ storeUncovered: [{ k: '7-9', views: 2, of: 9, on: on }] }))[0];
+        return [c.results, c.plat ? c.plat.results : null, c.period.results, c.period.plat ? c.period.plat.results : null];
+      };
+      eq(ad(['period']), [9, 14, 20, null]);
+      eq(ad(['week']), [14, null, 15, 20]);
+      eq(ad(['week', 'period']), [14, null, 20, null]);
     });
     // الملاحظة ١٣٣ (٣٠ نوفمبر ٢٠٢٦): نوع «الطلب» من السيرفر (api/_google.js purchaseKind) — الأرقام نفسها بالشراء من السيرفر، والكارت بيتسمّى بيه
     test('نوع «الطلب» من السيرفر: الشراء (أساسي أو «كل التحويلات») = كروت «مشتريات» زي Meta وSnapchat، ومفيش شراء أو رد قديم = «تحويلات» زي الأول', function () {
@@ -1216,7 +1258,7 @@
     // من ١٩ ديسمبر ٢٠٢٦ التقسيم بالمدة بس (Google رفض نوع النسبة مع أعمدة يوم الطلب — فحص حي)، والطلبات من غير نقرة بتتشاف لكل حملة في استعلام
     // لوحده (viewsQuery) من ٧ أيام قبل الفترة: الحملة اللي فوق الحد هي وإعلاناتها من غير مقارنة، وفشل الفحص = من غير مقارنة خالص
     testAsync('السيرفر: استعلامات «الأقرب للمتجر» بالمدة وخلال ٧ أيام، والحملة اللي طلباتها من غير نقرة فوق الحد من غير مقارنة، وفشلهم مبيوقفش الإعلانات', function () {
-      var realFetch = window.fetch, hadProcess = 'process' in window, prevProcess = window.process, queries = [], failStore = false, failViews = false, heavySearch = false, periodOnly = false;
+      var realFetch = window.fetch, hadProcess = 'process' in window, prevProcess = window.process, queries = [], failStore = false, failViews = false, heavySearch = false, periodOnly = false, weekOnly = false, lagGap = null;
       window.process = { env: { GOOGLE_CLIENT_ID: 'cid' } };
       var rows = function (results) { return json([{ results: results }]); };
       var bad = function () { return Promise.resolve({ ok: false, status: 400, json: function () { return Promise.resolve({ error: { message: 'bad' } }); } }); };
@@ -1231,15 +1273,21 @@
         var q = JSON.parse(opts.body).query;
         queries.push(q);
         // الطلبات من غير نقرة لكل حملة (يوم الدخول): البحث (٣) ١ من ١١ = جوه السماح، وPMax (٥٥) ٣ من ٨ = فوق الحد
-        // periodOnly: PMax فوق الحد في الفترة المختارة بس (سبتمبر — من ٧ أيام قبلها)، والأسبوع جوه السماح
+        // periodOnly: PMax فوق الحد في الفترة المختارة بس (سبتمبر — من ٧ أيام قبلها)، والأسبوع جوه السماح. weekOnly: العكس
         if (q.indexOf('conversion_attribution_event_type') > -1) {
           if (failStore || failViews) return bad();
-          var pmViews = periodOnly && q.indexOf("BETWEEN '2026-08-25' AND '2026-09-07'") < 0 ? 0 : 3;
+          var inSep = q.indexOf("BETWEEN '2026-08-25' AND '2026-09-07'") > -1;
+          var pmViews = (periodOnly && !inSep) || (weekOnly && inSep) ? 0 : 3;
           return rows([vrow('3', 'UNKNOWN', heavySearch ? 6 : 10), vrow('3', 'ENGAGED_VIEW', heavySearch ? 5 : 1), vrow('55', 'UNKNOWN', 5), vrow('55', 'IMPRESSION', pmViews)]);
         }
         if (q.indexOf('conversion_lag_bucket') > -1) {
           if (failStore) return bad();
           if (/FROM campaign/.test(q)) return rows([{ campaign: { id: '55' }, segments: { date: KEYS[5], conversionLagBucket: 'LESS_THAN_ONE_DAY' }, metrics: { conversions: 8, conversionsValue: 800 } }]);
+          // lagGap: Google مقالش مدة طلبات الإعلان في مدى واحد بس — 'period' = مجموع الفترة (من غير أيام)، 'week' = الأيام
+          var daily = /segments\.date, segments\.conversion_lag_bucket/.test(q);
+          if ((lagGap === 'period' && !daily) || (lagGap === 'week' && daily)) {
+            return rows([Object.assign({ segments: { date: KEYS[5], conversionLagBucket: 'UNKNOWN' }, metrics: { conversions: 14, conversionsValue: 1400 } }, who)]);
+          }
           return rows([
             Object.assign({ segments: { date: KEYS[5], conversionLagBucket: 'LESS_THAN_ONE_DAY' }, metrics: { conversions: 6, conversionsValue: 600 } }, who),
             Object.assign({ segments: { date: KEYS[5], conversionLagBucket: 'ONE_TO_TWO_DAYS' }, metrics: { conversions: 4, conversionsValue: 400 } }, who),
@@ -1294,22 +1342,45 @@
         ok(viewQ.some(function (x) { return x.indexOf(spanOf(out.range)) > -1; }) && viewQ.some(function (x) { return x.indexOf(spanOf(out.period)) > -1; }), viewQ.join(' || '));
         eq(out.storeMetrics.map(function (x) { return x.metrics.conversions; }), [6, 4], 'within 7 days of any kind; the 10-day order is dropped in code');
         // الإعلان: مدة كل تحويلاته معروفة (١٤ زي رقم المنصة) = مفيش فجوة، وحملته ١ من ١١ من غير نقرة = جوه السماح.
-        // حملة PMax: مدة تحويلاتها معروفة، بس ٣ من ٨ من غير نقرة = من غير مقارنة (مرة واحدة رغم إنها في الأسبوع والفترة)
-        eq(out.storeUncovered, [{ k: '55', views: 3, of: 8 }]);
+        // حملة PMax: مدة تحويلاتها معروفة، بس ٣ من ٨ من غير نقرة = من غير مقارنة (مرة واحدة، ومعاها المديين: آخر ٧ أيام هي الفترة هنا)
+        eq(out.storeUncovered, [{ k: '55', views: 3, of: 8, on: ['week', 'period'] }]);
         eq(out.adTexts, { '7-9': 'App title' }, 'the text of a non-search ad');
         heavySearch = true;
         return run();
       }).then(function (out) {
         // حملة البحث نفسها فوق الحد (٥ من ١١): هي وإعلانها من غير مقارنة، والأرقام نفسها بتفضل (الكارت بيعرض رقم المنصة)
-        eq(out.storeUncovered, [{ k: '3', views: 5, of: 11 }, { k: '55', views: 3, of: 8 }, { k: '7-9', views: 5, of: 11 }]);
+        var both = ['week', 'period'];
+        eq(out.storeUncovered, [{ k: '3', views: 5, of: 11, on: both }, { k: '55', views: 3, of: 8, on: both }, { k: '7-9', views: 5, of: 11, on: both }]);
         eq(out.storeMetrics.length, 2);
         heavySearch = false;
         periodOnly = true;
         return run({ period: { preset: 'custom', since: '2026-09-01', until: '2026-09-07' } });
       }).then(function (out) {
-        // فوق الحد في الفترة المختارة بس: برضه من غير مقارنة (الكارت بيعرض الأسبوع والفترة)
-        eq([out.period.since, out.storeUncovered], ['2026-09-01', [{ k: '55', views: 3, of: 8 }]], 'the selected period counts too');
+        // فوق الحد في الفترة المختارة بس: الفترة من غير مقارنة، وآخر ٧ أيام (الأيام والتنبيهات) بـ«الأقرب للمتجر» — قبل ١٩ ديسمبر ٢٠٢٦
+        // الاتنين كانوا بيتشالوا، فتنبيه «آخر ٧ أيام» كان رقمه بيتغيّر مع الفترة المعروضة
+        eq([out.period.since, out.storeUncovered], ['2026-09-01', [{ k: '55', views: 3, of: 8, on: ['period'] }]], 'the selected period only');
+        var x = googleExtra(out);
+        eq([!!x.gaps['55'], !!x.gapsP['55']], [false, true]);
         periodOnly = false;
+        weekOnly = true;
+        return run({ period: { preset: 'custom', since: '2026-09-01', until: '2026-09-07' } });
+      }).then(function (out) {
+        // العكس: آخر ٧ أيام فوق الحد والفترة جوه السماح
+        eq(out.storeUncovered, [{ k: '55', views: 3, of: 8, on: ['week'] }], 'last 7 days only');
+        var x = googleExtra(out);
+        eq([!!x.gaps['55'], !!x.gapsP['55']], [true, false]);
+        weekOnly = false;
+        lagGap = 'period';
+        return run();
+      }).then(function (out) {
+        // مدة الطلبات مش معروفة في مجموع الفترة بس: الإعلان من غير مقارنة في الفترة، وأيامه (آخر ٧ أيام) بـ«الأقرب للمتجر»
+        var both = ['week', 'period'];
+        eq(out.storeUncovered, [{ k: '55', views: 3, of: 8, on: both }, { k: '7-9', p: 14, c: 0, a: 14, on: ['period'] }], 'unknown duration in the period total only');
+        lagGap = 'week';
+        return run();
+      }).then(function (out) {
+        eq(out.storeUncovered, [{ k: '7-9', p: 14, c: 0, a: 14, on: ['week'] }, { k: '55', views: 3, of: 8, on: ['week', 'period'] }], 'unknown duration in the days only');
+        lagGap = null;
         failViews = true;
         return run();
       }).then(function (out) {
@@ -1367,7 +1438,7 @@
         eq(r.out.storeMetrics.map(function (x) { return [x.adGroupAd.ad.id, x.metrics.conversions, x.metrics.conversionsValue]; }), [['9', 2, 200], ['9', 3, 300], ['8', 1, 100], ['5', 1, 100]],
           'closest to the store: the order-day columns under the usual names');
         // يوم الدخول كان هيقول إن ٧-٩ فجوة (١٠ قصاد ٥ مصنّفة) و٧-٨ لأ (١ قصاد ١) — والعكس هو الصح
-        eq(r.out.storeUncovered, [{ k: '7-8', p: 4, c: 1, a: 1 }], 'gaps against the order-day total of the same key');
+        eq(r.out.storeUncovered, [{ k: '7-8', p: 4, c: 1, a: 1, on: ['week', 'period'] }], 'gaps against the order-day total of the same key');
         eq(r.out.ads.map(function (x) { return x.adGroup.id + '-' + x.adGroupAd.ad.id; }), ['7-9', '7-8', '7-5'], 'the removed ad with an order and no spend is fetched');
         ok(g.queries.some(function (q) { return /ad_group_ad\.ad\.id IN \(5\)/.test(q); }));
         var storeQ = g.queries.filter(function (q) { return q.indexOf('conversion_lag_bucket') > -1; });
@@ -1474,7 +1545,7 @@
         // «الأقرب للمتجر» بالشراء: اللي خلال يوم بس (٣) — اللي بعد ١٠ أيام والإضافة للسلة اتشالوا
         eq(out.storeMetrics.map(function (x) { return [x.segments.conversionActionCategory, x.metrics.conversions, x.metrics.conversionsValue]; }), [['PURCHASE', 3, 300]]);
         // الفجوة على الطلبات: الإعلان ٤ بالمنصة و٤ مصنّفة (خلال يوم وبعد ١٠ أيام) = مفيش؛ PMax ٥ طلبات ومفيش صفوف مقسّمة = فجوة بالطلبات (مش ٨ تحويلات)
-        eq(out.storeUncovered, [{ k: '55', p: 5, c: 0, a: 0 }]);
+        eq(out.storeUncovered, [{ k: '55', p: 5, c: 0, a: 0, on: ['week', 'period'] }]);
         var bq = buyQ();
         eq(bq.length, 4, 'ads and PMax, the week and the period: ' + bq.join(' || '));
         ok(bq.every(function (x) { return x.indexOf("segments.conversion_action_category = 'PURCHASE'") > -1 && /metrics\.all_conversions, metrics\.conversions_value, metrics\.all_conversions_value/.test(x) && x.indexOf('cost_micros') < 0 && /segments\.date,/.test(x); }), bq[0]);
