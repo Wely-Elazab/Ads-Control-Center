@@ -33,6 +33,51 @@ const COUNTRY_BY_CRITERION = {
 };
 const CATEGORY_FIELD = { PURCHASE: 'pur', ADD_TO_CART: 'atc', BEGIN_CHECKOUT: 'ic' };
 
+// فحص مؤقت (١٩ ديسمبر ٢٠٢٦): Google رفض نوع النسبة (segments.conversion_attribution_event_type) مع أعمدة يوم الطلب في الحساب الحي، مع إن
+// الوثائق بتقول متاح. هنا بنجرّب «مدة التحويل» لوحدها مع أعمدة يوم الطلب على كل مستوى بنستعلم منه (الحساب والحملة والإعلان ومجموعة PMax)،
+// وإجمالي يوم الطلب من غير تقسيم (هل التقسيم بالمدة بيوقّع تحويلات؟)، وكام تحويل من غير نقرة في يوم الدخول من ٧ أيام قبل الفترة. النتيجة
+// أرقام مجمّعة بس (من غير أرقام حملات ولا إعلانات) أو رمز خطأ Google ونصه
+function storeProbe(opts, r) {
+  const shift = function (key, n) { const d = new Date(key + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const between = function (since) { return " WHERE segments.date BETWEEN '" + since + "' AND '" + r.until + "'"; };
+  const r2 = function (n) { return Math.round(n * 100) / 100; };
+  const sumBy = function (keyOf, fields) {
+    return function (rows) {
+      const out = {};
+      rows.forEach(function (x) {
+        const k = keyOf(x.segments || {}, x.campaign || {}), m = x.metrics || {};
+        out[k] = out[k] || [];
+        fields.forEach(function (f, i) { out[k][i] = r2((out[k][i] || 0) + num(m[f])); });
+      });
+      return out;
+    };
+  };
+  const lagCat = function (s) { return (s.conversionLagBucket || '-') + '|' + (s.conversionActionCategory || '-'); };
+  const OD2 = ['conversionsByConversionDate', 'allConversionsByConversionDate'];
+  const one = function (name, query, sum) {
+    return gaql(opts, query).then(function (rows) {
+      try { return [name, { ok: true, rows: rows.length, sum: sum(rows) }]; } catch (e) { return [name, { ok: true, rows: rows.length, sumError: String(e) }]; }
+    }, function (e) { return [name, { ok: false, err: errText(e) }]; });
+  };
+  const ODM = 'metrics.conversions_by_conversion_date, metrics.all_conversions_by_conversion_date';
+  return Promise.all([
+    one('customer', 'SELECT segments.date, segments.conversion_action_category, segments.conversion_lag_bucket, ' + ODM + ' FROM customer' + between(r.since),
+      sumBy(lagCat, OD2)),
+    one('customerTotal', 'SELECT segments.date, segments.conversion_action_category, ' + ODM + ' FROM customer' + between(r.since),
+      sumBy(function (s) { return s.conversionActionCategory || '-'; }, OD2)),
+    one('campaign', 'SELECT campaign.id, segments.date, segments.conversion_action_category, segments.conversion_lag_bucket, ' + ODM + ' FROM campaign' + between(r.since),
+      sumBy(lagCat, OD2)),
+    one('ad', 'SELECT ad_group.id, ad_group_ad.ad.id, segments.date, segments.conversion_action_category, segments.conversion_lag_bucket, ' + ODM +
+      ', metrics.conversions_value_by_conversion_date FROM ad_group_ad' + between(r.since), sumBy(lagCat, OD2)),
+    one('assetGroup', 'SELECT asset_group.id, segments.conversion_action_category, segments.conversion_lag_bucket, ' + ODM + ' FROM asset_group' + between(r.since),
+      sumBy(lagCat, OD2)),
+    one('types', 'SELECT campaign.advertising_channel_type, segments.conversion_attribution_event_type, segments.conversion_action_category, metrics.conversions, ' +
+      'metrics.all_conversions FROM campaign' + between(shift(r.since, -7)),
+      sumBy(function (s, c) { return (c.advertisingChannelType || '-') + '|' + (s.conversionAttributionEventType || '-') + '|' + (s.conversionActionCategory || '-'); },
+        ['conversions', 'allConversions']))
+  ]).then(function (pairs) { const o = { since: r.since, until: r.until }; pairs.forEach(function (p) { o[p[0]] = p[1]; }); return o; });
+}
+
 function micros(v) { const n = Number(v); return isFinite(n) ? n / 1e6 : 0; }
 function num(v) { const n = Number(v); return isFinite(n) ? n : 0; }
 
@@ -78,6 +123,8 @@ export default async function handler(req, res) {
     loginCustomerId: shaped(body.loginCustomerId, CUSTOMER_ID) };
   const between = function (r) { return "segments.date BETWEEN '" + r.since + "' AND '" + r.until + "'"; };
   const spans = windowsSpans(ranges.windows);
+  // فحص مؤقت (١٩ ديسمبر ٢٠٢٦ — هيتشال في الكوميت اللي بعده): بمفتاح المطوّر الحقيقي بس (مش في الاختبارات)، ومبيأثرش على الملخص
+  const probe = opts.developerToken ? storeProbe(opts, ranges.windows[0]).catch(function (e) { return { failed: errText(e) }; }) : Promise.resolve(null);
   const costQuery = function (select, from, r) {
     return 'SELECT segments.date, ' + (select ? select + ', ' : '') + 'metrics.cost_micros, metrics.impressions, metrics.clicks FROM ' + from + ' WHERE ' + between(r);
   };
@@ -197,8 +244,10 @@ export default async function handler(req, res) {
         plat = { pur: Math.round(pur), rev: rev };
       } catch (e) { plat = null; }
     }
+    const storeProbe = await probe;
     res.status(200).json({
       storeError: storeError,
+      storeProbe: storeProbe,
       daily: daily,
       dims: dims,
       plat: plat,
