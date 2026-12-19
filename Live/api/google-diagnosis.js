@@ -35,60 +35,6 @@ const COUNTRY_BY_CRITERION = {
 };
 const CATEGORY_FIELD = { PURCHASE: 'pur', ADD_TO_CART: 'atc', BEGIN_CHECKOUT: 'ic' };
 
-// فحص مؤقت (١٩ ديسمبر ٢٠٢٦ — هيتشال في الكوميت اللي بعده): مراجعة حد الطلبات من غير نقرة (١٠٪) على أكتر من حساب ونوع حملة قبل موافقة صاحب
-// المنتج. لكل حملة (ترتيبها ونوعها بس، من غير اسم ولا رقم) ولكل أسبوع من آخر ٤ أسابيع لحد آخر يوم في الفترة:
-// [رقم المنصة، يوم الطلب كله، يوم الطلب خلال ٧ أيام، يوم الدخول من ٧ أيام قبل الأسبوع لآخره: كل الطلبات، واللي من غير نقرة] — بنفس تعريف
-// الطلب (purchaseKind). أرقام مجمّعة أو نص خطأ Google بس، بمفتاح المطوّر الحقيقي بس، ومبيأثرش على الملخص
-function viewProbe(opts, until) {
-  const shift = function (key, n) { const d = new Date(key + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
-  const weeks = [0, 1, 2, 3].map(function (i) { return { since: shift(until, -7 * i - 6), until: shift(until, -7 * i) }; });
-  const from = weeks[3].since;
-  const between = function (since) { return " WHERE segments.date BETWEEN '" + since + "' AND '" + until + "'"; };
-  const r2 = function (n) { return Math.round(n * 100) / 100; };
-  const ask = function (q) { return gaql(opts, q).then(function (rows) { return { rows: rows }; }, function (e) { return { err: errText(e) }; }); };
-  return Promise.all([
-    ask('SELECT campaign.id, campaign.advertising_channel_type, segments.date, segments.conversion_action_category, metrics.conversions, ' +
-      'metrics.all_conversions FROM campaign' + between(from)),
-    ask('SELECT campaign.id, segments.date, segments.conversion_action_category, segments.conversion_lag_bucket, ' + OD_ALL_METRICS + ' FROM campaign' +
-      between(from)),
-    ask('SELECT campaign.id, segments.date, segments.conversion_attribution_event_type, segments.conversion_action_category, metrics.conversions, ' +
-      'metrics.all_conversions FROM campaign' + between(shift(from, -7)))
-  ]).then(function (q) {
-    const errs = q.map(function (x) { return x.err || null; });
-    if (errs.some(Boolean)) return { errs: errs };
-    const plat = q[0].rows, od = orderDayRows(q[1].rows), types = q[2].rows;
-    const kind = purchaseKind(null, [plat]);
-    const val = function (r) {
-      const m = r.metrics || {};
-      if (kind === 'conversion') return num(m.conversions);
-      if (!(r.segments && r.segments.conversionActionCategory === 'PURCHASE')) return 0;
-      return num(kind === 'purchase-all' ? m.allConversions : m.conversions);
-    };
-    const camps = {}, typeOf = {};
-    const cell = function (id) { if (!camps[id]) camps[id] = weeks.map(function () { return [0, 0, 0, 0, 0]; }); return camps[id]; };
-    const inWeek = function (d, w, pad) { return !!d && d >= shift(w.since, -(pad || 0)) && d <= w.until; };
-    plat.forEach(function (r) {
-      const id = r.campaign && r.campaign.id, d = r.segments && r.segments.date, v = val(r);
-      if (!id) return;
-      typeOf[id] = r.campaign.advertisingChannelType || '-';
-      if (v) weeks.forEach(function (w, i) { if (inWeek(d, w)) cell(id)[i][0] += v; });
-    });
-    od.forEach(function (r) {
-      const id = r.campaign && r.campaign.id, d = r.segments && r.segments.date, v = val(r);
-      if (id && v) weeks.forEach(function (w, i) { if (inWeek(d, w)) { cell(id)[i][1] += v; if (storeRow(r)) cell(id)[i][2] += v; } });
-    });
-    types.forEach(function (r) {
-      const id = r.campaign && r.campaign.id, d = r.segments && r.segments.date, v = val(r);
-      const view = ['IMPRESSION', 'ENGAGED_VIEW'].indexOf(r.segments && r.segments.conversionAttributionEventType) > -1;
-      if (id && v) weeks.forEach(function (w, i) { if (inWeek(d, w, 7)) { cell(id)[i][3] += v; if (view) cell(id)[i][4] += v; } });
-    });
-    const size = function (id) { return camps[id].reduce(function (t, w) { return t + w[0] + w[3]; }, 0); };
-    return { kind: kind, weeks: weeks.map(function (w) { return w.since + '..' + w.until; }),
-      camps: Object.keys(camps).sort(function (a, b) { return size(b) - size(a); })
-        .map(function (id) { return { t: typeOf[id] || '?', w: camps[id].map(function (x) { return x.map(r2); }) }; }) };
-  });
-}
-
 function micros(v) { const n = Number(v); return isFinite(n) ? n / 1e6 : 0; }
 function num(v) { const n = Number(v); return isFinite(n) ? n : 0; }
 
@@ -134,8 +80,6 @@ export default async function handler(req, res) {
     loginCustomerId: shaped(body.loginCustomerId, CUSTOMER_ID) };
   const between = function (r) { return "segments.date BETWEEN '" + r.since + "' AND '" + r.until + "'"; };
   const spans = windowsSpans(ranges.windows);
-  // فحص مؤقت (١٩ ديسمبر ٢٠٢٦ — هيتشال في الكوميت اللي بعده): بمفتاح المطوّر الحقيقي بس (مش في الاختبارات)، ومبيأثرش على الملخص
-  const probe = opts.developerToken ? viewProbe(opts, ranges.windows[0].until).catch(function (e) { return { failed: errText(e) }; }) : Promise.resolve(null);
   const costQuery = function (select, from, r) {
     return 'SELECT segments.date, ' + (select ? select + ', ' : '') + 'metrics.cost_micros, metrics.impressions, metrics.clicks FROM ' + from + ' WHERE ' + between(r);
   };
@@ -264,10 +208,8 @@ export default async function handler(req, res) {
         plat = { pur: Math.round(pur), rev: rev };
       } catch (e) { plat = null; }
     }
-    const probeOut = await probe;
     res.status(200).json({
       storeError: storeError,
-      viewProbe: probeOut,
       daily: daily,
       dims: dims,
       plat: plat,
